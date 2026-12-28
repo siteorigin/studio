@@ -1,6 +1,7 @@
 import './StatusBar.css';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
+  Cable,
   ChevronRight,
   CircleAlert,
   CircleCheck,
@@ -14,6 +15,8 @@ import {
   TriangleAlert,
   Wrench
 } from 'lucide-react';
+import { useAgentAccess } from '../lib/agent-access';
+import { useI18n } from '../lib/i18n';
 import { Tooltip } from '../components/Tooltip';
 import { selectSlot, setState, useStore } from '../store';
 import { refKey } from '@shared/types';
@@ -348,6 +351,7 @@ export function StatusBar() {
           {label}
         </span>
       )}
+      <AgentIndicator />
       <KeptTextStatus />
       <PostReadStatus />
       {snap.readOnly && (
@@ -464,3 +468,29 @@ export function StatusBar() {
 }
 
 export { HealthModal } from './health/HealthModal';
+
+/** A connection stays visible while the author works, even with chat closed. */
+function AgentIndicator() {
+  const on = useStore((s) => s.settings?.agentAccess);
+  return on ? <ConnectedAgents /> : null;
+}
+
+function ConnectedAgents() {
+  const { t } = useI18n('settings');
+  const { access, names } = useAgentAccess();
+  if (!access?.connected.length) return null;
+  const label = t('general.agentConnected', { names });
+  return (
+    <Tooltip side="top" label={label}>
+      <button
+        type="button"
+        data-testid="agent-connections"
+        aria-label={label}
+        onClick={() => setState({ modal: { kind: 'settings', tab: 'general', focus: 'agent-access' } })}
+      >
+        <Cable aria-hidden="true" />
+        {access.connected.length}
+      </button>
+    </Tooltip>
+  );
+}

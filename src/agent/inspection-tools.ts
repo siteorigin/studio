@@ -5,8 +5,11 @@ import type { z } from 'zod';
 import type { InspectionLayout } from '@shared/inspection';
 import type { ElementRef, ProjectState } from '@shared/types';
 import { VIEWPORT_PRESETS } from '@shared/styles';
+import { previewedEntry } from '@shared/inspect-target';
 import { hasDarkPalette, type PaletteScheme } from '@shared/color-scheme';
 import { previewTargetFor } from './context';
+import { checkPhoneStyles, type PhoneStyle } from './component-repairs';
+import { phoneSuggestions, recordPhoneCheck } from './local-component-repairs';
 import {
   digestComponentInspection,
   inspectionSteps,
@@ -17,6 +20,8 @@ import {
 import type { ComponentPreviewResult } from '@shared/component-preview';
 import { resolveLayoutTargets, targetRef } from './layout-targets';
 import { MAX_RESULT_CHARS, toolError, type ResultOutcome, type ToolOutcome } from './result';
+import { scopeForWidth } from '@shared/responsive-scopes';
+import type { PREVIEW_LAYOUT_ARGS } from './layout-args';
 import type { TOOL_ARGS } from './tool-args';
 import type { ToolHost } from './tool-host';
 
@@ -45,12 +50,13 @@ export async function measurePage(
   pageId: string,
   viewport: keyof typeof WIDTHS,
   revision: number,
-  scheme?: PaletteScheme
+  scheme?: PaletteScheme,
+  width: number = WIDTHS[viewport]
 ): Promise<ToolOutcome> {
   // `scheme`: the palette asked for, which a check that could not run names with its page and width.
   const details = { pageId, viewport, ...(scheme ? { scheme } : {}) };
   try {
-    const report = (await inspect(pageId, WIDTHS[viewport])) as { error?: unknown } | null;
+    const report = (await inspect(pageId, width)) as { error?: unknown } | null;
     if (!report || typeof report !== 'object' || report.error) {
       // A check the editor could not finish names the palette it was measuring in, when it said.
       const tried = (report as { scheme?: unknown } | null)?.scheme;
@@ -59,7 +65,7 @@ export async function measurePage(
       });
     }
     const measured = measuredScheme(report);
-    const envelope = { revision, pageId, viewport, width: WIDTHS[viewport], ...measured.scheme };
+    const envelope = { revision, pageId, viewport, width, ...measured.scheme };
     return { ok: true, content: { ...envelope, report: fitInspection(envelope, measured.rest) }, report };
   } catch (e) {
     return toolError('VALIDATION_FAILED', `Layout could not be inspected: ${(e as Error).message}`, { details });
@@ -191,26 +197,30 @@ function fitComponentCheck(content: Record<string, unknown>): Record<string, unk
 
 /** inspect_layout: a page, or chosen elements of it, measured in the preview. */
 export async function inspectLayout(
-  a: z.infer<(typeof TOOL_ARGS)['inspect_layout']>,
+  a: z.infer<typeof PREVIEW_LAYOUT_ARGS>,
   state: ProjectState,
   host: ToolHost,
   revision: number
 ): Promise<ToolOutcome | ResultOutcome> {
+  const width = typeof a.viewport === 'number' ? a.viewport : WIDTHS[a.viewport];
+  const viewport = typeof a.viewport === 'number' ? scopeForWidth(width) : a.viewport;
   // A page, by its ID or address, a published collection entry's page, by its address (#2738), or a collection's
   // index, by its address (#2850): the check of an entry's page or an index is how its collection's shared entry or
   // index layout is measured.
   // An index takes the address of a draft page there (archivePages), so an address names the index the website shows.
-  const resolved = previewTargetFor(state, a.pageId)?.pageId;
+  // An entry ID also names a draft in Studio's own preview, even though it has no public address.
+  const resolved =
+    (host.isolatedLayouts && a.pageId.startsWith('en_') && previewedEntry(state, a.pageId)?.entry.id) ||
+    previewTargetFor(state, a.pageId)?.pageId;
   const dual = hasDarkPalette(state.tokens);
   // No page to file it under: the card names the address asked for, in the palette asked for.
   if (!resolved)
     return toolError('INVALID_ARGUMENT', 'Unknown page.', {
-      details: { viewport: a.viewport, ...(a.scheme && dual ? { scheme: a.scheme } : {}) }
+      details: { viewport, ...(a.scheme && dual ? { scheme: a.scheme } : {}) }
     });
   // Filed under the palette asked for, so a refusal never stands in for a check of the light one.
   if (a.scheme === 'dark' && !dual)
-    return toolError('INVALID_ARGUMENT', SINGLE_PALETTE, { details: { pageId: resolved, viewport: a.viewport, scheme: a.scheme } });
-  a.pageId = resolved;
+    return toolError('INVALID_ARGUMENT', SINGLE_PALETTE, { details: { pageId: resolved, viewport, scheme: a.scheme } });
   // Asked for one palette, or the one the preview shows (the editor chooses it, and the report names it). A site
   // with one palette is measured as the preview shows it, never forced to the device's light setting.
   const scheme = a.scheme && dual ? { scheme: a.scheme } : undefined;
@@ -218,20 +228,25 @@ export async function inspectLayout(
   let targets: ElementRef[] | undefined;
   if (a.refs) {
     const found = resolveLayoutTargets(state, resolved, a.refs);
-    if (!found.ok) return toolError('INVALID_ARGUMENT', found.message, { details: { pageId: resolved, viewport: a.viewport } });
+    if (!found.ok) return toolError('INVALID_ARGUMENT', found.message, { details: { pageId: resolved, viewport } });
     targets = found.targets;
   }
+  if (a.computed && !targets)
+    return toolError('INVALID_ARGUMENT', 'Pass refs for the elements whose computed styles you want to measure.', {
+      details: { pageId: resolved, viewport }
+    });
   // Measured from the project as the call read it.
   if (!targets)
     return measurePage(
       (pageId, width) => (scheme ? host.inspectLayout(pageId, width, scheme) : host.inspectLayout(pageId, width)),
       resolved,
-      a.viewport,
+      viewport,
       revision,
-      scheme?.scheme
+      scheme?.scheme,
+      width
     );
   try {
-    const report = (await host.inspectLayout(a.pageId, WIDTHS[a.viewport], { targets, ...scheme })) as {
+    const report = (await host.inspectLayout(resolved, width, { targets, ...scheme, ...(a.computed ? { computed: true } : {}) })) as {
       error?: unknown;
       targets?: unknown;
     } | null;
@@ -257,14 +272,14 @@ export async function inspectLayout(
       return toolError(
         'VALIDATION_FAILED',
         `Layout could not be inspected: ${String(report?.error ?? (report ? 'the elements were not measured' : 'no report'))}`,
-        { details: { pageId: resolved, viewport: a.viewport, ...scheme } }
+        { details: { pageId: resolved, viewport, ...scheme } }
       );
     const measuredIn = measuredScheme(report);
     const envelope = {
       revision,
       pageId: resolved,
-      viewport: a.viewport,
-      width: WIDTHS[a.viewport],
+      viewport,
+      width,
       ...measuredIn.scheme,
       scope: 'elements' as const
     };
@@ -273,12 +288,12 @@ export async function inspectLayout(
     // Nothing left to leave out: fewer elements, rather than a report cut off part way.
     if (JSON.stringify(content).length > MAX_RESULT_CHARS - 200)
       return toolError('VALIDATION_FAILED', 'The report is too long for one result. Pass fewer refs.', {
-        details: { pageId: resolved, viewport: a.viewport, ...scheme }
+        details: { pageId: resolved, viewport, ...scheme }
       });
     return { ok: true, content };
   } catch (e) {
     return toolError('VALIDATION_FAILED', `Layout could not be inspected: ${(e as Error).message}`, {
-      details: { pageId: resolved, viewport: a.viewport, ...scheme }
+      details: { pageId: resolved, viewport, ...scheme }
     });
   }
 }
@@ -290,6 +305,7 @@ export async function inspectComponent(
   host: ToolHost
 ): Promise<ToolOutcome | ResultOutcome> {
   const pinned = host.inspectionDefinition?.();
+  const review = host.phoneReview?.();
   if (pinned && (a.definitionId !== pinned || a.componentId !== undefined || a.nodeId !== undefined || a.owner !== undefined))
     return toolError('SCOPE_MISMATCH', `Inspect the open component with definitionId "${pinned}".`);
   const target = resolveInspectTarget(state, a);
@@ -316,6 +332,16 @@ export async function inspectComponent(
   if (!host.inspectComponent) return failed('measuring a component is not available here.', false);
   const window = cases.slice(offset, offset + MAX_CASES);
   const revision = host.revision();
+  const local =
+    review && review.definitionId === pinned && pinned === target.def.id && !target.placement && !offset && !dualPalette
+      ? review
+      : undefined;
+  // Starting another measurement invalidates its predecessor even when
+  // the next frame fails to load. Keep an earlier edit for its receipt.
+  if (local) {
+    local.measured = undefined;
+    if (local.offer?.revision === revision) local.offer = undefined;
+  }
   let results: ComponentPreviewResult[];
   try {
     const steps = inspectionSteps(target, window);
@@ -339,5 +365,48 @@ export async function inspectComponent(
     return failed(
       String((digest.content.failed as Array<{ error: string }> | undefined)?.[0]?.error ?? 'the preview gave no measurements.')
     );
-  return { ok: true, content: fitComponentCheck({ revision, ...digest.content }) };
+  const content = fitComponentCheck({ revision, ...digest.content });
+  const roomFor = (extra: object) => JSON.stringify({ ...content, ...extra }).length <= MAX_RESULT_CHARS - 200;
+  const request = local && host.phoneReview?.() === local && typeof local.request === 'object' ? local.request : undefined;
+  const focus =
+    typeof a.suggestRepairs === 'string' ? { width: a.suggestRepairs === 'width', color: a.suggestRepairs === 'contrast' } : undefined;
+  let tested: PhoneStyle[] | undefined;
+  if ((request || (!review && a.suggestRepairs)) && !dualPalette && !content.omittedFindings) {
+    const inspect = host.inspectComponent;
+    try {
+      const checked = await checkPhoneStyles(
+        state,
+        target.def,
+        digest,
+        async (trial) => {
+          const reports = await inspect(inspectionSteps(target, window), a.scheme, trial);
+          return digestComponentInspection(target, window, reports, { offset, total: cases.length, all: cases });
+        },
+        request ?? focus
+      );
+      if (checked && (!review || host.phoneReview?.() === local)) {
+        const { styles, repair, findings, desktop } = checked;
+        const extra = request ? phoneSuggestions(styles, findings, repair.remaining, desktop) : { repair };
+        if (roomFor(extra)) {
+          Object.assign(content, extra);
+          if (request) tested = styles;
+        }
+      }
+    } catch {
+      // A failed second measurement never invalidates the original findings.
+    }
+    if (host.revision() !== revision)
+      return toolError('STALE_REVISION', 'The project changed while the repair was checked. Inspect it again.', {
+        details: which,
+        revision: host.revision()
+      });
+  }
+  if (local && host.phoneReview?.() === local) recordPhoneCheck(local, revision, digest, tested);
+  if (!review && a.suggestRepairs && !content.repair && content.findings) {
+    const repairUnavailable = dualPalette
+      ? 'This design uses two palettes. Check the findings in both before editing.'
+      : 'Studio could not verify a phone fix for these findings. Review the design and its placements.';
+    if (roomFor({ repairUnavailable })) content.repairUnavailable = repairUnavailable;
+  }
+  return { ok: true, content };
 }

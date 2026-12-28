@@ -5,9 +5,11 @@ import { app, BrowserWindow } from 'electron';
 import { credentialWritesBusy, credentialWritesSettled } from '../credential-protection';
 import { resumeToolsSeeds, toolsSeeding, endToolsSeeds } from '../runtime/manager';
 import { errorText } from '../main-errors';
+import { loadSettings } from '../settings';
 import { setInstallingUpdate, quitState, setQuitState, setQuitAccepted, win, updates } from './state';
 import { controller, keptDrafts } from './services';
 import { learning } from './recording';
+import { agentGatewayOpen, allowAgents, closeAgentGateway } from './agent-gateway';
 import { themeCatalogue, catalogueInstalls, appDownloads, stopCatalogueInstalls } from './themes';
 import { imageDescriber } from './providers';
 import { deepLinks } from './links';
@@ -36,6 +38,8 @@ function updateInstallFailed() {
     app.quit();
     return;
   }
+  // Restore agent access only when this app will stay open. A held quit already closed the listener.
+  void loadSettings().then(({ settings }) => allowAgents(settings.agentAccess));
   // macOS closed its windows for the installer: the editor opens again.
   if (!win || win.isDestroyed()) void createWindow();
 }
@@ -47,6 +51,7 @@ const writesLeft = (): boolean =>
   !!learning?.busy ||
   credentialWritesBusy() ||
   keptDrafts.busy ||
+  agentGatewayOpen() ||
   !!themeCatalogue?.busy() ||
   catalogueInstalls.size > 0 ||
   appDownloads.busy() ||
@@ -65,6 +70,7 @@ const drainWrites = (): Promise<unknown> =>
     appDownloads.busy() && Promise.race([appDownloads.stop(), new Promise((resolve) => setTimeout(resolve, 2000))]),
     credentialWritesSettled(),
     keptDrafts.settled(),
+    agentGatewayOpen() && Promise.race([closeAgentGateway(), new Promise((resolve) => setTimeout(resolve, 2000))]),
     // A backup owed, recorded as the project closed (#6453).
     controller.backupRecordsBusy && Promise.race([controller.backupRecordsSettled(), new Promise((resolve) => setTimeout(resolve, 2000))])
   ]);

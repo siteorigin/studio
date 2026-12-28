@@ -145,6 +145,41 @@ describe('choosing the definition tools', () => {
     expect(errorOf(outside).code).toBe('SCOPE_MISMATCH');
   });
 
+  it.each(['minimal', 'full'] as const)('describes only the available component reads and runs the %s text read', async (prompt) => {
+    const { session, id } = await hero();
+    const state = structuredClone(session.state);
+    const menu = (definitionId: string) =>
+      tool(
+        toolsForRun({
+          state,
+          selection: null,
+          definition: true,
+          definitionTarget: { definitionId },
+          definitionOps: true,
+          codeEnabled: false,
+          capabilities: { ...local, prompt }
+        }).tools,
+        'read_component'
+      );
+    const read = menu(id);
+    expect(prop(read, 'section')?.enum).toEqual(['text']);
+    expect(read.description).toContain('section "text"');
+    expect(JSON.stringify(read)).not.toContain('componentIds');
+    const args = { definitionId: id, structure: true, section: 'text' };
+    const validate = new Ajv({ strict: false }).compile(read.parameters);
+    expect(validate(args)).toBe(true);
+    expect(validate({ ...args, section: 'css' })).toBe(false);
+    const result = await run(hostFor(session, authorityOf(state, id, null)), 'read_component', args);
+    expect(result.content).toMatchObject({ structure: { nodes: expect.arrayContaining([expect.objectContaining({ field: 'text' })]) } });
+    const customId = 'proj.custom';
+    const code = Object.values(state.components).find((d) => d.kind === 'code' && d.owner === 'theme');
+    if (!code) throw Error('No theme code in fixture');
+    // Both kinds of code component use their own source menu.
+    expect(menu(code.id)).toBeUndefined();
+    state.components[customId] = { ...code, id: customId, owner: 'project' };
+    expect(menu(customId)).toBeUndefined();
+  });
+
   it('starts native students with component content and brings in just the requested design tools', async () => {
     const { session, id } = await hero();
     const state = session.state;
@@ -466,7 +501,14 @@ describe('choosing the definition tools', () => {
     expect(r.mode).toBe('definition');
     expect(names(r.tools)).toEqual(['style_definition_element', 'read_component', 'search_assets', 'request_clarification']);
     expect(prop(tool(r.tools, 'style_definition_element'), 'partId').enum).toEqual([partId]);
+    expect(prop(tool(r.tools, 'style_definition_element'), 'styles').items!.properties!.nodeId).toBeUndefined();
     const host = hostFor(session, authority);
+    const outOfScope = await run(host, 'style_definition_element', {
+      scope: 'phone',
+      styles: [{ nodeId: 'content', property: 'width', value: 'fill' }]
+    });
+    expect(outOfScope.ok).toBe(false);
+    expect(errorOf(outOfScope).message).toContain('whole design');
     const styled = await run(host, 'style_definition_element', {
       scope: 'base',
       styles: [{ property: 'color', value: { token: 'color.brand' } }]
@@ -529,6 +571,66 @@ describe('choosing the definition tools', () => {
 });
 
 describe('running the definition tools', () => {
+  it('styles several elements at one breakpoint in one undoable change to the open design', async () => {
+    const { session, id, owner } = await hero();
+    const host = hostFor(session, authorityOf(session.state, id, null));
+    const before = structuredClone(session.state.components[id]);
+    const menu = (nodeId?: string) =>
+      prop(tool(definitionTools(session.state, { definitionId: id, nodeId })!, 'style_definition_element'), 'styles').items!.properties!;
+    expect(menu().nodeId.enum).toEqual(expect.arrayContaining(['content', 'heading']));
+    expect(menu('content').nodeId).toBeUndefined();
+    const styles = [
+      { nodeId: 'content', property: 'width', value: 'fill' },
+      { nodeId: 'heading', property: 'color', value: { token: 'color.accent' } },
+      { nodeId: 'content', property: 'gap', value: { token: 'space.lg' } }
+    ];
+    const revision = session.revision;
+    const styled = await run(host, 'style_definition_element', { scope: 'phone', styles });
+    expect(styled.ok).toBe(true);
+    expect(styled.ops).toEqual(styles.map((row) => ({ type: 'node.setStyle', owner, scope: 'phone', ...row })));
+    expect(session.revision).toBe(revision + 1);
+    const nodes = session.state.components[id].tree!.nodes;
+    expect(nodes.content.styles?.phone).toMatchObject({ width: 'fill', gap: { token: 'space.lg' } });
+    expect(nodes.heading.styles?.phone?.color).toEqual({ token: 'color.accent' });
+    expect(nodes.content.styles?.base).toEqual(before.tree!.nodes.content.styles?.base);
+    expect(nodes.heading.styles?.base).toEqual(before.tree!.nodes.heading.styles?.base);
+    expect((await session.undo()).ok).toBe(true);
+    expect(session.state.components[id]).toEqual(before);
+  });
+
+  it('rejects the entire style group for mixed targets, repeated properties or an invalid row', async () => {
+    const { session, id, owner } = await hero();
+    const whole = hostFor(session, authorityOf(session.state, id, null));
+    const selection = hostFor(session, authorityOf(session.state, id, { owner, nodeId: 'content', instancePath: [] }));
+    const first = { nodeId: 'content', property: 'width', value: 'fill' };
+    const second = { nodeId: 'heading', property: 'color', value: { token: 'color.accent' } };
+    const valid = { scope: 'phone', styles: [first, second] };
+    const revision = session.revision;
+    const before = structuredClone(session.state.components[id]);
+    for (const extra of [
+      { nodeId: 'content' },
+      { nodeId: '' },
+      { partId: 'heading' },
+      { state: 'hover' },
+      { variant: { axis: 'tone', option: 'muted' } },
+      { hoverPreset: { preset: 'lift-card', on: true } }
+    ])
+      expect((await run(whole, 'style_definition_element', { ...valid, ...extra })).ok).toBe(false);
+    for (const style of [
+      { property: 'color', value: null },
+      { ...second, nodeId: '' },
+      { ...second, nodeId: 'absent' },
+      { ...second, nodeId: 'constructor' },
+      { ...first, value: '60px' },
+      { ...second, property: 'madeUp' },
+      { ...second, value: 'not a color' }
+    ])
+      expect((await run(whole, 'style_definition_element', { scope: 'phone', styles: [first, style] })).ok).toBe(false);
+    expect((await run(selection, 'style_definition_element', valid)).ok).toBe(false);
+    expect(session.revision).toBe(revision);
+    expect(session.state.components[id]).toEqual(before);
+  });
+
   it('adds a property, binds a heading and a condition to it, exposes a part and styles a variant option', async () => {
     const { session, id, owner } = await hero();
     const host = hostFor(session, authorityOf(session.state, id, null));

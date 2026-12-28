@@ -24,7 +24,7 @@ import type {
   StyleProps,
   TokensDoc
 } from './types';
-import { STYLE_COVERS, STYLE_PROP_MAP } from './styles';
+import { STYLE_COVERS, STYLE_PROP_MAP, type StyleLayer } from './styles';
 
 /** A preset's ID: `sp_` and lowercase letters and digits, as `newId('sp')` makes one. */
 const PRESET_ID = /^sp_[a-z0-9]{8,32}$/;
@@ -136,6 +136,19 @@ export function linkedPresets(
 /** A preset's rules as the stylesheet writes them: only what a preset may hold. */
 export function presetRules(preset: StylePreset): StyleProps {
   return Object.fromEntries(Object.entries(preset.styles).filter(([k, v]) => isPresetStyleProp(k) && !presetValueError(v)));
+}
+
+/** Rules below the element's own layer, in stylesheet order. Keep the preset IDs with the rules for inspection. */
+export function linkedPresetLayers(
+  tokens: Pick<TokensDoc, 'stylePresets'>,
+  node: GraphNode
+): Array<StyleLayer & { presetId: string; name: string }> {
+  return linkedPresets(tokens, node).map(({ id, preset }) => ({
+    presetId: id,
+    name: preset.name,
+    styles: { base: presetRules(preset) },
+    strength: 1
+  }));
 }
 
 /**

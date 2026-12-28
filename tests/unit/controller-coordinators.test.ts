@@ -174,7 +174,7 @@ const COORDINATORS: Array<{ file: string; cls: string; field: string; delegated:
     file: 'src/main/controller/preview-runtime.ts',
     cls: 'PreviewRuntime',
     field: 'runtime',
-    delegated: ['startRuntime', 'retryPreview', 'windowClosed', 'windowOpened', 'settlePreview']
+    delegated: ['startRuntime', 'retryPreview', 'runtimeStatus', 'windowClosed', 'windowOpened', 'keepPreview', 'settlePreview']
   },
   {
     file: 'src/main/controller/early-previews.ts',

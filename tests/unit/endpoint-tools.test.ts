@@ -25,6 +25,7 @@ import {
   fetchesElsewhere,
   MAX_REVIEW_CHARS,
   saveQuestion,
+  TEST_ENDPOINT_ARGS,
   UPDATE_ENDPOINT_ARGS
 } from '@agent/endpoint-tools';
 import { endpointGuidance } from '@agent/orchestrator';
@@ -67,7 +68,7 @@ const put = (dir: string, rel: string, t: string) => {
 };
 
 /** A preview that answers every request with JSON holding the secret and a token it was just given: neither may leave the main process. */
-function preview() {
+function preview(answer?: unknown) {
   const seen: Array<{ url: string; method: string; body: string | null; type: string | null }> = [];
   const fetch = (async (url: string | URL, init?: RequestInit) => {
     const h = new Headers(init?.headers);
@@ -77,10 +78,13 @@ function preview() {
       body: typeof init?.body === 'string' ? init.body : null,
       type: h.get('content-type')
     });
-    return new Response(JSON.stringify({ ok: true, lead: { id: 'L1', email: 'ana@example.com' }, echo: SECRET, token: FRESH_TOKEN }), {
-      status: 201,
-      headers: { 'content-type': `application/json; note=${FRESH_TOKEN}` }
-    });
+    return new Response(
+      JSON.stringify(answer ?? { ok: true, lead: { id: 'L1', email: 'ana@example.com' }, echo: SECRET, token: FRESH_TOKEN }),
+      {
+        status: 201,
+        headers: { 'content-type': `application/json; note=${FRESH_TOKEN}` }
+      }
+    );
   }) as typeof globalThis.fetch;
   return { seen, fetch };
 }
@@ -155,6 +159,7 @@ function orchestrator(
         signal,
         blocked: async () => null,
         stillAllowed: () => true,
+        previewReady: async () => true,
         preview: () => 'http://127.0.0.1:5173',
         restartPreview: () => restarts.push(Date.now()),
         ...(opts.fetch ? { fetch: opts.fetch } : {})
@@ -201,7 +206,9 @@ describe('in an AI turn with Developer mode on', () => {
               status: 201,
               json: [
                 { path: 'lead.id', type: 'string' },
-                { path: 'lead.phone', type: 'string' }
+                { path: 'lead.phone', type: 'string' },
+                { path: 'lead.id', equals: 'L1' },
+                { path: 'ok', equals: false }
               ],
               includes: ['ana@']
             }
@@ -212,7 +219,7 @@ describe('in an AI turn with Developer mode on', () => {
         const r = lastResult(req);
         expect(r, JSON.stringify(r)).toMatchObject({
           ok: true,
-          status: 201,
+          httpStatus: 201,
           contentType: 'json',
           bytes: 117,
           truncated: false,
@@ -224,6 +231,8 @@ describe('in an AI turn with Developer mode on', () => {
             { check: 'status 201', passed: true },
             { check: 'lead.id is string', passed: true, found: 'string' },
             { check: 'lead.phone is string', passed: false, found: 'missing' },
+            { check: 'lead.id equals the expected value', passed: true, found: 'string' },
+            { check: 'ok equals the expected value', passed: false, found: 'boolean' },
             { check: 'contains “ana@”', passed: true }
           ]
         });
@@ -528,23 +537,116 @@ describe('what a model is offered', () => {
 });
 
 describe('the endpoint tools’ host', () => {
-  async function host(opts: { blocked?: string | null; writesBlocked?: string; preview?: string | null } = {}) {
+  async function host(opts: { answer?: unknown; blocked?: string | null; writesBlocked?: string; preview?: string | null } = {}) {
     const { dir, s } = await project();
     await s.beginRun('run_host');
     const restarts: number[] = [];
-    const net = preview();
+    const net = preview(opts.answer);
     const h = createAgentEndpoints({
       session: s,
       runId: 'run_host',
       signal: new AbortController().signal,
       blocked: async (write) => opts.blocked ?? (write ? (opts.writesBlocked ?? null) : null),
       stillAllowed: () => true,
+      previewReady: async () => true,
       preview: () => (opts.preview === undefined ? 'http://127.0.0.1:5173' : opts.preview),
       restartPreview: () => restarts.push(1),
       fetch: net.fetch
     });
     return { dir, s, h, restarts, net };
   }
+
+  it('checks the exact item, amount and type locally without revealing the response', async () => {
+    const { dir, h, net } = await host({
+      answer: {
+        currency: 'EUR',
+        total: 360,
+        items: [
+          { unit: 3600, ok: false, colour: 'Juniper', delay: null },
+          { unit: 360, ok: true, colour: 'Chalk' }
+        ]
+      }
+    });
+    put(dir, 'src/routes/api/estimate/+server.ts', 'export function POST() {}');
+    const request = TEST_ENDPOINT_ARGS.parse({
+      method: 'POST',
+      path: '/api/estimate',
+      expect: {
+        status: 201,
+        json: [
+          { path: 'items', type: 'array' },
+          { path: 'total', equals: 360 },
+          { path: 'items[0].unit', equals: 360 },
+          { path: 'items[1].unit', equals: 360 },
+          { path: 'items[1].unit', equals: '360' },
+          { path: 'items[0].ok', equals: false },
+          { path: 'items[1].ok', equals: false },
+          { path: 'items[0].delay', equals: null },
+          { path: 'items[1].delay', equals: null },
+          { path: 'items[0].colour', equals: 'juNiper' },
+          { path: 'items[1].colour', equals: 'Chalk' },
+          { path: 'items[1].colour', equals: 'Ch' }
+        ]
+      }
+    });
+    const r = await h.test(request);
+    if (!r.ok) throw Error(r.message);
+    expect(r.checks.every((check) => check.passed)).toBe(false);
+    expect(r.checks.map((check) => check.passed)).toEqual([
+      true,
+      true,
+      true,
+      false,
+      true,
+      false,
+      true,
+      false,
+      true,
+      false,
+      false,
+      true,
+      false
+    ]);
+    expect(r.checks[3]).toEqual({ check: 'items[0].unit equals the expected value', passed: false, found: 'number' });
+    expect(r.checks[9].found).toBe('missing');
+    expect(JSON.stringify(r)).not.toMatch(/Juniper|Chalk|3600|EUR/);
+    expect(net.seen).toHaveLength(1);
+  });
+
+  it('rejects ambiguous expectations and malformed paths before testing an endpoint', () => {
+    const valid = (item: object) =>
+      TEST_ENDPOINT_ARGS.safeParse({ method: 'GET', path: '/api/estimate', expect: { json: [item] } }).success;
+    for (const path of ['[0]', 'item', 'unit price', 'items[10][1].unit']) {
+      expect(valid({ path, type: 'number' }), path).toBe(true);
+      expect(valid({ path, equals: 0 }), path).toBe(true);
+    }
+    for (const path of [
+      '',
+      '.',
+      'items[01]',
+      'items..unit',
+      'items[0]unit',
+      'items.[0]',
+      'items[].unit',
+      'items[price]',
+      'items[-1].unit',
+      'price.',
+      '.unit'
+    ]) {
+      expect(valid({ path, type: 'number' }), path).toBe(false);
+      expect(valid({ path, equals: 0 }), path).toBe(false);
+    }
+    for (const other of [
+      {},
+      { type: 'number', equals: 3 },
+      { equals: { a: 1 } },
+      { equals: [] },
+      { equals: 2 ** 55 },
+      { equals: 'x'.repeat(201) }
+    ]) {
+      expect(valid({ path: 'items[1]', ...other })).toBe(false);
+    }
+  });
 
   it('lists only the endpoints under /api/, with variable names and never their values', async () => {
     const { dir, h } = await host();
@@ -778,6 +880,7 @@ describe('the endpoint tools’ host, its checks', () => {
       signal: new AbortController().signal,
       blocked: async () => null,
       stillAllowed: () => true,
+      previewReady: async () => true,
       preview: () => null,
       restartPreview: () => undefined
     });
@@ -818,6 +921,7 @@ describe('the endpoint tools’ host, its checks', () => {
       signal: new AbortController().signal,
       blocked: async () => null,
       stillAllowed: () => true,
+      previewReady: async () => true,
       preview: () => 'http://127.0.0.1:5173',
       restartPreview: () => undefined,
       fetch

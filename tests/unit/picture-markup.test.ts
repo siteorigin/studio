@@ -319,6 +319,7 @@ describe('the hero’s preload', () => {
       imports?: string;
       ownFlag?: boolean;
       slotted?: boolean;
+      portrait?: boolean;
     } = {}
   ) => {
     const s = site(opts.asset === undefined ? picture('hero') : opts.asset);
@@ -338,6 +339,7 @@ describe('the hero’s preload', () => {
       icon: 'component',
       // A property of its own named `so_eager` is the placement's to set: the page never hands it the flag.
       properties: {
+        ...(opts.portrait ? { portrait: { type: 'image', label: 'Portrait', default: { assetId: null, alt: '' } } } : {}),
         photo: { type: 'image', label: 'Photo', default: { assetId: null, alt: '' } },
         ...(opts.ownFlag ? { so_eager: { type: 'boolean', label: 'Eager', default: false } } : {})
       },
@@ -353,7 +355,7 @@ describe('the hero’s preload', () => {
       id: 'code',
       kind: 'instance',
       definitionId: def.id,
-      props: { photo: { assetId: HERO, alt: 'Ours' } },
+      props: { photo: { assetId: HERO, alt: 'Ours' }, ...(opts.portrait ? { portrait: { assetId: 'a_other', alt: 'Portrait' } } : {}) },
       ...(opts.slotted ? { slots: { body: ['inside'] } } : {})
     } as InstanceNode;
     // Content given to its slot, which its markup never shows.
@@ -433,6 +435,29 @@ describe('the hero’s preload', () => {
         { rel: 'preload', as: 'image', fetchpriority: 'high', type: 'image/avif', imagesrcset: pic.source.srcset, imagesizes: '100vw' }
       ]);
     }
+  });
+
+  it('preloads the first of two distinct cover photos when only it is eager, regardless of property order', async () => {
+    const options = { portrait: true, script: 'let { photo, portrait, so_eager = false, open = false } = $props();' };
+    const first = '<Pic image={photo} eager={so_eager} sizes="(min-width: 768px) 60vw, 100vw" />';
+    const second = '<Pic image={portrait} sizes="32vw" />';
+    const { head, body } = await renderHome(codeHero(first + second, options));
+    const { source, img } = codePicture(body);
+    expect(img.loading).toBe('eager');
+    expect(source.srcset).toContain('hero-');
+    expect(preloads(head)).toEqual([
+      { rel: 'preload', as: 'image', fetchpriority: 'high', type: 'image/avif', imagesrcset: source.srcset, imagesizes: source.sizes }
+    ]);
+    expect(body).toMatch(/<img [^>]*other-[^>]*loading="lazy"/);
+    for (const markup of [
+      second + first,
+      first + '<Pic image={portrait} eager />',
+      first + '<Pic image={photo} />',
+      first + '<Pic image={open ? portrait : photo} />',
+      '{#if open}' + first + '{/if}' + second,
+      '<Pic image={open ? photo : portrait} eager />' + second
+    ])
+      expect(preloads((await renderHome(codeHero(markup, options))).head), markup).toEqual([]);
   });
 
   it('asks for nothing from code whose eager picture the head cannot read as the page renders it', async () => {

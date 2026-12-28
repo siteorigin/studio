@@ -152,7 +152,11 @@ export class PreviewStage {
 
   /** The running preview's address, or null while none is up and running. */
   previewServerUrl(): string | null {
-    return this.context.dev?.status.state === 'ready' ? (this.context.dev.status as { url: string }).url : null;
+    // A new reader can arrive while a windowless preview is stopping.
+    // That process may still say ready until it exits. The runtime tracks
+    // the pending restart and only gives out the new server's address.
+    const status = this.peers.runtime.runtimeStatus();
+    return status.state === 'ready' ? status.url : null;
   }
 
   /** A newly generated route can briefly return 404 while Vite takes the latest files. */

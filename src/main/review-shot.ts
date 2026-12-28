@@ -13,6 +13,7 @@
  * It speaks to the page through the Chrome DevTools Protocol only (a session on one page), so the app's hidden window
  * (main/review-capture) and a test's headless Chromium run exactly the same steps.
  */
+import { isDeepStrictEqual } from 'node:util';
 import {
   MAX_REVIEW_COPY_BLOCKS,
   MAX_REVIEW_COPY_CHARS,
@@ -21,6 +22,17 @@ import {
   type ReviewCopy
 } from '@shared/review-edition';
 import { integrationRequest, posthogScript } from '@shared/integrations';
+import {
+  captureAnchor,
+  captureArea,
+  MAX_DIFF_PIXELS,
+  MAX_SHOT_HEIGHT,
+  needsPageRaster,
+  type Box,
+  type CaptureRequest
+} from './capture-area';
+import type { PaletteScheme } from '@shared/color-scheme';
+import { openDisclosure, readOutline, styleControl, type OutlineRequest, type PageOutline } from './review-outline';
 
 /**
  * A DevTools Protocol session attached to one page. `sessionId`: a session the page's own session attached to (one of
@@ -33,20 +45,45 @@ export interface CdpPage {
   listen(listener: (method: string, params: Record<string, unknown>, sessionId?: string) => void): () => void;
 }
 
-export type ReviewShot =
-  { ok: true; png: Buffer; height: number; copy: ReviewCopy | null } | { ok: false; reason: ReviewCaptureReason; detail: string };
+export type ReviewFailure = { ok: false; reason: ReviewCaptureReason; detail: string };
+interface CapturedFrame {
+  ok: true;
+  png: Buffer;
+  height: number;
+  copy: ReviewCopy | null;
+  geometry?: unknown;
+  clip?: Box;
+  control?: { role: string; area: Box };
+  disclosure?: Box;
+}
+export type ReviewShot = (CapturedFrame & { atRest?: CapturedFrame }) | ReviewFailure;
+/** Aligning a crop may change sampling, never the document or its geometry. */
+export function sameFrame(first: CapturedFrame, next: CapturedFrame) {
+  return (
+    first.height === next.height &&
+    isDeepStrictEqual(first.control, next.control) &&
+    isDeepStrictEqual(first.disclosure, next.disclosure) &&
+    isDeepStrictEqual(first.geometry, next.geometry)
+  );
+}
+
+export type ReviewOutline = { ok: true; outline: PageOutline } | ReviewFailure;
 
 export interface ShotOptions {
+  /** Show the page as a visitor with this colour preference, independent of the machine taking the picture. */
+  scheme?: PaletteScheme;
+  /** Ask only an isolated preview for the boxes painted in this exact capture. */
+  frame?: CaptureRequest;
   /** Ends the photograph under way (the project closed). */
   signal?: AbortSignal;
   /** How long the whole photograph may take. */
   timeoutMs?: number;
   /** How long fonts get to settle once the page has loaded. */
   fontMs?: number;
+  /** The page is an isolated preview, put in place by its script once it has loaded: it is walked only then. */
+  mounts?: boolean;
 }
 
-/** The tallest page pictured, in CSS pixels; a taller one is unavailable rather than cut short. */
-export const MAX_SHOT_HEIGHT = 16384;
 /** The viewport's height while the page is laid out (vh units and the first screen), as a laptop's. */
 export const VIEW_HEIGHT = 900;
 const SHOT_MS = 30000;
@@ -66,28 +103,85 @@ const AWAITED = new Set(['Document', 'Stylesheet', 'Image', 'Font', 'Script']);
 const STILL_CSS =
   'html { scroll-behavior: auto !important; } *, *::before, *::after { animation-duration: 0s !important; animation-delay: 0s !important; animation-iteration-count: 1 !important; transition: none !important; }';
 
+// When a preview paints a scaled photo during mount, Chromium can reuse
+// tiles sampled at different sizes. A focus ring then seems to change an
+// unrelated photo. Lay out both isolated snapshots before painting either
+// of them. Keep layout and the viewport intact, including for lazy photos.
+const HOLD_PAINT = ':root { opacity: 0 !important; }';
+// Hold the actual node. Querying for a marker could remove a style
+// supplied by the page and leave the entire comparison transparent.
+const PAINT_STYLE = "document[Symbol.for('siteorigin.review.paint')]";
+const DEFER_PAINT = `if (window === window.top) {
+  document.addEventListener('DOMContentLoaded', () => {
+    const style = document.createElement('style');
+    ${PAINT_STYLE} = style;
+    style.textContent = ${JSON.stringify(HOLD_PAINT + ' img { visibility: hidden !important; }')};
+    document.head.append(style);
+  }, {once: true});
+}`;
+
+const REVEAL = `(async () => {
+  ${PAINT_STYLE}?.remove();
+  delete ${PAINT_STYLE};
+  await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  return true;
+})()`;
+
+// A change of pseudo-class can repaint only some of the tiles behind
+// an open menu. Repaint the whole isolated document for each sample,
+// without changing any element's layout, visibility or focus.
+const REPAINT = `(async () => {
+  const painted = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  const style = document.createElement('style');
+  style.textContent = ${JSON.stringify(HOLD_PAINT)};
+  document.head.append(style);
+  await painted();
+  style.remove();
+  await painted();
+  return true;
+})()`;
+
 /**
- * Run in the page once it has loaded: freezes motion, loads lazy images now, walks down the page a screen at a time
+ * Run in the page once it has loaded: freezes motion, walks down the page a screen at a time
  * so anything waiting to come into view asks for what it needs, comes back to the top, and waits for the fonts. Every
  * image is decoded as it is drawn (#5825): Chromium may draw a frame without an image it decodes on the side (a lazy
- * one is marked so) until its decode lands, and the picture is a frame drawn once, of the whole page.
+ * one is marked so) until its decode lands. Each picture is one frame of the whole page or the requested crop.
  */
-const SETTLE = (fontMs: number) => `(async () => {
+const SETTLE = (fontMs: number, first: boolean) => `(async () => {
   const frame = () => new Promise((r) => requestAnimationFrame(() => r()));
-  const style = document.createElement('style');
-  style.textContent = ${JSON.stringify(STILL_CSS)};
-  document.head.append(style);
+  if (${first}) {
+    const style = document.createElement('style');
+    style.textContent = ${JSON.stringify(STILL_CSS)};
+    document.head.append(style);
+  }
+  // Keep loading="lazy". Changing it to eager disables sizes="auto"
+  // for the image and its picture sources. Chromium can then swap a
+  // correctly sized photo for a full-width source during the capture.
   for (const img of document.images) img.decoding = 'sync';
-  for (const img of document.querySelectorAll('img[loading="lazy"]')) img.loading = 'eager';
-  const step = Math.max(200, innerHeight);
-  for (let y = 0, i = 0; y < document.documentElement.scrollHeight && i < 200; y += step, i++) {
-    scrollTo(0, y);
+  // On subsequent control states, reflow before checking for any
+  // newly visible lazy pictures. Avoid an unnecessary second scroll.
+  if (!${first}) { await frame(); await frame(); }
+  if (${first} || Array.from(document.images).some(i => i.loading === 'lazy' && !i.currentSrc && i.getClientRects().length)) {
+    const step = Math.max(200, innerHeight);
+    for (let y = 0, i = 0; y < document.documentElement.scrollHeight && i < 200; y += step, i++) {
+      scrollTo(0, y);
+      await frame();
+    }
+    scrollTo(0, 0);
     await frame();
   }
-  scrollTo(0, 0);
-  await frame();
   await Promise.race([document.fonts.ready, new Promise((r) => setTimeout(r, ${fontMs}))]);
   return true;
+})()`;
+
+/** Run in an isolated preview: null once its page is in place, or why it is not. The picture's own deadline ends the wait. */
+const MOUNTED = `(async () => {
+  for (;;) {
+    const p = window.__siteoriginPreview;
+    if (p?.mounted === true) return null;
+    if (p?.error) return String(p.error);
+    await new Promise((r) => setTimeout(r, 20));
+  }
 })()`;
 
 /** What the page is shown as: a visitor who asks for reduced motion, so nothing of a generated site's motion arms. */
@@ -109,6 +203,14 @@ const CHECK = `(async () => {
     // One that asks for a picture and has none yet (a lazy one the page put in after the walk down it, which only
     // the picture's own layout reaches) would be pictured empty. One that asks for none, or is not laid out, shows
     // nothing either way.
+    // The picture spans the full height but only this viewport's width.
+    // A later slide may have no source, or name a resource used elsewhere
+    // on the page while decode() still waits for a horizontal scroll.
+    // Keep sizes="auto" intact and still check every partial slide.
+    if (img.loading === 'lazy' && (!src || !img.complete)) {
+      const { left, right } = img.getBoundingClientRect();
+      if (left >= innerWidth || right <= 0) continue;
+    }
     if (!src) {
       if ((img.getAttribute('src') || img.getAttribute('srcset')) && img.getClientRects().length && img.checkVisibility()) broken.push(img.src || img.getAttribute('srcset'));
       continue;
@@ -395,8 +497,22 @@ class Stop extends Error {
   }
 }
 
-/** Photograph the page at `url` laid out `width` CSS pixels wide, through the DevTools session `page`. */
-export async function shootReviewPage(page: CdpPage, url: string, width: number, opts: ShotOptions = {}): Promise<ReviewShot> {
+/** Photograph the page at `width` CSS pixels or read its outline under the same loading and isolation rules. */
+export function shootReviewPage(page: CdpPage, url: string, width: number, opts?: ShotOptions): Promise<ReviewShot>;
+export function shootReviewPage(
+  page: CdpPage,
+  url: string,
+  width: number,
+  opts: ShotOptions,
+  outline: OutlineRequest
+): Promise<ReviewOutline>;
+export async function shootReviewPage(
+  page: CdpPage,
+  url: string,
+  width: number,
+  opts: ShotOptions = {},
+  outline?: OutlineRequest
+): Promise<ReviewShot | ReviewOutline> {
   const origin = new URL(url).origin;
   /** The requests under way, by ID, with their addresses. */
   const pending = new Map<string, string>();
@@ -546,9 +662,15 @@ export async function shootReviewPage(page: CdpPage, url: string, width: number,
     await race(page.send('Network.setCacheDisabled', { cacheDisabled: true }));
     await race(page.send('Emulation.setDeviceMetricsOverride', { width, height: VIEW_HEIGHT, deviceScaleFactor: 1, mobile: false }));
     await race(page.send('Emulation.setScrollbarsHidden', { hidden: true }));
-    await race(page.send('Emulation.setEmulatedMedia', AT_REST));
+    // As the page scrolls, Chromium on Linux places a pointer of its own at its top left corner, and whatever is there
+    // is pictured hovered. No input reaches the page but the Tab check's own keys.
+    if (outline?.order !== 'tab') await race(page.send('Input.setIgnoreInputEvents', { ignore: true }));
+    const media = opts.scheme ? { features: [...AT_REST.features, { name: 'prefers-color-scheme', value: opts.scheme }] } : AT_REST;
+    await race(page.send('Emulation.setEmulatedMedia', media));
     const tree = (await race(page.send('Page.getFrameTree'))) as { frameTree: { frame: { id: string } } };
     mainFrame = tree.frameTree.frame.id;
+    const deferred = !!(opts.mounts && opts.frame?.preferPageRaster && opts.frame.view !== 'wireframe' && !outline);
+    if (deferred) await race(page.send('Page.addScriptToEvaluateOnNewDocument', { source: DEFER_PAINT }));
     const nav = (await race(page.send('Page.navigate', { url }))) as { errorText?: string };
     if (nav.errorText) throw new Stop('navigation', `The page could not be opened (${nav.errorText}).`);
     await until(() => loaded || !!documentFailed);
@@ -558,60 +680,190 @@ export async function shootReviewPage(page: CdpPage, url: string, width: number,
       throw new Stop('navigation', `The review server answered ${doc ? doc.status : 'nothing'} for this page.`);
     // A redirect to another page would picture that page under this one's name.
     if (doc.url !== url) throw new Stop('navigation', `The page led to ${shortUrl(doc.url, origin)} instead.`);
-    await evaluate<boolean>(SETTLE(opts.fontMs ?? FONT_MS));
-    await until(() => pending.size === 0 && Date.now() - lastActivity >= QUIET_MS);
-    assetsOk();
-    await shown();
-    assetsOk();
-    const metrics = (await race(page.send('Page.getLayoutMetrics'))) as {
-      cssContentSize?: { height: number };
-      contentSize: { height: number };
-    };
-    const height = Math.ceil((metrics.cssContentSize ?? metrics.contentSize).height);
-    if (height > MAX_SHOT_HEIGHT)
-      throw new Stop('too-tall', `The page is ${height} px tall at this width, more than the ${MAX_SHOT_HEIGHT} px a capture can hold.`);
-    if (height < 1) throw new Stop('failed', 'The page shows nothing to capture.');
-    capturing = true;
-    const shot = (await race(
-      page.send('Page.captureScreenshot', {
-        format: 'png',
-        captureBeyondViewport: true,
-        fromSurface: true,
-        clip: { x: 0, y: 0, width, height, scale: 1 }
-      })
-    )) as { data: string };
-    const png = Buffer.from(shot.data, 'base64');
-    const size = pngSize(png);
-    if (!size || size.width !== width || size.height !== height)
-      throw new Stop(
-        'failed',
-        `The picture came out ${size ? `${size.width} × ${size.height}` : 'unreadable'} instead of ${width} × ${height}.`
-      );
-    // A request of the page's own that failed while the picture was being taken is missing from it, and so is an
-    // image the page put in place meanwhile (a timer of its own) that cannot be drawn.
-    assetsOk();
-    await shown();
-    assetsOk();
-    // Something the page asked for before the picture and is still waiting for may be missing from it.
-    if (pending.size)
-      throw new Stop(
-        'assets',
-        `The page was still loading: ${[...pending.values()]
-          .slice(0, 5)
-          .map((u) => shortUrl(u, origin))
-          .join(', ')}.`
-      );
-    // The words the picture shows, as text, read once the picture is known to be whole (so a page whose text cannot
-    // be read in the time left keeps its picture all the same, unless the capture was stopped).
-    let copy: ReviewCopy | null = null;
-    try {
-      const read = await evaluate<unknown>(COPY);
-      if (isReviewCopy(read)) copy = read;
-    } catch (e) {
-      if (opts.signal?.aborted) throw e;
+    if (opts.mounts) {
+      const why = await evaluate<string | null>(MOUNTED);
+      if (why !== null) throw new Stop('failed', `The page could not be shown: ${why}`);
     }
-    if (opts.signal?.aborted) throw new Stop('failed', 'The capture was stopped.');
-    return { ok: true, png, height, copy };
+    const layout = async (first: boolean) => {
+      await evaluate<boolean>(SETTLE(opts.fontMs ?? FONT_MS, first));
+      await until(() => pending.size === 0 && Date.now() - lastActivity >= QUIET_MS);
+      assetsOk();
+    };
+    if (deferred) {
+      // Painting before all the bytes arrive can make Chromium use a
+      // different decoder for the same photo on two visits. Opacity alone
+      // still lets the compositor rasterise it. Keep images hidden through
+      // the lazy-loading walk, then restore their accessible names before
+      // looking for a disclosure or a control named by its image.
+      await layout(true);
+      await evaluate<boolean>(REVEAL);
+    }
+    const disclosure = outline?.openDisclosure ?? opts.frame?.openDisclosure;
+    if (disclosure && !opts.mounts) throw new Stop('failed', 'Disclosures can only be opened on an isolated preview.');
+    const opened = disclosure ? await race(openDisclosure(page, disclosure)) : undefined;
+    const requestedControl = outline?.control ?? opts.frame?.control;
+    if (requestedControl && !opts.mounts) throw new Stop('failed', 'Control styles can only be shown on an isolated preview.');
+    const styled = requestedControl && (await race(styleControl(page, requestedControl)));
+    const frame = opts.frame;
+    const paired = styled && frame?.withRest && frame.view !== 'wireframe';
+    const dimensions = async () => {
+      const metrics = (await race(page.send('Page.getLayoutMetrics'))) as {
+        cssContentSize: { height: number; width: number };
+        cssLayoutViewport?: { pageX: number };
+      };
+      const height = Math.ceil(metrics.cssContentSize.height);
+      if (height < 1) throw new Stop('failed', 'The page shows nothing to capture.');
+      // The bridge and Studio measure from the left of the initial viewport.
+      // Chromium's image starts at the left of the entire scrollable page,
+      // which can be further left for a right-to-left document.
+      const offset =
+        metrics.cssContentSize.width > width && metrics.cssLayoutViewport
+          ? Math.round(metrics.cssLayoutViewport.pageX - (await evaluate<number>('window.scrollX')))
+          : 0;
+      return { height, offset };
+    };
+    const settle = async (first: boolean) => {
+      if (!first || !deferred || disclosure || styled) await layout(first && !deferred);
+      await shown();
+      if (paired) await evaluate<boolean>(REPAINT);
+      assetsOk();
+      return dimensions();
+    };
+    const size = await settle(true);
+    const { height } = size;
+    if (outline) {
+      if (outline.order === 'tab' && !opts.mounts) throw new Stop('failed', 'Tab checks require an isolated preview.');
+      const result = await race(readOutline(page, url, width, height, outline, opts.signal));
+      if (opened) await race(opened.verify());
+      if (styled) await race(styled.verify());
+      await shown();
+      assetsOk();
+      return { ok: true, outline: result };
+    }
+    // Hover and focus can grow or shrink a page. Once either state
+    // requires a direct crop, take every remaining sample the same way.
+    let tallest = height;
+    const capture = async (
+      { height, offset }: Awaited<ReturnType<typeof dimensions>>,
+      enabled: boolean,
+      anchor?: Box
+    ): Promise<CapturedFrame> => {
+      tallest = Math.max(tallest, height);
+      const control = enabled && styled ? await race(styled.measure(width, height)) : undefined;
+      const disclosure = opened ? await race(opened.measure(width, height)) : undefined;
+      const focus = enabled ? (frame?.restAnchor ?? captureAnchor(frame, { control, disclosure })) : anchor;
+      let geometryScript: string | undefined;
+      let geometry: unknown;
+      if (frame && opts.mounts && (frame.target || frame.view !== 'page')) {
+        // The bridge walks only the requested rectangle. Resolve named and
+        // auto-centred crops before it filters out blocks below the fold.
+        const { view, target, padding } = frame;
+        const region = target ? undefined : captureArea({ ...frame, view: 'page' }, width, height, undefined, focus);
+        if (typeof region === 'string') throw new Stop('failed', region);
+        const query = { view, target, padding, area: region?.bounds };
+        geometryScript = `window.__siteoriginPreview?.geometry?.(${JSON.stringify(query)})`;
+        geometry = await evaluate<unknown>(geometryScript);
+      }
+      const crop = frame ? captureArea(frame, width, height, geometry, focus) : undefined;
+      if (typeof crop === 'string') throw new Stop('failed', crop);
+      const cropped = frame && !needsPageRaster(frame, width, tallest) ? crop?.bounds : undefined;
+      const clip = cropped ?? { x: 0, y: 0, width, height };
+      if (clip.height > MAX_SHOT_HEIGHT)
+        throw new Stop(
+          'too-tall',
+          `The page is ${height} px tall at this width, more than the ${MAX_SHOT_HEIGHT} px a capture can hold.${frame ? ' Choose an area, a target or a shorter height.' : ''}`
+        );
+      capturing = true;
+      const shot = (await race(
+        page.send('Page.captureScreenshot', {
+          format: 'png',
+          captureBeyondViewport: true,
+          fromSurface: true,
+          clip: { ...clip, x: clip.x + offset, scale: 1 }
+        })
+      )) as { data: string };
+      const png = Buffer.from(shot.data, 'base64');
+      if (opened) await race(opened.verify());
+      if (styled) await race(styled.verify(enabled));
+      if (frame && (geometryScript || styled || opened || offset)) {
+        const moved =
+          !isDeepStrictEqual({ height, offset }, await dimensions()) ||
+          (geometryScript && !isDeepStrictEqual(geometry, await evaluate<unknown>(geometryScript))) ||
+          (styled && enabled && !isDeepStrictEqual(control, await race(styled.measure(width, height)))) ||
+          (opened && !isDeepStrictEqual(disclosure, await race(opened.measure(width, height))));
+        if (moved) throw new Stop('failed', 'The page layout changed during capture. Wait for the page to settle and try again.');
+      }
+      const size = pngSize(png);
+      if (!size || size.width !== clip.width || size.height !== clip.height)
+        throw new Stop(
+          'failed',
+          `The picture came out ${size ? `${size.width} × ${size.height}` : 'unreadable'} instead of ${clip.width} × ${clip.height}.`
+        );
+      // A request of the page's own that failed while the picture was being taken is missing from it, and so is an
+      // image the page put in place meanwhile (a timer of its own) that cannot be drawn.
+      assetsOk();
+      await shown();
+      assetsOk();
+      // Something the page asked for before the picture and is still waiting for may be missing from it.
+      if (pending.size)
+        throw new Stop(
+          'assets',
+          `The page was still loading: ${[...pending.values()]
+            .slice(0, 5)
+            .map((u) => shortUrl(u, origin))
+            .join(', ')}.`
+        );
+      // The words the picture shows, as text, read once the picture is known to be whole (so a page whose text cannot
+      // be read in the time left keeps its picture all the same, unless the capture was stopped).
+      let copy: ReviewCopy | null = null;
+      if (!frame)
+        try {
+          const read = await evaluate<unknown>(COPY);
+          if (isReviewCopy(read)) copy = read;
+        } catch (e) {
+          if (opts.signal?.aborted) throw e;
+        }
+      if (opts.signal?.aborted) throw new Stop('failed', 'The capture was stopped.');
+      return {
+        ok: true,
+        png,
+        height,
+        copy,
+        ...(control ? { control } : {}),
+        ...(disclosure ? { disclosure } : {}),
+        ...(geometry !== undefined ? { geometry } : {}),
+        ...(cropped ? { clip: cropped } : {})
+      };
+    };
+    let shownFrame = await capture(size, true);
+    if (!paired || (shownFrame.clip?.height ?? height) * (shownFrame.clip?.width ?? width) > MAX_DIFF_PIXELS) return shownFrame;
+
+    // Compare a CSS interaction in one document. Rerendering a fresh
+    // page can cause Chromium to resample unrelated scaled photographs.
+    // Repeat both states and require every pixel and box to agree.
+    const sample = async (enabled: boolean) => {
+      capturing = false;
+      await race(styled.set(enabled));
+      return capture(await settle(false), enabled, captureAnchor(frame, shownFrame));
+    };
+    const atRest = await sample(false);
+    const confirm = async (expected: CapturedFrame, enabled: boolean) => {
+      if (!isDeepStrictEqual(expected, await sample(enabled)))
+        throw new Stop('failed', 'The control did not produce stable pictures for comparison.');
+    };
+    if (!shownFrame.clip && atRest.clip) {
+      // The first image used the full page. Verify two cropped samples
+      // of each state, alternating between them as for a normal pair.
+      const aligned = await sample(true);
+      if (!aligned.clip || !sameFrame(shownFrame, aligned)) throw new Stop('failed', 'The control changed size during comparison.');
+      shownFrame = aligned;
+      await confirm(atRest, false);
+      await confirm(shownFrame, true);
+    } else {
+      await confirm(shownFrame, true);
+      await confirm(atRest, false);
+    }
+    return { ...shownFrame, atRest };
   } catch (e) {
     if (e instanceof Stop) return { ok: false, reason: e.reason, detail: e.message };
     return { ok: false, reason: 'failed', detail: `The page could not be captured: ${e instanceof Error ? e.message : String(e)}` };

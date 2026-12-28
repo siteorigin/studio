@@ -19,6 +19,8 @@ import {
 } from '@shared/api';
 import { entryNoun, inSentence, postEntryNoun } from '@shared/collections';
 import { refKey, type ElementRef, type ProjectState } from '@shared/types';
+import { placementItems } from '@shared/item-styles';
+import { selectedListText } from '@shared/list-text';
 import { inDefinition, placementsOn, refExists, refLabel, studioRef, withoutSlot } from '@shared/model';
 import type { DefinitionMode } from '@shared/studio';
 import { NEW_STUDIO } from '@shared/studio-view';
@@ -145,7 +147,7 @@ function draftKey(owner: string | undefined, choice: ChatEditScope | 'wide', ref
 }
 
 /** Identify what Edit reaches even if the page is renamed or two different elements have the same label. */
-export function draftTarget(scope: ComposerScope, choice: ChatEditScope | 'wide', chip: string): ChatDraftTarget {
+export function draftTarget(scope: ComposerScope, choice: ChatEditScope | 'wide', chip: string, selectionText?: string): ChatDraftTarget {
   const specific = targetKey(scope);
   const page = !specific && scope.page;
   const selected = choice === 'selection' ? selectedRefs(scope) : [];
@@ -155,6 +157,9 @@ export function draftTarget(scope: ComposerScope, choice: ChatEditScope | 'wide'
   else if (page && selected.length) label = `${chip} on “${page.title}”`;
   else if (page && choice === 'site') label = `${chip} from “${page.title}”`;
   else if (scope.component && selected.length) label = `${chip} in ${scope.component.name}`;
+  // A shared part alone cannot restore the field the author clicked. Distinguish rows in the draft without offering
+  // to return to the entire part, even when two prices and their visible labels match.
+  if (selected.length === 1 && selectionText) return { key: JSON.stringify([key, selectionText]), label };
   // Returning to a single page or element is safe to offer. Never persist a whole-site grant or
   // replace several layers or a repeated item with just one of their containing elements.
   if (!page || choice === 'site' || choice === 'wide' || selected.length > 1 || selected[0]?.itemPath?.length) return { key, label };
@@ -260,6 +265,17 @@ export function composerScope(
   return { page, component: null, selection, selectionLabel: selection ? refLabel(state, selection) : null, ...together };
 }
 
+/** Name the single cell the text edit reaches. Canvas styling can still
+ * apply to the whole part. Keep the ordinal on the sent message, but find
+ * the live position by item ID again when sending the next one. */
+export function selectedCellLabel(state: ProjectState, scope: ComposerScope, bind?: string) {
+  if (scope.additionalSelections?.length) return;
+  const hit = selectedListText(state, scope.selection, bind);
+  if (!hit) return;
+  const row = placementItems(hit.def, hit.node, hit.prop).findIndex((r) => r.id === hit.itemId);
+  if (row >= 0) return hit.label + ' in item ' + (row + 1);
+}
+
 /**
  * How far the next message goes, from the composer's choice: the selected element only while one is selected. With
  * nothing selected, the choice to keep to a selection keeps to the page, so an edit starts there by default. With the
@@ -337,7 +353,7 @@ export function withGrant(ctx: ChatContext, wholeSite: boolean): ChatContext {
   if (ctx.scope === 'page' && !ctx.selection) return { ...ctx, scope: 'site' };
   if (ctx.scope !== 'selection' || !ctx.selection) return ctx;
   // The whole site goes without a selection: what was selected may be gone, changed by the run being carried on.
-  const { additionalSelections: _layers, ...rest } = ctx;
+  const { additionalSelections: _layers, selectionText: _marker, ...rest } = ctx;
   return { ...rest, selection: null, selectionLabel: null, scope: 'site' };
 }
 
@@ -381,6 +397,7 @@ export function chatContextFor(
   scope: ComposerScope,
   opts: {
     enabled: { page: boolean; scope: ChatEditScope };
+    selectionText?: string;
     viewport: number;
     assetIds?: string[];
     textFiles?: ChatTextFile[];
@@ -446,7 +463,8 @@ export function chatContextFor(
     pageId: page ? page.id : home,
     pageTitle: page ? page.title : (state.pages[home]?.title ?? ''),
     selection: selection ? structuredClone(selection) : null,
-    selectionLabel: selection ? scope.selectionLabel : null,
+    ...(selection && opts.selectionText && !scope.additionalSelections?.length ? { selectionText: opts.selectionText } : {}),
+    selectionLabel: selection ? (selectedCellLabel(state, scope, opts.selectionText) ?? scope.selectionLabel) : null,
     // The layers selected together with it go with it (#2064); a page or site request sends none.
     ...(selection && scope.additionalSelections?.length ? { additionalSelections: structuredClone(scope.additionalSelections) } : {}),
     ...(scope.component ? { component: { ...scope.component } } : {}),
@@ -483,7 +501,7 @@ export function requestTarget(m: Pick<ChatMessage, 'context'> | undefined): stri
     c.mode ?? 'edit',
     c.scope ?? null,
     c.pageId ?? null,
-    sel ? [sel.owner, sel.instancePath ?? [], sel.nodeId] : null,
+    sel ? [sel.owner, sel.instancePath ?? [], sel.nodeId, sel.itemPath ?? [], sel.partId ?? null, c.selectionText ?? null] : null,
     // Two groups can share their selection and their label ("3 sections"): told apart by the layers in them.
     ...(Array.isArray(c.additionalSelections) && c.additionalSelections.length
       ? [c.additionalSelections.map((r) => (typeof r?.nodeId === 'string' ? r.nodeId : '')).sort()]

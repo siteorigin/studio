@@ -35,7 +35,8 @@ export function useScopeChip(chat: { state: ChatState; starters: Starters; targe
 
   // The element a message is limited to, named as the agent limits it: an element inside a placed component, by that
   // component, or by the part of it selected.
-  const boundary = boundaryOf(st, scope.selection);
+  const { cellLabel } = chat.target;
+  const boundary = cellLabel ?? boundaryOf(st, scope.selection);
   const partOnly = selectsPart(st, scope.selection);
   // An edit is limited by the containing placement; a question is about the element itself.
   const selName = askMode ? selLabel : (boundary ?? selLabel);
@@ -203,7 +204,9 @@ export function useScopeChip(chat: { state: ChatState; starters: Starters; targe
                             : askMode
                               ? 'The selected element'
                               : partOnly
-                                ? 'Only this part of the component'
+                                ? cellLabel
+                                  ? 'Only this field of this item'
+                                  : 'Only this part of the component'
                                 : boundary
                                   ? `The component that holds ${selLabel}`
                                   : 'Only this element',

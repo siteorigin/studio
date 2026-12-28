@@ -445,9 +445,14 @@ export function diagnosticsWith(session: CommandsHost, advice: AdviceValidation)
  * live session's guests are sent), without the sample content the author kept as it is: nothing read from disk, so
  * nothing of this computer's own. Worked out once per state.
  */
-export function documentDiagnostics(session: CommandsHost, state: ProjectState): Diagnostic[] {
+export function documentDiagnostics(session: CommandsHost, state: ProjectState, advicePages?: ReadonlySet<string>): Diagnostic[] {
   try {
-    return withoutKeptSamples(session.problemsOf(state), session.keptSamples.kept, session.keptSamples.fixtures);
+    // An edit receipt can limit page advice. Keep the complete save checks
+    // and the per-tree caches, never store a partial Project health result.
+    const problems = advicePages
+      ? problemsWith(session, state, adviceValidation(state, session.validation, advicePages))
+      : session.problemsOf(state);
+    return withoutKeptSamples(problems, session.keptSamples.kept, session.keptSamples.fixtures);
   } catch (e) {
     if (session.readOnly) return [];
     throw e;

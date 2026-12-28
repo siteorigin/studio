@@ -41,6 +41,7 @@ import {
 import type {
   AppSettings,
   CredentialProtection,
+  AgentAccess,
   GitRuntimeInfo,
   SettingsPatch,
   ProviderConnectResult,
@@ -66,10 +67,12 @@ import { localStudentName, STUDIO_ONE } from '@shared/ai-students';
 import { recommendedSize, useEditorModels } from '../lib/editor-models';
 import { EditorModels } from './EditorModels';
 import { DialogHandoff, dialogOpener, Modal, Segmented, Spinner, SwitchRow, Tabs } from '../components/ui';
+import { useAgentAccess } from '../lib/agent-access';
+import { CopyText } from '../components/CopyText';
 import { DisclosureMark } from '../components/Disclosure';
 import { aiFeaturesOn } from '../lib/ai-features';
 import { useMediaMatch } from '../lib/use-media-match';
-import { setAiFeatures as switchAiFeatures } from '../lib/ai-switch';
+import { setAgentAccess, setAiFeatures as switchAiFeatures } from '../lib/ai-switch';
 import { Tooltip } from '../components/Tooltip';
 import { InlineRow, LocalModelSettings, StackedRow, type LocalServerStatus } from './LocalModelSettings';
 import { serviceStatus, SiteOriginAiSettings } from './SiteOriginAiSettings';
@@ -115,6 +118,7 @@ const hostOf = (url: string) => {
 /** The Developer mode switch, which a chat turn that needed it opens Settings at. */
 export const DEVELOPER_MODE_SWITCH = 'settings-developer-mode';
 const GIT_SNAPSHOTS_SWITCH = 'settings-git-snapshots';
+const AGENT_ACCESS_SWITCH = 'settings-agent-access';
 /** The switch that writes alt text for new images automatically (#4269). */
 const AUTO_ALT_SWITCH = 'settings-auto-alt';
 /** The AI features switch (#3385), which the way back to AI (AI assistant settings… with AI off) opens Settings at. */
@@ -377,13 +381,15 @@ export function SettingsModal() {
       ? null
       : modal.focus === 'developer-mode'
         ? DEVELOPER_MODE_SWITCH
-        : modal.focus === 'git-snapshots'
-          ? GIT_SNAPSHOTS_SWITCH
-          : modal.focus === 'ai-features'
-            ? AI_FEATURES_SWITCH
-            : modal.focus === 'keyboard-shortcuts'
-              ? SHORTCUT_SEARCH
-              : null;
+        : modal.focus === 'agent-access'
+          ? AGENT_ACCESS_SWITCH
+          : modal.focus === 'git-snapshots'
+            ? GIT_SNAPSHOTS_SWITCH
+            : modal.focus === 'ai-features'
+              ? AI_FEATURES_SWITCH
+              : modal.focus === 'keyboard-shortcuts'
+                ? SHORTCUT_SEARCH
+                : null;
   useEffect(() => {
     if (!loaded) return;
     const target = focusTarget ? document.getElementById(focusTarget) : null;
@@ -2187,6 +2193,23 @@ export function SettingsModal() {
                       )}
                     </div>
                   </SettingsGroup>
+                  <SettingsGroup id="settings-general-agents" title={t('general.groupAgents')}>
+                    <div className="settings-group">
+                      <div className="settings-row">
+                        <SwitchRow
+                          id={AGENT_ACCESS_SWITCH}
+                          checked={aiOn && settings.agentAccess}
+                          disabled={!aiOn || settingsSaving}
+                          onChange={(v) =>
+                            void setAgentAccess(v, t(v ? 'general.agentUnsaved' : 'general.agentOffUnsaved'), t('general.agentRetry'))
+                          }
+                          label={t('general.agentAccess')}
+                          hint={aiOn ? t('general.agentAccessHint') : t('general.agentOff')}
+                        />
+                        {aiOn && settings.agentAccess && <AgentAccessDetails />}
+                      </div>
+                    </div>
+                  </SettingsGroup>
                   <SettingsGroup id="settings-general-live" title={t('general.groupLive')}>
                     <div className="settings-group">
                       <LiveRelayRow
@@ -2281,8 +2304,8 @@ export function SettingsModal() {
                         id={AI_FEATURES_SWITCH}
                         checked={aiOn}
                         onChange={(v) => void setAiFeatures(v)}
-                        label="AI features"
-                        hint="The AI assistant and Edit with AI. Off hides every AI control and sends nothing to an AI provider; your keys and settings are kept."
+                        label={t('general.aiFeatures')}
+                        hint={t('general.aiFeaturesHint')}
                       />
                     </div>
                   </div>
@@ -2585,6 +2608,62 @@ function CredentialProtectionRow() {
       ) : (
         now && !now.available && <span className="field-hint">Encryption can’t be changed in an automated launch.</span>
       )}
+    </div>
+  );
+}
+
+/** How an agent is set up to connect, and which are connected now. */
+function AgentAccessDetails() {
+  const { t } = useI18n('settings');
+  const { access, failed, names } = useAgentAccess();
+  type Client = keyof AgentAccess['config'];
+  const [client, setClient] = useState<Client>('claude');
+  if (failed || access?.failed)
+    return (
+      <div className="field-error" role="alert">
+        {t('general.agentFailed')}
+        {access?.failed && <div dir="auto">{access.failed}</div>}
+      </div>
+    );
+  if (!access) return null;
+  const instructions = {
+    claude: api.platform === 'win32' ? t('general.agentPowerShell') : t('general.agentClaude'),
+    codex: t('general.agentCodex'),
+    json: t('general.agentJson')
+  };
+  return (
+    <div className="settings-agents">
+      <span className="field-hint settings-git-status" role="status" data-testid="agent-status">
+        {names ? <Check aria-hidden="true" /> : <Info aria-hidden="true" />}
+        <span>{names ? t('general.agentConnected', { names }) : t('general.agentNone')}</span>
+      </span>
+      <div className="settings-agents-setup">
+        <Segmented<Client>
+          radio
+          label={t('general.agentSetup')}
+          value={client}
+          onChange={setClient}
+          describedBy="agent-setup-instructions"
+          options={[
+            { value: 'claude', label: 'Claude Code' },
+            { value: 'codex', label: 'Codex' },
+            { value: 'json', label: 'JSON' }
+          ]}
+        />
+        <CopyText text={access.config[client]} what={t('general.agentSetupName')} />
+      </div>
+      <span className="field-hint" id="agent-setup-instructions">
+        {instructions[client]}
+      </span>
+      <pre
+        dir="ltr"
+        className="settings-agents-config"
+        tabIndex={0}
+        aria-label={t('general.agentSetupName')}
+        aria-describedby="agent-setup-instructions"
+      >
+        {access.config[client]}
+      </pre>
     </div>
   );
 }

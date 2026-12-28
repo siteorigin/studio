@@ -23,7 +23,6 @@ import { codeIntelClient } from '../code-intel/process';
 import { variationRunHost } from '../variation-host';
 import { DraftSession } from '../project/isolated-draft';
 import { stateToDocs } from '../project/documents';
-import { INSPECT_COMPONENT_BUDGET_MS } from '../component-inspection-batch';
 import { createResponsiveChecks } from '../responsive-check';
 import { previewedEntry } from '@shared/inspect-target';
 import type { Diagnostic } from '@pipeline/validate';
@@ -34,7 +33,7 @@ import { siteOriginHelp } from './online-help';
 import { readOnlyReason } from './read-only';
 import { learning, teacherRecipient } from './recording';
 import { motionChecker, layoutInspector, websiteInspector, componentInspector } from './inspection';
-import { inspectLayout, RUN_PROJECT_GONE, controlPreview, previewComponents } from './preview-requests';
+import { inspectComponent, inspectLayout, RUN_PROJECT_GONE, controlPreview } from './preview-requests';
 import {
   disclosedTries,
   imageDescriber,
@@ -73,7 +72,7 @@ useCompileWorkers(compileWorkers);
 
 /** Each open project's build-check outcomes, kept while its session lives, so unchanged files are not compiled again. */
 const compileCaches = new WeakMap<object, CompileCache>();
-const compileCacheFor = (session: object): CompileCache => {
+export const compileCacheFor = (session: object): CompileCache => {
   let cache = compileCaches.get(session);
   if (!cache) compileCaches.set(session, (cache = new CompileCache()));
   return cache;
@@ -107,7 +106,7 @@ controller.compileSvelte = async (files) => {
 };
 
 /** The web pages and sitemaps the assistant fetches are read on the task threads, never the main process (#4290). */
-const webPageParser = threadParser(runThreadTask);
+export const webPageParser = threadParser(runThreadTask);
 
 /**
  * Project health's responsive layout check (#5307): a page of the project open, measured at phone, tablet and desktop
@@ -127,7 +126,7 @@ export const responsiveChecks = createResponsiveChecks({
  * now, with the editor's own preview, which shows it only while it is the project open. A step that reaches the
  * preview after that finds nothing to measure, never another project's pages.
  */
-function liveRunHost(session: NonNullable<typeof controller.session>): RunHost {
+export function liveRunHost(session: NonNullable<typeof controller.session>): RunHost {
   // This opening of the project: the editor applies a request for the run's preview only while it still shows it.
   const opening = controller.openingKey ?? '';
   const live = () => controller.session === session && controller.openingKey === opening;
@@ -154,14 +153,7 @@ function liveRunHost(session: NonNullable<typeof controller.session>): RunHost {
     reviewEditions: () => controller.reviewEditions(),
     captureReviewEdition: (runId, request, signal) => controller.captureReviewEdition(request, { runId, signal }),
     notes: { list: () => controller.notesForAi(), make: (draft) => controller.noteForAi(draft) },
-    inspectComponent: (steps, signal, scheme) =>
-      live()
-        ? previewComponents(
-            steps,
-            { readability: true, gaps: true, budgetMs: INSPECT_COMPONENT_BUDGET_MS, ...(scheme ? { scheme } : {}) },
-            signal
-          )
-        : Promise.resolve([]),
+    inspectComponent: (steps, signal, scheme, draft) => (live() ? inspectComponent(steps, signal, scheme, draft) : Promise.resolve([])),
     checkMotion: async (at, signal) => {
       if (!win || win.isDestroyed()) return { status: 'unchecked', why: 'The editor is closed.' };
       if (!live()) return { status: 'unchecked', why: RUN_PROJECT_GONE };

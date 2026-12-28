@@ -92,6 +92,126 @@ describe('Progress after editing the selection', () => {
     expect(key({ scope: { kind: 'page', targetIds: ['p'] } })).not.toEqual(key({}));
   });
 
+  const componentRun = async (turns: Parameters<typeof setup>[0]) => {
+    const env = await setup(turns, {
+      managed: ['hero.split'],
+      capabilities: { toolCalling: 'constrained-json', contextWindowTokens: 32_000 }
+    });
+    const made = await env.session.apply(
+      { operations: [{ type: 'component.fork', definitionId: 'foundation.hero.split' }] },
+      { label: 'Edit everywhere', source: 'user' }
+    );
+    expect(made.ok).toBe(true);
+    const { definitionId: id } = made.results![0] as { definitionId: string };
+    const definition = env.session.state.components[id];
+    return {
+      ...env,
+      id,
+      context: { component: { id, name: definition.name } },
+      before: structuredClone(env.session.state),
+      revision: env.session.revision
+    };
+  };
+
+  it.each(['content', 'style'])('stops an identical component %s assignment even when inspections intervene', async (mode) => {
+    const apply = (n: number) =>
+      mode === 'style'
+        ? call('css' + n, 'style_definition_element', {
+            nodeId: 'heading',
+            scope: 'phone',
+            styles: [{ property: 'fontSize', value: '37px' }]
+          })
+        : call('content' + n, 'edit_definition_node', { nodeId: 'heading', content: { text: 'Summer in the harbour' } });
+    let id = '';
+    const env = await componentRun(
+      Array.from({ length: 7 }, (_, i) => () => [i % 2 ? call('read' + i, 'read_component', { definitionId: id }) : apply(i)])
+    );
+    id = env.id;
+    const { result, runId } = await env.run('Update this component and check its design.', env.context);
+    expect(env.adapter.requests).toHaveLength(5);
+    expect(lastResult(env.adapter.requests[3])).toMatchObject({ ok: true, alreadyApplied: true, revision: env.revision + 1 });
+    expect(env.session.revision).toBe(env.revision + 1);
+    expect(result).toMatchObject({ status: 'partial', canUndo: true });
+    expect(result?.summary).toMatch(/repeat/i);
+    expect(await env.orch.undoTurn(runId)).toEqual({ ok: true });
+    expect(env.session.state).toEqual(env.before);
+  });
+
+  it('does not count setting the existing component text as a change or an undo step', async () => {
+    const edit = () => [call('text', 'edit_definition_node', { nodeId: 'heading', content: { text: before } })];
+    let before = '';
+    const env = await componentRun([edit, () => finish('The heading is already correct.')]);
+    before = env.before.components[env.id].properties.heading.default as string;
+    expect(typeof before).toBe('string');
+    const { result } = await env.run('Keep the heading as written.', env.context);
+    expect(lastResult(env.adapter.requests[1])).toMatchObject({ ok: true, changed: false, revision: env.revision });
+    expect(env.session.revision).toBe(env.revision);
+    expect(env.session.state).toEqual(env.before);
+    expect(result?.canUndo).toBeFalsy();
+  });
+
+  it('keeps a component assignment specific to the selected style and target', () => {
+    const style = (patch: Record<string, unknown>) =>
+      assignmentKeyFor(
+        'style_definition_element',
+        JSON.stringify({ nodeId: 'heading', scope: 'phone', styles: [{ value: '37px', property: 'fontSize' }], ...patch }),
+        5
+      );
+    expect(style({})).toBeTruthy();
+    expect(style({ styles: [{ property: 'fontSize', value: '37px' }] })).toBe(style({}));
+    for (const patch of [
+      { scope: 'tablet' },
+      { nodeId: 'body' },
+      { variant: { axis: 'tone', option: 'muted' } },
+      { styles: [{ property: 'fontSize', value: '38px' }] }
+    ])
+      expect(style(patch)).not.toBe(style({}));
+    expect(style({ hoverPreset: { preset: 'lift', on: true } })).toBeNull();
+    expect(
+      assignmentKeyFor('edit_definition_node', JSON.stringify({ nodeId: 'content', exposeAsPart: { partId: 'copy', label: 'Copy' } }), 5)
+    ).toBeNull();
+  });
+
+  it('confirms an unchanged default once across component reads and can still make another edit', async () => {
+    let id = '',
+      before = '';
+    const edit = (name: string, value?: string) => () => [
+      call(name, 'edit_definition_node', { nodeId: 'heading', content: { text: value ?? before } })
+    ];
+    const env = await componentRun([
+      edit('same'),
+      () => [call('inspect', 'read_component', { definitionId: id })],
+      edit('repeat'),
+      edit('new', 'Lantern walks'),
+      () => finish('Updated the heading.')
+    ]);
+    id = env.id;
+    before = env.before.components[id].properties.heading.default as string;
+    const { result, runId } = await env.run('Check this heading, then change it to Lantern walks.', env.context);
+    expect(lastResult(env.adapter.requests[3])).toMatchObject({ ok: true, alreadyApplied: true, changed: false, revision: env.revision });
+    expect(env.session.state.components[id].properties.heading.default).toBe('Lantern walks');
+    expect(env.session.revision).toBe(env.revision + 1);
+    expect(result).toMatchObject({ status: 'completed', canUndo: true });
+    expect(await env.orch.undoTurn(runId)).toEqual({ ok: true });
+    expect(env.session.state).toEqual(env.before);
+  });
+
+  it('can restore a previous default after a different component edit', async () => {
+    const edit = (id: string, text: string) => () => [call(id, 'edit_definition_node', { nodeId: 'heading', content: { text } })];
+    const env = await componentRun([
+      edit('first', 'At the lighthouse'),
+      edit('second', 'Harbour trail'),
+      edit('third', 'At the lighthouse'),
+      () => finish('Retitled the heading.')
+    ]);
+    const { result, runId } = await env.run('Revise this heading.', env.context);
+    expect(env.session.state.components[env.id].properties.heading.default).toBe('At the lighthouse');
+    expect(env.session.revision).toBe(env.revision + 3);
+    expect(result).toMatchObject({ status: 'completed', canUndo: true });
+    expect(await env.orch.undoTurn(runId)).toEqual({ ok: true });
+    expect(env.session.state).toEqual(env.before);
+  });
+
   it('stops a selection loop promptly and keeps the checked change undoable', async () => {
     const env = await setup(Array.from({ length: 6 }, (_, i) => () => [heading(String(i), 'Rooms with character')]));
     const { result } = await env.run('Change this heading to Rooms with character.', hero(env.session.state));

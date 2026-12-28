@@ -82,7 +82,7 @@ const { applyOperations } = await import('@pipeline/apply');
 const { reviewPages } = await import('@shared/review-edition');
 const { publishedState } = await import('@engine/published-state');
 const { zipDirectory } = await import('../../src/main/zip');
-const { cleanBuiltSite, publishFolder } = await import('../../src/main/export');
+const { cleanBuiltSite, publishFolder, copyTree } = await import('../../src/main/export');
 type PageCheck = import('../../src/main/page-check').PageCheck;
 type ExportProgress = import('@shared/api').ExportProgress;
 
@@ -491,5 +491,86 @@ describe('the long steps a website export can be called off in (#1891)', () => {
     const seen: string[] = [];
     await cleanBuiltSite(dir, (rel) => (seen.push(rel), abort.abort()), { signal: abort.signal });
     expect(seen).toHaveLength(1);
+  });
+});
+
+describe('an agent calling off its own export', () => {
+  it('passes the stop to a running website build with no editor request ID', async () => {
+    const { c, dir, stages } = await site();
+    const out = temp('agent');
+    const before = delivered(c, dir);
+    const stop = new AbortController();
+    env.duringBuild = async () => stop.abort();
+    const result = await c.buildStaticTo(join(out, 'site.zip'), 'zip', undefined, undefined, { fresh: true, signal: stop.signal });
+    expect(env.signals[0]?.aborted).toBe(true);
+    expect(result).toEqual(CANCELLED);
+    expect(stages).toEqual([]);
+    expect(readdirSync(out)).toEqual([]);
+    expect(delivered(c, dir)).toEqual(before);
+    expect(stagingLeft()).toEqual([]);
+  });
+
+  it.each(['zip', 'folder'] as const)('can still call off an editable %s just before delivery and try again', async (format) => {
+    const { c, dir, session } = await site();
+    const out = temp('agent');
+    const before = delivered(c, dir);
+    const dest = join(out, format === 'zip' ? 'source.zip' : 'editable');
+    const stop = new AbortController();
+    const { hold, arm } = holdOwnership(session, () =>
+      format === 'zip' ? readdirSync(out).some((n) => n.endsWith('.tmp')) : existsSync(dest)
+    );
+    arm();
+    const saving = c.exportSourceTo(dest, format, undefined, { signal: stop.signal, fresh: true, publishedOnly: true });
+    await Promise.race([
+      hold.reached,
+      saving.then((r) => {
+        throw new Error(r.message);
+      })
+    ]);
+    stop.abort();
+    hold.release();
+    expect(await saving).toMatchObject({ ok: false, cancelled: true, message: expect.stringMatching(/project export canceled/i) });
+    expect(readdirSync(out)).toEqual([]);
+    expect(delivered(c, dir)).toEqual(before);
+    expect(stagingLeft()).toEqual([]);
+    expect((await c.exportSourceTo(dest, format, undefined, { fresh: true, publishedOnly: true })).ok).toBe(true);
+    expect(existsSync(dest)).toBe(true);
+  });
+
+  it('does not start another copy or check when stopped while gathering the source files', async () => {
+    const stop = new AbortController();
+    const src = temp('many');
+    for (const file of ['a', 'b', 'c']) writeFileSync(join(src, file), 'example');
+    const out = join(temp('agent'), 'project');
+    const seen: string[] = [];
+    const copy = copyTree(
+      src,
+      out,
+      (path) => {
+        seen.push(path);
+        stop.abort();
+        return true;
+      },
+      stop.signal
+    );
+    await expect(copy).rejects.toMatchObject({ name: 'AbortError' });
+    expect(seen).toHaveLength(1);
+    expect(existsSync(out)).toBe(false);
+  });
+
+  it('offers no cancellation after actual delivery has started', async () => {
+    const { c } = await site();
+    const dest = join(temp('agent'), 'site');
+    const stop = new AbortController();
+    c.send = (channel: string, payload?: unknown) => {
+      if (channel === 'export:progress' && (payload as ExportProgress).phase === 'save') stop.abort();
+    };
+    expect(await c.buildStaticTo(dest, 'folder', undefined, 'saving', { fresh: true, signal: stop.signal })).toMatchObject({
+      ok: true,
+      path: dest
+    });
+    expect(stop.signal.aborted).toBe(true);
+    expect(env.signals[0]?.aborted).toBe(false);
+    expect(existsSync(join(dest, 'index.html'))).toBe(true);
   });
 });

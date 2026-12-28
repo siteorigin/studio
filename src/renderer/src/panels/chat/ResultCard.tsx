@@ -34,6 +34,7 @@ import {
   changeText,
   checkGroups,
   checkPlace,
+  copyableDraft,
   ownChanges as turnOwnChanges,
   storedLocations,
   picturedEntryId,
@@ -146,6 +147,7 @@ export function ResultCard({
     return placementRef(asked?.placement);
   };
   const switchFrom = () => rebuilt && openSwitch(rebuilt.from, rebuilt.definitionId, startOf());
+  const draft = copyableDraft(r);
   const resultText = summaryOf({ ...r, summary: summaryNow(turn) });
   // Only the conversation's latest turn is ever continued, so only it is told how. What Undo keeps once later changes
   // came after it is said too, beside the way to review it (issue 164).
@@ -305,21 +307,16 @@ export function ResultCard({
           Layout order changes how items look. Check the order in Layers for keyboard and screen reader users.
         </p>
       )}
-      {(r.status === 'failed' || r.status === 'no-changes') &&
-        !r.ask &&
-        !r.changes.length &&
-        typeof r.replacementDraft === 'string' &&
-        r.replacementDraft.length > 0 &&
-        r.replacementDraft.length <= 2000 && (
-          <div className="result-draft">
-            <div className="result-label">
-              Draft for review
-              <CopyText text={r.replacementDraft} what="draft" />
-            </div>
-            <p dir="auto">{r.replacementDraft}</p>
-            <span className="result-standing">This text wasn’t saved to the site.</span>
+      {draft && (
+        <div className="result-draft">
+          <div className="result-label">
+            Draft for review
+            <CopyText text={draft} what="draft" />
           </div>
-        )}
+          <p dir="auto">{draft}</p>
+          <span className="result-standing">This text wasn’t saved to the site.</span>
+        </div>
+      )}
       {compare && (
         <button type="button" className="link-btn" onClick={compare}>
           Compare these variations

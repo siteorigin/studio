@@ -663,7 +663,7 @@ export async function createWindow() {
     controller.cancelOpen();
     // Nobody is left to see the host's project: this app's place in another computer's live session is given up (#766).
     // The project stays open (macOS), its lock held and its folder watched; its preview stops until a window shows it
-    // again, unless a live session's guests are being shown it (#1036).
+    // again, unless a live session's guests or a connected agent are using it (#1036).
     if (win === null) {
       controller.remote.leave();
       // Elsewhere the last window closing quits, which closes the project.

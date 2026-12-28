@@ -163,7 +163,9 @@ async function askOne(a: Asking, host: ToolHost): Promise<ToolOutcome | null> {
     : count
       ? `Delete ${name}? It is used on the site.`
       : `Delete ${name}? It is not used on the site now.`;
-  const answer = await (host.confirm ? host.confirm(question, offered, detail) : host.ask(`${question}\n${detail}`, offered));
+  const answer = await (host.confirm
+    ? host.confirm(question, offered, detail, { kind: 'removeFiles', files: [{ name, count, lost, labels }] })
+    : host.ask(`${question}\n${detail}`, offered));
   if (host.signal?.aborted) return toolError('CANCELLED', 'Canceled', { recoverable: false });
   const placesText = labels.length ? ` It is used in: ${labels.join('; ')}.` : '';
   if (answer === options.remove) {
@@ -226,7 +228,12 @@ async function askAll(asking: Asking[], host: ToolHost): Promise<ToolOutcome | n
   const detail = `${lost ? 'This request has already removed some of these uses. Keeping the files puts back everything this request changed.\n\n' : ''}${files.join('\n\n')}`;
   const question = `Delete ${asking.length} files? ${used === asking.length ? 'Each is used on the site, or was before this request' : used ? 'Some are used on the site, or were before this request' : 'None is used on the site now'}: where is listed below.`;
   const offered = [ASSET_REMOVALS_KEEP, ASSET_REMOVALS_REMOVE];
-  const answer = await (host.confirm ? host.confirm(question, offered, detail) : host.ask(`${question}\n${detail}`, offered));
+  const answer = await (host.confirm
+    ? host.confirm(question, offered, detail, {
+        kind: 'removeFiles',
+        files: asking.map(({ name, count, lost, labels }) => ({ name, count, lost, labels }))
+      })
+    : host.ask(`${question}\n${detail}`, offered));
   if (host.signal?.aborted) return toolError('CANCELLED', 'Canceled', { recoverable: false });
   const names = asking.map((a) => a.name).join(', ');
   const placesText = asking

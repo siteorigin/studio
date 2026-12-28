@@ -64,7 +64,7 @@ export type Modal =
       kind: 'settings';
       tab?: string;
       provider?: ProviderId;
-      focus?: 'developer-mode' | 'git-snapshots' | 'keyboard-shortcuts' | 'ai-features';
+      focus?: 'developer-mode' | 'git-snapshots' | 'agent-access' | 'keyboard-shortcuts' | 'ai-features';
       /** The offline editor's size to bring into view and focus, from Welcome's Offline editor row (#6979) or a chat that needs it back (#6980). */
       editorModel?: LocalStudent;
     }

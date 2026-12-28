@@ -1,3 +1,4 @@
+import { withDraftIds } from '@shared/ids';
 import { EventEmitter } from 'node:events';
 import type { LiveNote, NoteChange } from '@shared/live/notes';
 import { existsSync, promises as fs } from 'node:fs';
@@ -27,6 +28,7 @@ import type {
   PackageUsage,
   RepairFolder,
   RestoreVersionItemResult,
+  HistoryStepExpectation,
   RestoreReviewed,
   RestoreVersionResult,
   RetrySaveResult,
@@ -52,13 +54,9 @@ import { departedDetails } from '@engine/business-details';
 import { madeRequiredBy } from '@engine/required';
 import { type SourceSyncGrant, sourceSyncRefusal } from '@engine/sources';
 import { type EditorialSyncGrant, editorialSyncRefusal } from '@engine/editorial-sync';
-import { formRoutingChanges, type FormRoutingGrant, formRoutingRefusal, type FormRoutingReview } from '@engine/form-routing';
+import { type FormRoutingGrant, formRoutingRefusal, type FormRoutingReview } from '@engine/form-routing';
 import { admits, FormRoutingGrants, reviewed } from './form-routing-grants';
-import { headCodeChange } from '@engine/head-code-review';
-import { widgetChange } from '@engine/widgets';
-import { commentHostChange } from '@engine/comment-review';
-import { searchServiceChange } from '@engine/search-review';
-import { consentChange } from '@pipeline/consent-review';
+import { authorChanges } from './author-review';
 import { filledSlots } from '@engine/definitions';
 import { controlLoss } from '@engine/layout-controls';
 import { type AdviceValidation, type CoreValidation, type Diagnostic, introducedDiagnostics, refusalText } from '@pipeline/validate';
@@ -234,6 +232,8 @@ import * as conversationBranches from './session-branches';
 import type { BranchesHost, BranchSite, CheckoutAsk, DesignPin, ForkStart, TurnDesign } from './session-branches';
 import * as designDiffs from './session-design-diff';
 import * as variationAdoption from './session-adopt';
+import * as proposals from './session-proposals';
+import type { LandOptions, LandProposalResult } from './session-proposals';
 import type { DesignDiffResult, DesignSwatches } from '@shared/design-diff';
 import type { AdoptVariationResult, VariationReview, VariationSelection, VariationStamp } from '@shared/variation-adopt';
 import { DesignCache, type DesignRoots, type Manifest, usableDesignStates, branchOf } from './design-state';
@@ -355,7 +355,7 @@ const EARLY_SAVE_WAITS = 'Your edit can be saved once the AI request ends.';
 /** Why a change that is not an AI request's own is refused in a variation's draft (#5176). */
 const DRAFT_REFUSED = 'That change can’t be made in a variation’s draft.';
 /** Why a variation's draft never changes what only the author may allow (#1128, #2048, #2269, #3615, #5511), on the site itself. */
-const DRAFT_FORM_ROUTING =
+export const DRAFT_FORM_ROUTING =
   'A variation can’t change where a contact form sends, the site’s head code, where Site search sends searches, how the site asks visitors for consent, which embedded widgets it runs or where its collections load comments from: only the author can allow that, on the site they are working on. Leave it as it is in this variation.';
 
 /**
@@ -3296,7 +3296,9 @@ export class ProjectSession extends EventEmitter {
             } else
               ({ state: next, results } = allowed
                 ? { state: allowed.state, results: allowed.results }
-                : applyOperations(base(), ops, context));
+                : draft?.ids
+                  ? withDraftIds(draft.ids, () => applyOperations(base(), ops, context))
+                  : applyOperations(base(), ops, context));
           } catch (e) {
             applying({ ok: false });
             if (e instanceof EngineError)
@@ -3624,14 +3626,7 @@ export class ProjectSession extends EventEmitter {
           // visitor's browser (#5511), and a collection's comments coming to load from an address of the author's own (#5768):
           // the same review asks about all of them, so one answer allows the whole batch.
           if (ai) {
-            const routing = formRoutingChanges(base(), next);
-            const site = {
-              headCode: headCodeChange(base(), next),
-              search: searchServiceChange(base(), next),
-              consent: consentChange(base(), next),
-              widgets: widgetChange(base(), next),
-              comments: commentHostChange(base(), next)
-            };
+            const { routing, site } = authorChanges(base(), next, draft ? undefined : this.activeRun?.beforeState);
             if (!admits(routingGrant, rev(), run, fingerprint, routing, site)) {
               // A draft is never reviewed: the author allows such a change only on the site they are looking at.
               if (draft)
@@ -3837,8 +3832,8 @@ export class ProjectSession extends EventEmitter {
   diagnostics(): Diagnostic[] {
     return sessionCommands.diagnostics(this.host);
   }
-  documentDiagnostics(state: ProjectState): Diagnostic[] {
-    return sessionCommands.documentDiagnostics(this.host, state);
+  documentDiagnostics(state: ProjectState, advicePages?: ReadonlySet<string>): Diagnostic[] {
+    return sessionCommands.documentDiagnostics(this.host, state, advicePages);
   }
   adviceReady(): AdviceValidation | undefined {
     return sessionCommands.adviceReady(this.host);
@@ -4201,6 +4196,10 @@ export class ProjectSession extends EventEmitter {
   adoptVariation(stamp: VariationStamp, selection: VariationSelection, title: string): Promise<AdoptVariationResult> {
     return variationAdoption.adoptVariation(this.host, stamp, selection, title);
   }
+  /** Put what a connected agent worked out on a copy of the project on the project, as one History step (session-proposals.ts). */
+  landProposal(base: ProjectState, next: ProjectState, label: string, opts?: LandOptions): Promise<LandProposalResult> {
+    return proposals.landProposal(this.host, base, next, label, opts);
+  }
   /** The design state conversation `id`'s branch is at now (#5178), or null when it has none of its own. */
   branchDesignHead(id: string): Promise<string | null> {
     return designDiffs.branchDesignHead(this.host, id);
@@ -4509,7 +4508,7 @@ export class ProjectSession extends EventEmitter {
   private restoreNow(
     id: string,
     expectedRevision: number,
-    reviewed?: { files: string[]; replaced: string[]; others?: string[] },
+    reviewed?: RestoreReviewed,
     stopped?: () => boolean,
     forRun = false,
     branch?: string | null
@@ -4559,7 +4558,7 @@ export class ProjectSession extends EventEmitter {
   redo(expected?: savedVersions.StepExpectation): Promise<ApplyResult> {
     return savedVersions.redo(this.host, expected);
   }
-  stepTo(entryId: string, direction: 'undo' | 'redo', expected: { revision?: number; count?: number } = {}): Promise<ApplyResult> {
+  stepTo(entryId: string, direction: 'undo' | 'redo', expected: HistoryStepExpectation = {}): Promise<ApplyResult> {
     return savedVersions.stepTo(this.host, entryId, direction, expected);
   }
   undoGroup(runId: string): Promise<ApplyResult> {
@@ -4686,13 +4685,8 @@ export class ProjectSession extends EventEmitter {
   ): Promise<{ ok: true } | { ok: false; message: string; conflict?: string; written?: string[] }> {
     return aiRuns.writeRunFiles(this.host, runId, changes, allowed, refused);
   }
-  completeRun(
-    label: string,
-    guest?: { name: string; grant: string },
-    stillWanted?: () => boolean,
-    notes: NoteChange[] = []
-  ): Promise<boolean> {
-    return aiRuns.completeRun(this.host, label, guest, stillWanted, notes);
+  completeRun(label: string, by?: aiRuns.RunAuthor, stillWanted?: () => boolean, notes: NoteChange[] = []): Promise<boolean> {
+    return aiRuns.completeRun(this.host, label, by, stillWanted, notes);
   }
   completeRunWithVersions(
     label: string,
@@ -4703,13 +4697,8 @@ export class ProjectSession extends EventEmitter {
   ): Promise<{ committed: boolean; versions: Array<{ name: string; ok: boolean; message?: string; id?: string; missing?: string[] }> }> {
     return aiRuns.completeRunWithVersions(this.host, label, names, stillWanted, stopped, notes);
   }
-  private commitRun(
-    label: string,
-    guest?: { name: string; grant: string },
-    stillWanted?: () => boolean,
-    notes: NoteChange[] = []
-  ): Promise<boolean> {
-    return aiRuns.commitRun(this.host, label, guest, stillWanted, notes);
+  private commitRun(label: string, by?: aiRuns.RunAuthor, stillWanted?: () => boolean, notes: NoteChange[] = []): Promise<boolean> {
+    return aiRuns.commitRun(this.host, label, by, stillWanted, notes);
   }
   abortRun(restart?: string, wanted?: () => boolean): ReturnType<typeof aiRuns.abortRun> {
     return aiRuns.abortRun(this.host, restart, wanted);

@@ -4341,9 +4341,11 @@ type Entry = ProjectSnapshot['history']['entries'][number];
 /** Who made a change, as its row says it. An AI step a live-session guest asked for names the guest (#769). */
 const changeBy = (e: Entry) =>
   e.source === 'ai'
-    ? e.guestName
-      ? `AI for ${e.guestName} (guest)`
-      : 'AI'
+    ? e.agentName
+      ? `AI agent ${e.agentName}`
+      : e.guestName
+        ? `AI for ${e.guestName} (guest)`
+        : 'AI'
     : e.source === 'system'
       ? 'Outside the app'
       : e.guestName
@@ -4706,13 +4708,38 @@ function ChangesPanel({ active, foot, holding }: { active: boolean; foot: HTMLEl
     const time = whole ? span(whole) : sameMinute ? clockSeconds(e.time) : clock(e.time);
     // Who and when, a short comma list after the name: secondary, so the preview of what choosing the row does takes
     // the time's place, and who made it stays beside it.
-    const when = [undoneIn ? `${undoneIn} undone` : '', who, time].filter(Boolean).join(', ');
+    const by = e.agentName ? (
+      <Tooltip label={who} skip={untruncated}>
+        <bdi className="history-agent ellipsis">{who}</bdi>
+      </Tooltip>
+    ) : (
+      who
+    );
+    const when = (
+      <>
+        {undoneIn ? `${undoneIn} undone, ` : ''}
+        {by}
+        {by && ', '}
+        {time}
+      </>
+    );
     // Who made it stays beside the step when it takes the time's place. How much of a closed run is undone doesn't: the
     // line just above the run says it, and the room goes to the run's name.
-    const keep = who;
     // A change inside an open run is named by its place in the run: the run's row says what the change was, once.
     const nth = inRun ? i - inRun.from + 1 : 0;
-    const said = `${whole ? `${whole.size} changes, ${partUndone ? `${partUndone} of them undone, ` : ''}${isOpen(whole) ? 'shown below' : 'Right arrow shows each'}, ` : ''}${inRun ? `change ${nth} of ${inRun.size} in the group, ` : ''}${e.source === 'ai' ? (e.guestName ? `by AI, for ${e.guestName}, a guest` : 'by AI') : e.source === 'system' ? 'from outside the app' : e.guestName ? `by ${e.guestName}, a guest` : 'by you'}, ${whole ? `${fullWhen(all[whole.from].time)} to ${fullWhen(all[whole.to].time)}` : sameMinute ? `${fullWhen(e.time)} and ${new Date(e.time).getSeconds()} seconds` : fullWhen(e.time)}${current ? ', where History stands' : rowUndone && !partUndone ? ', undone' : ''}`;
+    const author =
+      e.source === 'ai'
+        ? e.agentName
+          ? `by AI agent ${e.agentName}`
+          : e.guestName
+            ? `by AI, for ${e.guestName}, a guest`
+            : 'by AI'
+        : e.source === 'system'
+          ? 'from outside the app'
+          : e.guestName
+            ? `by ${e.guestName}, a guest`
+            : 'by you';
+    const said = `${whole ? `${whole.size} changes, ${partUndone ? `${partUndone} of them undone, ` : ''}${isOpen(whole) ? 'shown below' : 'Right arrow shows each'}, ` : ''}${inRun ? `change ${nth} of ${inRun.size} in the group, ` : ''}${author}, ${whole ? `${fullWhen(all[whole.from].time)} to ${fullWhen(all[whole.to].time)}` : sameMinute ? `${fullWhen(e.time)} and ${new Date(e.time).getSeconds()} seconds` : fullWhen(e.time)}${current ? ', where History stands' : rowUndone && !partUndone ? ', undone' : ''}`;
     // While a step is previewed, each change it would take carries the step's own arrow, so the reach reads without its
     // tint; an open run's row is a heading over its changes and is not one of them.
     const marked = !!aimed && (whole ? !isOpen(whole) && (inStep(whole.from) || inStep(whole.to)) : inStep(i));
@@ -4772,7 +4799,7 @@ function ChangesPanel({ active, foot, holding }: { active: boolean; foot: HTMLEl
             {when}
           </span>
           <span className="step-action">
-            {keep && <span className="step-action-who">{keep}</span>}
+            {by && <span className="step-action-who">{by}</span>}
             {step.text}
           </span>
         </span>

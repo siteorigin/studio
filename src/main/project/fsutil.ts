@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { promises as fs, existsSync, lstatSync, readdirSync, realpathSync, type BigIntStats } from 'node:fs';
+import { promises as fs, constants, existsSync, lstatSync, readdirSync, realpathSync, type BigIntStats } from 'node:fs';
 import type { FileHandle } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, posix, relative, resolve, sep } from 'node:path';
 import { perf } from '../perf';
@@ -616,6 +616,27 @@ async function keepOwner(handle: FileHandle, st: BigIntStats, path: string) {
   } catch (e) {
     throw new WriteRefused(path, 'owner', { cause: e });
   }
+}
+
+/**
+ * Put the finished file `tmp` at `dest`, where nothing may be: one that appeared there, however lately, is left alone and
+ * this fails with EEXIST.
+ */
+export async function placeNew(tmp: string, dest: string, beforeCopy?: () => void): Promise<void> {
+  try {
+    await fs.link(tmp, dest);
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code;
+    // Only try a copy where links are unavailable. An occupied name, disk fault
+    // or full drive should stop the export without a second attempt to write.
+    if (!code || !['ENOTSUP', 'EOPNOTSUPP', 'EPERM', 'EACCES', 'EXDEV', 'ENOSYS', 'EMLINK', 'EINVAL'].includes(code)) throw e;
+    beforeCopy?.();
+    // Ask for a clone where possible. On FAT, exFAT and some shares an exclusive
+    // copy still needs room for both files. Never remove dest after a failed copy,
+    // since the name may already belong to a different export.
+    await fs.copyFile(tmp, dest, constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE);
+  }
+  await fs.rm(tmp, { force: true });
 }
 
 /**

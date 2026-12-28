@@ -190,6 +190,22 @@ export function designLayers(
   return layers;
 }
 
+/** A placement's design and chosen variants, its part's overrides, then a repeated item's own styles. */
+export function placementLayers(
+  def: ComponentDefinition,
+  inst: InstanceNode,
+  partId: string,
+  styles: ResponsiveStyles | undefined,
+  itemId?: string
+): StyleLayer[] {
+  const part = Object.hasOwn(def.parts, partId) ? def.parts[partId] : undefined;
+  const nodeId = part?.nodeId ?? (partId === 'root' ? def.tree?.rootIds[0] : undefined);
+  const layers: StyleLayer[] = nodeId ? designLayers(def, nodeId, inst.variants) : [];
+  layers.push({ styles: itemId ? inst.overrides?.[partId] : styles, strength: 3, wideColumns: true });
+  if (itemId) layers.push({ styles, strength: 4, wideColumns: true });
+  return layers;
+}
+
 function describe(def: ComponentDefinition): string {
   return (
     axesOf(def)

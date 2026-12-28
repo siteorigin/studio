@@ -328,6 +328,14 @@ export function pagePerformance(
   const seenSizes = new Set<string>();
   const seenEager = new Set<string>();
   const shownFirst = new Set(sample.images.filter((i) => i.inView).map((i) => i.url));
+  // The browser can reuse the exact candidate it already chose for a larger placement, even where a card's
+  // responsive sizes would select a smaller one. Remember only files actually needed at their chosen width.
+  const neededCopies = new Set<string>();
+  for (const img of sample.images) {
+    const needed = img.neededWidth * PERFORMANCE_VIEWPORT.deviceScaleFactor;
+    if (img.fileWidth !== null && img.fileWidth <= needed * OVERSIZED && img.copyWidths?.find((width) => width >= needed) === img.fileWidth)
+      neededCopies.add(img.url);
+  }
   for (const img of sample.images) {
     const space = `${img.url} ${Math.round(img.neededWidth)}`;
     const size = bytesOf.has(img.url) ? ` (${bytesText(bytesOf.get(img.url)!)})` : '';
@@ -383,7 +391,10 @@ export function pagePerformance(
     // Claimed only by a finding: a copy of the file that fits its space says nothing of another that does not.
     if (fileWidth === null || seenFiles.has(space)) continue;
     const copy = fitted ? `The ${fitted} copy of ${name}` : null;
-    const oversized = !sizesTooWide && fileWidth > needed * OVERSIZED && fileWidth - needed >= OVERSIZED_PX;
+    // A smaller copy must already be available. A missing size, inaccurate sizes, or an oversized file used on
+    // its own still needs attention. A URL shared by two identical cards is not evidence of a larger placement.
+    const reused = !fitted && neededCopies.has(img.url) && img.copyWidths?.some((w) => w >= needed && w <= needed * OVERSIZED);
+    const oversized = !sizesTooWide && !reused && fileWidth > needed * OVERSIZED && fileWidth - needed >= OVERSIZED_PX;
     const undersized = !oversized && fileWidth < needed * UNDERSIZED && needed - fileWidth >= UNDERSIZED_PX;
     if (oversized || undersized) seenFiles.add(space);
     if (oversized)

@@ -8336,6 +8336,33 @@ export const INTERACTIONS: Interaction[] = [
     ]
   },
   {
+    id: 'desktop.agent-access',
+    area: 'desktop',
+    intent: 'Let an agent on this computer work in my open project and hand the edit back to me',
+    start: 'The editor is open and agent access is off',
+    routes: ['dialog:Settings › General › Let AI agents on this computer connect', 'canvas:Select an item', 'chat:Selected heading'],
+    outcome:
+      'The named client connects after access is enabled. It sees the selected row, previews changes at phone size, hands off a selection without sending a message and loses access when the setting is turned off.',
+    scenario: 'An editor profile and a local MCP client',
+    proof: [
+      { test: 'tests/e2e/agent-gateway.mjs', kind: 'e2e', step: 'Settings lets agents connect, and gives the setup' },
+      { test: 'tests/e2e/agent-gateway.mjs', kind: 'e2e', step: 'the same agent connects without being restarted, and Settings names it' },
+      {
+        test: 'tests/e2e/agent-gateway.mjs',
+        kind: 'e2e',
+        step: 'select the middle of three identical prices and edit only the clicked item'
+      },
+      { test: 'tests/e2e/agent-gateway.mjs', kind: 'e2e', step: 'stack the cards on phones, shown before it is decided' },
+      {
+        test: 'tests/e2e/agent-gateway.mjs',
+        kind: 'e2e',
+        step: 'hand the same selection to the built-in assistant without sending a message'
+      },
+      { test: 'tests/e2e/agent-gateway.mjs', kind: 'e2e', step: 'turned off, agents are disconnected at once' },
+      { test: 'tests/unit/agent-gateway-bridge.test.ts', kind: 'unit' }
+    ]
+  },
+  {
     id: 'desktop.driver',
     area: 'desktop',
     intent: 'Drive and check SiteOrigin Studio from another program, as an outside tester would',

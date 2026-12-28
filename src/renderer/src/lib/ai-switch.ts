@@ -34,3 +34,27 @@ export async function setAiFeatures(enabled: boolean): Promise<boolean> {
     return false;
   }
 }
+
+/** A failed opt-out has already cut every connection. It can persist
+ * only if we save it to disk. Keep a way to retry after closing Settings. */
+let accessNotice: number | null = null;
+const clearAccessNotice = () => {
+  if (accessNotice !== null) dismissToast(accessNotice);
+  accessNotice = null;
+};
+onSettingsSaved(clearAccessNotice);
+
+export async function setAgentAccess(agentAccess: boolean, warning: string, retry: string) {
+  clearAccessNotice();
+  try {
+    await saveSettings({ agentAccess });
+  } catch (error) {
+    clearAccessNotice();
+    accessNotice = toastWithId(
+      warning + (error instanceof Error && error.message ? ' ' + error.message : ''),
+      'error',
+      { label: retry, run: () => void setAgentAccess(agentAccess, warning, retry) },
+      true
+    );
+  }
+}

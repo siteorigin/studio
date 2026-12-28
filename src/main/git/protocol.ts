@@ -233,6 +233,22 @@ export interface CallOptions {
   timeoutMs?: number;
 }
 
+/** Conditions on the host's branch at the actual push. Only `over` permits adopting another history. */
+export interface PushChecks {
+  /** What the author reviewed. Null requires that the branch still does not exist. */
+  expectedTip?: Oid | null;
+  /** The commit the author chose to publish over, preserving its history (#3896). */
+  over?: Oid;
+}
+
+export function pushChecks({ expectedTip, over }: PushChecks): PushChecks {
+  if (over !== undefined && (typeof over !== 'string' || !OID_RE.test(over)))
+    throw new GitError('invalid', 'A push over the host’s branch needs the commit it was checked at.');
+  if (expectedTip !== undefined && expectedTip !== null && (typeof expectedTip !== 'string' || !OID_RE.test(expectedTip)))
+    throw new GitError('invalid', 'Check the branch again before pushing.');
+  return { ...(expectedTip !== undefined ? { expectedTip } : {}), ...(over !== undefined ? { over } : {}) };
+}
+
 /** One request to the worker: an operation on the repository of the project at `root`. */
 export type GitOp =
   | { op: 'version' }
@@ -247,7 +263,7 @@ export type GitOp =
   | { op: 'listCommits'; root: string; ref: string; limit: number }
   | { op: 'resolveRef'; root: string; ref: string }
   | { op: 'advanceRef'; root: string; ref: string; next: Oid; expected: Oid | null }
-  | { op: 'push'; root: string; target: RemoteTarget; commit: Oid; secrets: string[]; over?: Oid }
+  | ({ op: 'push'; root: string; target: RemoteTarget; commit: Oid; secrets: string[] } & PushChecks)
   | { op: 'remoteTip'; target: RemoteTarget }
   | { op: 'compareRemote'; root: string; target: RemoteTarget }
   | { op: 'pullRemote'; root: string; target: RemoteTarget; local: Oid; tip: Oid }

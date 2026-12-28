@@ -840,6 +840,10 @@ describe('a turn that is only an answer', () => {
       false
     );
     expect(answerOnly(result(), true)).toBe(false);
+    expect(answerOnly(result({ replacementDraft: '£52' }), false)).toBe(false);
+    expect(answerOnly(result({ replacementDraft: '' }), false)).toBe(true);
+    expect(answerOnly(result({ replacementDraft: 'x'.repeat(2001) }), false)).toBe(true);
+    expect(answerOnly(result({ ask: true, replacementDraft: 'Not an edit' }), false)).toBe(true);
     expect(answerOnly(result({ status: 'failed' }), false)).toBe(false);
     expect(answerOnly(result({ status: 'cancelled' }), false)).toBe(false);
   });

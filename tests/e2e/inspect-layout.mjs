@@ -392,11 +392,43 @@ try {
   step('closing the project while a check runs closes every window its pages were measured in');
   const alive = (ids) => app.evaluate(({ BrowserWindow }, ids) => ids.filter((id) => BrowserWindow.fromId(id)), ids);
   assert.ok((await alive((await layoutWindows()).measuring)).length >= 1, 'a window is kept for the next check while the project is open');
-  const underWay = win.evaluate(([id]) => window.builderTest.inspectLayout(id, 1280), [pageId]).catch((e) => ({ thrown: String(e) }));
-  await eventually(async () => assert.ok((await measuringWindows()).length >= 1, 'a check is measuring'), 20000, 50);
-  await win.evaluate(() => window.builder.projects.close());
-  const cut = await underWay;
-  assert.deepEqual(cut, { error: 'The page could not be measured: the check was stopped.' }, 'the check under way was called off');
+  // A window is kept between inspections. Seeing one does not establish
+  // that this check is in flight. Hold its preview bridge until close so a
+  // fast cached load cannot finish while the close request is queued.
+  const bridge = (url) => url.pathname.includes('virtual:siteorigin-bridge');
+  const started = Promise.withResolvers();
+  const held = Promise.withResolvers();
+  await app.context().route(bridge, async (route) => {
+    if (route.request().frame().parentFrame()?.url().endsWith('/measure.html')) {
+      started.resolve();
+      await held.promise;
+    }
+    await route.continue().catch(() => undefined);
+  });
+  try {
+    const underWay = win.evaluate(([id]) => window.builderTest.inspectLayout(id, 1280), [pageId]).catch((e) => ({ thrown: String(e) }));
+    await withTimeout(
+      Promise.race([
+        started.promise,
+        underWay.then(() => {
+          throw new Error('The inspection finished before its bridge was held.');
+        })
+      ]),
+      20000,
+      'starting the measurement before closing the project'
+    );
+    assert.ok((await measuringWindows()).length >= 1, 'a check is measuring');
+    await withTimeout(
+      win.evaluate(() => window.builder.projects.close()),
+      20000,
+      'closing the project during inspection'
+    );
+    const cut = await withTimeout(underWay, 20000, 'cancelling the inspection');
+    assert.deepEqual(cut, { error: 'The page could not be measured: the check was stopped.' }, 'the check under way was called off');
+  } finally {
+    held.resolve();
+    await app.context().unroute(bridge);
+  }
   const all = await layoutWindows();
   assert.deepEqual(await alive(all.measuring), [], `no measuring window left after the project closed: ${JSON.stringify(all.measuring)}`);
   // None of them was ever shown or focused, from the moment it was made.

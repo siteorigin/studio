@@ -58,6 +58,26 @@ export interface InspectionChecks {
   tapTargets: CheckCount;
 }
 
+/** The bridge counts all issues before limiting their details. A shorter
+ * list must not turn either a page or a component into a clean check. */
+export function inspectionTotals(report: {
+  issues?: unknown;
+  issueCount?: unknown;
+  omittedIssues?: unknown;
+  runtimeErrors?: unknown;
+  runtimeErrorCount?: unknown;
+}) {
+  const listed = Array.isArray(report.issues) ? report.issues.length : 0;
+  const errors = Array.isArray(report.runtimeErrors) ? report.runtimeErrors.length : 0;
+  const count = (n: unknown) => (typeof n === 'number' && Number.isSafeInteger(n) && n > 0 ? n : 0);
+  const runtimeErrors = Math.max(errors, count(report.runtimeErrorCount));
+  return {
+    omittedIssues: Math.max(count(report.omittedIssues), count(report.issueCount) - listed),
+    runtimeErrors,
+    omittedErrors: runtimeErrors - errors
+  };
+}
+
 export interface InspectionIssue {
   kind: string;
   message?: string;

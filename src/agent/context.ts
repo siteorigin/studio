@@ -693,15 +693,21 @@ function pageRef(state: ProjectState, id: string) {
   return { id, title: p.title, route: p.route, ...(isDraftPage(state, p) ? { draft: true } : {}) };
 }
 
-/** Read on by offset, or find a page the model knows by title or route without reading the intervening pages. */
+/** Exact IDs and routes come first. Otherwise keep site order, including
+ * for pages below a matching parent. Apply the offset after ranking. */
 export function pageIndex(state: ProjectState, offset = 0, query = '') {
-  const q = query.trim().toLowerCase();
-  const ids = q
-    ? state.site.pageOrder.filter((id) => {
-        const page = state.pages[id];
-        return page.title.toLowerCase().includes(q) || page.route.toLowerCase().includes(q);
-      })
-    : state.site.pageOrder;
+  const exact = query.trim();
+  const q = exact.toLowerCase();
+  let ids = state.site.pageOrder;
+  if (q) {
+    const matches: string[] = [];
+    for (const id of ids) {
+      const page = state.pages[id];
+      if (id === exact || page.route === exact) matches.unshift(id);
+      else if (page.title.toLowerCase().includes(q) || page.route.toLowerCase().includes(q)) matches.push(id);
+    }
+    ids = matches;
+  }
   const items: ReturnType<typeof pageRef>[] = [];
   let room = 6000;
   for (const id of ids.slice(offset, offset + 30)) {
@@ -1731,7 +1737,7 @@ export function componentDetail(def: ComponentDefinition) {
 export const STRUCTURE_CHARS = 12000;
 
 /** A tree's node IDs in document order: each node, then what it holds (children, repeated content, slot content). */
-function documentOrder(tree: NodeTree): string[] {
+export function documentOrder(tree: NodeTree): string[] {
   const out: string[] = [];
   const seen = new Set<string>();
   const walk = (id: string) => {
@@ -2281,7 +2287,10 @@ export function describeSelection(
   // for long values so it can still request the rest before rewriting them.
   if (opts.textFields && JSON.stringify(opts.textFields).length <= SELECTED_FULL_CHARS) {
     const node = tree.nodes[ref.instancePath[0] ?? ref.nodeId];
-    const part = ref.partId;
+    // A section's own overrides belong to its root, not the first named child.
+    const part =
+      ref.partId ??
+      (!ref.instancePath.length && !ref.itemPath?.length && node?.kind === 'instance' && node.overrides?.root ? 'root' : undefined);
     const styles = node?.kind === 'instance' ? node.overrides?.[part ?? 'root'] : node && 'styles' in node ? node.styles : null;
     return {
       ...(part ? { partId: part } : {}),

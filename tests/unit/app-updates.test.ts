@@ -961,6 +961,9 @@ describe('in-app updates (#3870)', () => {
       /app\.on\('before-quit', \(e\) => \{\s*(?:\/\/.*\n\s*)*const waited = linkWaitOver;\s*linkWaitOver = false;\s*if \(handingOver \|\| updates\?\.holdsQuit\(\)\) \{\s*e\.preventDefault\(\);\s*quitHeld = true;\s*return;/
     );
     expect(index).toMatch(/function updateInstallFailed\(\) \{[^}]*if \(quitHeld\) \{\s*quitHeld = false;\s*app\.quit\(\);\s*return;/);
+    expect(index).toMatch(
+      /if \(quitHeld\) \{[^}]*return;\s*\}\s*(?:\/\/.*\n\s*)*void loadSettings\(\)\.then\(\(\{ settings \}\) => allowAgents\(settings\.agentAccess\)\)/
+    );
     // No project opens, and no live session is joined, while the install has the app: its quit would end the app
     // under it without asking.
     expect(index).toMatch(/if \(updates\?\.takeInstall\(\)\) \{[^}]*controller\.quitting = true;/);

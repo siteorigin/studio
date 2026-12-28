@@ -145,7 +145,7 @@ const MORE: Record<string, string> = {
   read_project: 'Read it with fewer sections.',
   read_page: 'Read one section at a time with read_page and its nodeId.',
   read_component: 'Read its structure a part at a time with structure and offset.',
-  read_source: 'Read fewer lines at a time with startLine and endLine.',
+  read_source: 'Read fewer lines at a time with startLine and endLine, or use find for exact text.',
   inspect_element: 'Read one field at a time with prop (and offset for a long one).',
   search_components: 'Search with a lower limit or narrower words.',
   search_assets: 'Search with a lower limit or narrower words.',

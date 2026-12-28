@@ -260,13 +260,14 @@ export function treeAccessibilityDiagnostics(
  * renders twice. A shared part's id clash is said once, however many pages show it. The pages' empty headings are
  * reported with their heading outlines (headingDiagnostics), the shared parts' here.
  */
-export function pageAccessibilityDiagnostics(state: ProjectState, keep: Keeper): Diagnostic[] {
+export function pageAccessibilityDiagnostics(state: ProjectState, keep: Keeper, pages?: ReadonlySet<string>): Diagnostic[] {
   const out: Diagnostic[] = [];
   const said = new Set<string>();
   // The cards that render as their plain containers, worked out once, and only for a part not kept from before.
   let brokenCards: Set<string> | undefined;
   const broken = () => (brokenCards ??= new Set(keep.cards.flatMap((p) => p.cards.map(cardKey))));
   for (const id of state.site.pageOrder) {
+    if (pages && !pages.has(id)) continue;
     const page = Object.hasOwn(state.pages, id) ? state.pages[id] : undefined;
     if (!page) continue;
     const owner: OwnerRef = { kind: 'page', id };

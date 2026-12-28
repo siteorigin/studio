@@ -289,6 +289,8 @@ describe('a hosted run handing code to the frontier model (#4923)', () => {
     expect(asked.once).toBe(true);
     expect(asked.model).toBe('gpt-6.2-sol');
     expect(asked.system).toContain('Svelte 5 runes mode');
+    expect(asked.system.split('onMount or $effect')).toHaveLength(2);
+    expect(asked.system).toContain('download={filename}');
     expect(asked.system).toContain('Property schema:');
     expect(asked.items).toHaveLength(1);
     const sent = (asked.items[0] as { text: string }).text;

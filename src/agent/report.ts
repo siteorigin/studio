@@ -126,7 +126,7 @@ const SITE_SECTIONS: Partial<Record<string, SiteSettingsSection>> = {
 const PAGE_FIELDS = {
   title: 'title',
   route: 'address',
-  navLabel: 'menu label',
+  navLabel: 'default menu label',
   seoTitle: 'search title',
   description: 'description',
   socialTitle: 'sharing title',

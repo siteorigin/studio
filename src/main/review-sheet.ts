@@ -13,7 +13,7 @@ import { promises as fs } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { exportBaseName } from '@shared/project-name';
 import { escapeHtml } from '@shared/status-page';
-import { renameReplacing, syncDir } from './project/fsutil';
+import { placeNew, renameReplacing, syncDir } from './project/fsutil';
 import {
   REVIEW_REASON_WORDS,
   type ReviewCapture,
@@ -62,6 +62,8 @@ function madeAt(iso: string): string {
   const time = d.toLocaleTimeString('en-US', { timeZone: 'UTC', hour: '2-digit', minute: '2-digit', hour12: false });
   return `${madeOn(iso)}, ${time} UTC`;
 }
+
+export { STYLE as REVIEW_SHEET_STYLE, madeOn as reviewDay };
 
 /**
  * The sheet's look, in its own file and nowhere else. A neutral, low-saturation canvas the pictures sit on directly, so
@@ -414,7 +416,7 @@ export async function* reviewSheet(
 }
 
 /**
- * Write the sheet to `file` through a temporary file beside it, so a reader never sees half of one. `fresh` means the
+ * Assemble the entire sheet beside the destination before placing it there. `fresh` means the
  * name was chosen here, not confirmed in the chooser: the file is then put in place only if nothing has that name by
  * then ('taken' otherwise, with nothing replaced). Nothing is put in place once `stillOpen` says no ('closed'); a
  * picture that fails its check stops the write with nothing put in place.
@@ -422,49 +424,51 @@ export async function* reviewSheet(
 export async function writeReviewSheet(
   file: string,
   chunks: AsyncIterable<string>,
-  opts: { fresh: boolean; stillOpen: () => boolean }
+  opts: { fresh: boolean; stillOpen: () => boolean; shared?: boolean }
 ): Promise<'written' | 'taken' | 'closed'> {
   const dir = dirname(file);
   const tmp = join(dir, `.${randomBytes(6).toString('hex')}.tmp`);
   // Removed at the end only once it is this write's own (a name taken by something else is left alone).
   let made = false;
   try {
-    const handle = await fs.open(tmp, 'wx');
+    const handle = await fs.open(tmp, 'wx', 0o600);
     made = true;
     try {
       // writeFile writes the whole chunk, from where the last one ended.
       for await (const chunk of chunks) await handle.writeFile(chunk);
+      if (!opts.stillOpen()) return 'closed';
+      // A review the author saves from the chooser can be served or shared with a client.
+      // Keep a draft or agent export private. Never widen access to an existing private sheet.
+      if (opts.shared && process.platform !== 'win32') {
+        const prior = opts.fresh
+          ? null
+          : await fs.lstat(file).catch((e: NodeJS.ErrnoException) => (e.code === 'ENOENT' ? null : Promise.reject(e)));
+        const mode = (prior?.isFile() ? prior.mode : 0o644) & 0o644 & ~process.umask();
+        if (mode !== 0o600) await handle.chmod(mode);
+      }
       await handle.sync();
     } finally {
       await handle.close();
     }
     if (!opts.stillOpen()) return 'closed';
-    if (opts.fresh) {
-      // A second name for the finished file, which fails rather than replace one that appeared since.
-      try {
-        await fs.link(tmp, file);
-      } catch (e) {
-        if ((e as NodeJS.ErrnoException).code === 'EEXIST') return 'taken';
-        // A drive with no second names for a file (FAT, exFAT, some shares): the name is looked at once more, then taken.
-        if (
-          await fs.lstat(file).then(
-            () => true,
-            () => false
-          )
-        )
-          return 'taken';
-        if (!opts.stillOpen()) return 'closed';
-        await fs.rename(tmp, file);
-      }
-    } else {
-      const closed = new Error('closed');
-      try {
-        // Looked at again before each try (Windows can hold the old file a moment).
-        await renameReplacing(tmp, file, { rename: (a, b) => (opts.stillOpen() ? fs.rename(a, b) : Promise.reject(closed)) });
-      } catch (e) {
-        if (e === closed) return 'closed';
-        throw e;
-      }
+    const closed = new Error('closed');
+    const check = () => {
+      if (!opts.stillOpen()) throw closed;
+    };
+    try {
+      if (opts.fresh) await placeNew(tmp, file, check);
+      else
+        await renameReplacing(tmp, file, {
+          rename: async (a, b) => {
+            check();
+            await fs.rename(a, b);
+          }
+        });
+      made = false;
+    } catch (e) {
+      if (e === closed) return 'closed';
+      if (opts.fresh && (e as NodeJS.ErrnoException).code === 'EEXIST') return 'taken';
+      throw e;
     }
     await syncDir(dir).catch(() => undefined);
     return 'written';

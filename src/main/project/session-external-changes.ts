@@ -19,6 +19,7 @@ import {
   componentDocPath,
   isCanonicalPath,
   readProject,
+  sameDocs,
   shareUnchanged,
   stateToAuthoredSources,
   stateToDocs
@@ -257,9 +258,7 @@ export async function readBack(session: ExternalChangesHost): Promise<{ ok: bool
     });
   // Frozen as it will be once it is the project, so its documents' texts are kept from here.
   const nextDocs = stateToDocs(frozen(next));
-  let same = nextDocs.size === session.docs.size;
-  if (same) for (const [p, c] of nextDocs) if (session.docs.get(p) !== c) same = false;
-  const srcSame = JSON.stringify([...stateToAuthoredSources(next)]) === JSON.stringify([...stateToAuthoredSources(session.state)]);
+  const same = sameDocs(nextDocs, session.docs) && sameDocs(stateToAuthoredSources(next), stateToAuthoredSources(session.state));
   // Read and found sound: holds whose component has gone are let go, and which code components' files are missing
   // follows what was read (#1540), said at once when only that changed.
   const dropped = await session.reconcileHolds(next);
@@ -267,7 +266,7 @@ export async function readBack(session: ExternalChangesHost): Promise<{ ok: bool
   const absentBefore = [...session.absentSources].sort().join('\n');
   session.noteAbsentSources(next, raw);
   if (dropped || [...session.absentSources].sort().join('\n') !== absentBefore) session.emit('history');
-  if (same && srcSame) {
+  if (same) {
     // Every document read to find nothing changed: what a reload set off by the app's own save costs.
     if (!settled) {
       perf.count('session.reloadUnchanged');
@@ -499,7 +498,7 @@ export async function reloadReadOnly(session: ExternalChangesHost): Promise<{ ok
   session.noteAbsentSources(next, raw);
   if ([...session.absentSources].sort().join('\n') !== absentBefore) session.emit('history');
   const nextDocs = stateToDocs(frozen(next));
-  if (nextDocs.size === session.docs.size && [...nextDocs].every(([p, c]) => session.docs.get(p) === c)) {
+  if (sameDocs(nextDocs, session.docs)) {
     perf.count('session.reloadUnchanged');
     perf.mark('session.reloadUnchanged');
     return { ok: true };

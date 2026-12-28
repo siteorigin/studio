@@ -1,5 +1,6 @@
 /** Narrow the on-device menu for one explicit task only. A match never
  * grants permission. The selection and all fields are rechecked at apply. */
+import type { SpacingFocus } from './selection-spacing';
 import { maskCode } from '@shared/chat-mentions';
 import { fieldQuotes, withoutQuotedText } from './quoted-text';
 
@@ -10,6 +11,7 @@ interface ButtonRequest {
 }
 
 export type SelectionFocus =
+  | SpacingFocus
   | { name: 'set_selected_button'; button: ButtonRequest }
   | { name: 'stack_selected_grid'; pairs: boolean; sequence?: string[]; columnOrder?: string[] };
 
@@ -134,6 +136,28 @@ export function savedSelection(focus: SelectionFocus, receipt: Record<string, un
   if (focus.name === 'set_selected_button') {
     if (receipt.page !== focus.button.route || receipt.field !== focus.button.field) return;
     return savedButton(focus.button.label, receipt.pageTitle);
+  }
+  if (focus.name === 'set_selected_style') {
+    if (
+      receipt.scope !== focus.scope ||
+      receipt.property !== focus.property ||
+      typeof receipt.spacing !== 'string' ||
+      !/^\d+(?:\.\d+)?(?:px|rem)$/.test(receipt.spacing)
+    )
+      return;
+    const label = {
+      paddingBlock: 'vertical padding',
+      paddingInline: 'horizontal padding',
+      marginBlockStart: 'top margin',
+      marginBlockEnd: 'bottom margin'
+    }[focus.property];
+    const size = { phone: 'on phones', tablet: 'on tablets', base: 'at all sizes' }[focus.scope];
+    if (receipt.adjust !== undefined) {
+      if (receipt.adjust !== focus.value || (focus.value !== 'larger' && focus.value !== 'smaller')) return;
+      const direction = focus.value === 'larger' ? 'Increased' : 'Reduced';
+      return direction + ' the section’s responsive ' + label + ' by ' + receipt.spacing + ' ' + size + '. Check the spacing in Preview.';
+    }
+    return 'Set the section’s ' + label + ' to ' + receipt.spacing + ' ' + size + '. Check the spacing in Preview.';
   }
   const order = receipt.visualOrder;
   if (receipt.scope !== 'phone' || receipt.columns !== 1 || !Array.isArray(order)) return;

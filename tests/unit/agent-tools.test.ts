@@ -2,6 +2,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vites
 import { ASK_HELP, type SiteOriginHelp } from '@agent/help-tools';
 import { manualSection } from './helpers/english-help';
 import { isIconName } from '@shared/icon-names';
+import { sha256Hex } from '@shared/sha256';
 import { mkdtempSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -711,6 +712,41 @@ describe('upsert_page_with_sections', () => {
       value: 'bookings@kloof.example',
       link: { type: 'email', target: 'bookings@kloof.example' }
     });
+  });
+
+  it('refuses section copy outside props and repairs just that section without losing the page', async () => {
+    const heading = 'How we work';
+    const body = 'A garden visit starts with an hour with the head gardener.';
+    const { session, adapter, run } = await setup([
+      () => [
+        call('first', 'upsert_page_with_sections', {
+          ...services,
+          sections: [services.sections[0], { componentId: 'content.text', heading, body }, services.sections[2]]
+        })
+      ],
+      (req) => {
+        const response = lastResult(req);
+        expect(response.error).toMatchObject({ code: 'VALIDATION_FAILED', message: expect.stringContaining('props') });
+        expect(response.error.details.fields.map((f: { field: string }) => f.field)).toEqual(['sections[1].heading', 'sections[1].body']);
+        expect(pageAt(session.state, '/services/')).toBeUndefined();
+        return [
+          call('retry', 'upsert_page_with_sections', {
+            slug: 'services',
+            repair: true,
+            sections: [{ index: 1, componentId: 'content.text', props: { heading, body } }]
+          })
+        ];
+      },
+      () => finish()
+    ]);
+    const { result } = await run('Create a services page');
+    expect(adapter.requests).toHaveLength(3);
+    expect(result?.status).toBe('completed');
+    const page = pageAt(session.state, '/services/')!;
+    expect(componentsOn(session.state, '/services/')).toEqual(['intro.page', 'content.text', 'cta.banner']);
+    expect((page.nodes[page.rootIds[1]] as InstanceNode).props.heading).toBe(heading);
+    expect(JSON.stringify((page.nodes[page.rootIds[1]] as InstanceNode).props.body)).toContain(body);
+    expect(shellLinks(session.state, 'header').some((l) => l.link.target === page.id)).toBe(true);
   });
 
   it('creates a whole page and wires navigation in one call, as one undo step', async () => {
@@ -4810,6 +4846,29 @@ describe('context budget', () => {
       for (const id of ['c2', 'c3', 't1', 't2', 'd1', 'd2', 'p1']) expect(at(items, id), id).toBe(at(kept, id));
     });
 
+    it('compacts repeated source searches without dropping other matches or a full line range', () => {
+      const hit = (id: string, find: string, offset: number) =>
+        read(
+          id,
+          { definitionId: 'def_a', find, offset },
+          JSON.stringify({ definitionId: 'def_a', revision: 3, hash: 'sha_one', matches: [{ line: 1, column: 1, text: pad }] }),
+          'read_source'
+        );
+      const items: CanonicalItem[] = [
+        ...hit('first', 'price', 0),
+        ...hit('other', 'plan', 0),
+        ...hit('more', 'price', 8),
+        ...read('lines', { definitionId: 'def_a', startLine: 1, endLine: 80 }, src('def_a', 1, 80, 'sha_one'), 'read_source'),
+        ...hit('again', 'price', 0),
+        ...filler('f1'),
+        ...filler('f2')
+      ];
+      const kept = structuredClone(items);
+      expect(applyContextBudget(items, optsWith(10000)).tombstoned).toBe(1);
+      expect(at(items, 'first')).toContain('[Superseded read_source def_a');
+      for (const id of ['more', 'lines', 'other', 'again']) expect(at(items, id), id).toBe(at(kept, id));
+    });
+
     it('collapses a read another read of the same thing replaced, and nothing it did not', () => {
       const items: CanonicalItem[] = [
         ...read('s1', { definitionId: 'def_a', startLine: 1, endLine: 80 }, src('def_a', 1, 80, 'sha_one'), 'read_source'),
@@ -8052,6 +8111,114 @@ describe('a run limited to one page (#513)', () => {
         expect(asksForBlocks(t, state), t).toBe(false);
     });
 
+    it('links buttons to an existing journal entry by its route and follows a later entry by ID', async () => {
+      const note = (slug: string): EditOperation => ({
+        type: 'entry.create',
+        collectionId: 'notes',
+        entryId: 'en_' + slug,
+        slug,
+        title: slug,
+        draft: false,
+        publishedAt: '2026-10-04'
+      });
+      const state = applyOperations(createStarterState('business', 'Slipway', false), [
+        {
+          type: 'collection.create',
+          collectionId: 'notes',
+          kind: 'editorial',
+          name: 'Kiln notes',
+          singularName: 'Note',
+          route: '/notes/',
+          pages: { detail: true, archive: true }
+        },
+        note('shelf')
+      ]).state;
+      const { host, state: now } = hostFor(state, { kind: 'site' });
+      const memory = newMacroMemory();
+      const result = await runUpsert(
+        {
+          slug: 'visit',
+          sections: [
+            {
+              componentId: 'cta.banner',
+              props: {
+                heading: 'Collect your pot',
+                primaryLabel: 'Find the shelf',
+                primaryLink: '/notes/shelf/',
+                secondaryLabel: 'Next firing',
+                secondaryLink: { type: 'page', target: '/notes/kiln', query: '?via=visit', anchor: 'morning', newTab: true }
+              }
+            }
+          ]
+        },
+        host,
+        'links',
+        memory
+      );
+      expect(result.ok).toBe(true);
+      expect(result.content).toMatchObject({ linksWaitingForPages: ['/notes/kiln/'] });
+      const cta = () => {
+        const page = pageAt(now(), '/visit/')!;
+        return block(page, page.rootIds[0]).props;
+      };
+      expect(cta().primaryLink).toEqual({ type: 'entry', target: 'en_shelf' });
+      expect(cta().secondaryLink).toEqual({ type: 'none', target: '' });
+      const second = applyOperations(now(), [note('kiln')]).state;
+      const { host: next, state: updated } = hostFor(second, { kind: 'site' });
+      expect(await connectPendingLinks(next, memory, 'connect')).toMatchObject({ missing: [], deferred: [] });
+      const visit = pageAt(updated(), '/visit/')!;
+      expect(block(visit, visit.rootIds[0]).props.secondaryLink).toEqual({
+        type: 'entry',
+        target: 'en_kiln',
+        query: '?via=visit',
+        anchor: 'morning',
+        newTab: true
+      });
+      expect(memory.pendingLinks).toEqual([]);
+    });
+
+    it('keeps a journal link’s query and section when a button takes an address', async () => {
+      const state = applyOperations(createStarterState('business', 'Slipway', false), [
+        { type: 'collection.create', collectionId: 'posts' },
+        {
+          type: 'entry.create',
+          collectionId: 'posts',
+          entryId: 'en_shelf',
+          slug: 'shelf',
+          title: 'Collection shelf',
+          draft: false,
+          publishedAt: '2026-10-04'
+        }
+      ]).state;
+      const { host, state: now } = hostFor(state, { kind: 'site' });
+      const result = await runUpsert(
+        {
+          slug: 'visit',
+          sections: [
+            {
+              componentId: 'cta.banner',
+              props: {
+                heading: 'Collect your pot',
+                primaryLabel: 'Notes',
+                primaryLink: '/blog/shelf/?from=visit#after',
+                secondaryLabel: 'More',
+                secondaryLink: { type: 'page', target: '/blog/shelf/', anchor: 'first', query: '?from=more', newTab: true }
+              }
+            }
+          ]
+        },
+        host,
+        'links',
+        newMacroMemory()
+      );
+      expect(result.ok).toBe(true);
+      const visit = pageAt(now(), '/visit/')!;
+      expect(block(visit, visit.rootIds[0]).props).toMatchObject({
+        primaryLink: { type: 'entry', target: 'en_shelf', anchor: 'after', query: '?from=visit' },
+        secondaryLink: { type: 'entry', target: 'en_shelf', anchor: 'first', query: '?from=more', newTab: true }
+      });
+    });
+
     it('connects a slotted block’s link to a page built later in the run', async () => {
       const state = createStarterState('business', 'Test', false);
       const { host, state: now } = hostFor(state, { kind: 'site' });
@@ -8505,7 +8672,7 @@ describe('a run limited to one page (#513)', () => {
       // with nothing to change, as a call that sends some of the sections with nothing to change does.
       host.macros!.drafts.set('/draft/', {
         slug: 'draft',
-        pageId: page.id,
+        target: sha256Hex(JSON.stringify(pageAt(now(), '/draft/'))),
         sections: [slotted({ componentId: 'block.feature' }) as never]
       });
       host.macros!.replaced?.clear();

@@ -374,7 +374,8 @@ describe('the personal library on disk', () => {
     // Nothing to update: the component was never saved, or was removed.
     await expect(store.saveToLibrary(root, { ...input, replaces: 'a'.repeat(24) })).rejects.toThrow(store.SaveStale);
     expect(existsSync(root)).toBe(false);
-    const first = (await store.saveToLibrary(root, input)).card;
+    const first = (await store.saveToLibrary(root, { ...input, replaces: null })).card;
+    await expect(store.saveToLibrary(root, { ...input, replaces: null })).rejects.toThrow(store.SaveStale);
     ok(await s.apply({ operations: [{ type: 'component.rename', definitionId: rootId, name: 'Pricing card v2' }] }, { label: 'Rename' }));
     const updated = await store.saveToLibrary(root, { ...(await saveInput(s, rootId)), replaces: first.digest });
     expect(updated).toMatchObject({ replaced: true, card: { id: first.id, name: 'Pricing card v2' } });

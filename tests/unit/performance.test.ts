@@ -299,6 +299,21 @@ describe('a page’s part of the performance report', () => {
     expect(codes(sample({ images: twice }), theirs)).toEqual(['PERF_SIZES_MISMATCH']);
   });
 
+  it('recognizes a wide photo reused for a small responsive card when the site already offers a suitable smaller copy', () => {
+    const cover = image('/assets/clay-800w.avif', { fileWidth: 800, slotWidth: 576, neededWidth: 539, copyWidths: [160, 480, 800] });
+    const card = { ...cover, neededWidth: 336, slotWidth: 336, sizes: 'auto, 33vw' };
+    for (const images of [
+      [cover, card],
+      [card, cover]
+    ])
+      expect(codes(sample({ images }))).toEqual([]);
+    // A card used alone, one without a usable smaller copy and a misleading sizes written by the author still matter.
+    expect(codes(sample({ images: [card] }))).toEqual(['PERF_IMAGE_OVERSIZED']);
+    expect(codes(sample({ images: [cover, { ...card, copyWidths: [160, 800] }] }))).toEqual(['PERF_IMAGE_OVERSIZED']);
+    expect(codes(sample({ images: [cover, { ...card, slotWidth: 1050, sizes: '1050px' }] }), promo)).toEqual(['PERF_SIZES_MISMATCH']);
+    expect(codes(sample({ images: [{ ...cover, url: '/assets/different.avif' }, card] }))).toEqual(['PERF_IMAGE_OVERSIZED']);
+  });
+
   it('says a file far wider than its space is too large, and one far narrower may look soft, each once per file and space', () => {
     const big = image('/assets/photo.jpg', { neededWidth: 400, fileWidth: 3000, slotWidth: null, sizes: null });
     const page = pagePerformance(

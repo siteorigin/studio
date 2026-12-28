@@ -93,6 +93,7 @@ import { codePartReach, hasEditableAlt, partReach, type CodePartTexts, type Part
 import { enclosingGroup, partInInteractionGroup } from '@shared/interaction-groups';
 import { isCarouselTrack } from '@engine/card-links';
 import { PLACEMENT_ARGS, placementBrief, placementFields, placementFieldsSchema, placementOps } from './placement-fields';
+import { measuredStep, sameSection } from './selection-spacing';
 import { requestedButton, requestedStack, type SelectedGrid } from './selection-focus';
 
 type ContentField = Extract<EditOperation, { type: 'node.setContent' }>['field'];
@@ -143,6 +144,8 @@ const SIMPLE_STYLES = [
   'background',
   'paddingBlock',
   'paddingInline',
+  'marginBlockStart',
+  'marginBlockEnd',
   'gap',
   'radius',
   'maxWidth',
@@ -150,7 +153,7 @@ const SIMPLE_STYLES = [
   'hidden'
 ] as const;
 const SIMPLE_STYLE_HELP =
-  'Change appearance, such as color or font size. Use a CSS color name or a length including its unit. To hide the selection set hidden to true, which leaves no gap. For other styles or a specific screen size, request advanced_styles.';
+  'Change one property. Use a CSS color name or a length with a unit. Omit partId for the whole selection. Use scope phone for phones only. paddingBlock above and below, paddingInline left and right. marginBlockStart top, marginBlockEnd bottom. Set hidden to true to hide without a gap. Request advanced_styles for more properties.';
 
 export const SELECTION_ARGS = {
   set_selected_style: z
@@ -1033,7 +1036,8 @@ export function selectionTools(
   const r = resolve(state, target);
   // Both menus can make a paired edit. A compact menu also uses single-field
   // assignments for ordinary copy. Keep the full menu's ordinary properties.
-  const quick = opts.simpleText || opts.quickEdits;
+  const picked = !!target.texts?.pickedItem && !opts.widened;
+  const quick = picked || opts.simpleText || opts.quickEdits;
   const layout = r?.node.kind === 'element' && quick;
   if (!r || (!layout && (r.node.kind === 'element' || !Object.keys(r.properties).length))) return null;
   const tools: ToolDefinition[] = [];
@@ -1046,7 +1050,36 @@ export function selectionTools(
   const manual = (prop: string) => !Object.hasOwn(connected ?? {}, prop);
   const shown = Object.fromEntries(Object.entries(r.properties).filter(([k]) => manual(k) && (!reach || placementWide(k))));
   const fields = quick || reach?.imageAlts?.size ? textFields(r, target, reach) : null;
-  const text = !fields || opts.simpleText ? fields : new Map([...fields].filter(([, f]) => f.image || f.inline || f.block !== undefined));
+  const pair = picked && target.texts?.pairedEdit;
+  if (pair) {
+    const keys = Object.keys(pair.fields);
+    if (!keys.every((key) => fields?.has(pair.prop + '.' + key))) return [];
+    const brief = 'Update the two requested text fields together on this item, using the exact words given.';
+    return [
+      {
+        name: 'edit_selected_list',
+        description: brief,
+        brief,
+        parameters: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['prop', 'action', 'fields'],
+          properties: {
+            prop: { type: 'string', enum: [pair.prop] },
+            action: { type: 'string', enum: ['update'] },
+            fields: {
+              type: 'object',
+              additionalProperties: false,
+              required: keys,
+              properties: Object.fromEntries(keys.map((key) => [key, { type: 'string' }]))
+            }
+          }
+        }
+      }
+    ];
+  }
+  const text =
+    !fields || opts.simpleText || picked ? fields : new Map([...fields].filter(([, f]) => f.image || f.inline || f.block !== undefined));
   if (text?.size) {
     tools.push({
       name: 'set_selected_text',
@@ -1063,6 +1096,9 @@ export function selectionTools(
       }
     });
   }
+  // A price rendered in groups may have an editable text marker and no
+  // style for this item. A part style would change all the prices.
+  if (picked && !(r.def && target.partId && repeatedPartList(r.def, target.partId))) return tools;
   if (quick && fields?.size) {
     const buttons = buttonFields(r, reach).filter((b) => fields.has(b.text));
     const pages = Object.values(state.pages).filter((page) => !isDraftPage(state, page));
@@ -1121,7 +1157,7 @@ export function selectionTools(
   const lists = Object.entries(r.properties).filter(
     ([k, s]) => s.type === 'list' && !s.feed && manual(k) && (!reach || placementWide(k) || reach.itemFields.has(k))
   ) as Array<[string, ListSchema]>;
-  if (more && lists.length) {
+  if (!picked && more && lists.length) {
     // A selected part within an item can change only its own fields. Inserting or removing the item changes
     // the other parts as well. The engine still checks the exact list and item on every call.
     const updateOnly = !!reach && lists.every(([k]) => !placementWide(k));
@@ -1252,9 +1288,11 @@ export function selectionTools(
         properties: {
           ...(!reach && parts.length ? { partId: { type: 'string', enum: parts } } : {}),
           ...(layers.length ? { child: { type: 'string', enum: layers, description: 'Omit for the selected container itself.' } } : {}),
-          ...(layout
-            ? { scope: { type: 'string', enum: [...RESPONSIVE_SCOPES], description: 'Default base. Use phone for phones only.' } }
-            : {}),
+          scope: {
+            type: 'string',
+            enum: [...RESPONSIVE_SCOPES],
+            description: 'Default base affects all sizes. Desktop also reaches wide unless overridden.'
+          },
           property: {
             type: 'string',
             enum: layout ? [...SIMPLE_STYLES, 'gridTemplate', 'order'] : [...SIMPLE_STYLES],
@@ -1538,9 +1576,35 @@ export async function runSelectionTool(
   }
 
   if (name === 'set_selected_style') {
-    const { property, value, partId, child: layer, scope = 'base' } = args as z.infer<typeof SELECTION_ARGS.set_selected_style>;
-    if (r.node.kind !== 'element' && (layer !== undefined || scope !== 'base' || property === 'order' || property === 'gridTemplate'))
-      return fieldError([{ field: 'property', message: 'For responsive or layout styles here, request advanced_styles.' }], note);
+    const { property, value, partId, child: layer, scope: requestedScope } = args as z.infer<typeof SELECTION_ARGS.set_selected_style>;
+    const scope = requestedScope ?? 'base';
+    const focus = host.selectionFocus?.();
+    if (focus?.name === name) {
+      if (!sameSection(focus, target) || partId !== undefined || layer !== undefined || r.node.kind !== 'instance' || r.node.locked)
+        return fieldError([{ field: 'partId', message: 'Only the selected section itself can change.' }], note);
+      if (requestedScope !== focus.scope || property !== focus.property || value !== focus.value)
+        return fieldError([{ field: 'property', message: 'Use only the requested property, size and value in the tool.' }], note);
+      const relative = value === 'larger' || value === 'smaller';
+      const step = relative ? await measuredStep(host, focus) : undefined;
+      if (host.signal?.aborted || host.revision() !== focus.revision || !sameSection(focus, host.selection?.()))
+        return fieldError(
+          [{ field: 'scope', message: 'The site changed while choosing a spacing value. Check the selection again.' }],
+          note
+        );
+      if (relative && !step)
+        return fieldError([{ field: 'value', message: 'I could not confirm a suitable spacing step. Ask for an exact length.' }], note);
+      const next = step && 'token' in step ? { token: step.token } : (step?.css ?? value);
+      const result = await runSelectionTool(
+        'style_selected_element',
+        { partId: 'root', scope, styles: [{ property, value: next }] },
+        host,
+        callId
+      );
+      const amount = step && 'by' in step ? { spacing: step.by, adjust: value } : { spacing: step?.css ?? value };
+      return result.ok ? { ...result, content: { ...result.content, scope, property, ...amount } } : result;
+    }
+    if (r.node.kind !== 'element' && (layer !== undefined || property === 'order' || property === 'gridTemplate'))
+      return fieldError([{ field: 'property', message: 'For layout styles here, request advanced_styles.' }], note);
     if (property === 'hidden' && value !== 'true' && value !== 'false')
       return fieldError([{ field: 'value', message: 'hidden is true or false' }], note);
     const inside = layer === undefined || partId !== undefined ? undefined : namedLayers(r).get(layer);

@@ -13,6 +13,8 @@ import { itemHeadingFor } from '@shared/item-heading';
 import { codePartsHidden } from './checks';
 
 export interface ScheduleItem {
+  /** Row in the original list, before grouping and skipping empty rows. */
+  sourceIndex: number;
   time: string;
   title: string;
   details: string;
@@ -49,7 +51,7 @@ export function scheduleSection(def: ComponentDefinition, props: Readonly<Record
     words(Object.hasOwn(r, k) || !filled ? r[k] : (fields[k] as { default?: unknown } | undefined)?.default);
   const runs: Array<ScheduleDay & { key: string }> = [];
   const [noItems, noTimes, noTitles, noDays] = [hidden('item'), hidden('item', 'time'), hidden('item', 'title'), hidden('day')];
-  for (const r of Array.isArray(props.items) ? (props.items as unknown[]) : []) {
+  for (const [sourceIndex, r] of (Array.isArray(props.items) ? (props.items as unknown[]) : []).entries()) {
     if (!r || typeof r !== 'object') continue;
     const row = r as Record<string, unknown>;
     const [time, title, details, place] = ['time', 'title', 'details', 'place'].map((k) => field(row, k));
@@ -59,7 +61,7 @@ export function scheduleSection(def: ComponentDefinition, props: Readonly<Record
     // A day that comes back after another starts a run of its own, as the markup lists it.
     let run = runs.at(-1);
     if (!run || run.key !== key) runs.push((run = { key, label: noDays ? '' : label, items: [] }));
-    const item = { time: noTimes ? '' : time, title: noTitles ? '' : title, details, place };
+    const item = { sourceIndex, time: noTimes ? '' : time, title: noTitles ? '' : title, details, place };
     if (!noItems && (item.time || item.title || details || place)) run.items.push(item);
   }
   return {

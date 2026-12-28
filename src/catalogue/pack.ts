@@ -275,6 +275,9 @@ export function comparePackVersions(a: string, b: string): number {
 /** A file in a release: one folder deep, lower-case, no dots or slashes that could leave the pack. */
 export const PACK_FILE_RE = /^(fonts|previews|media|covers)\/[a-z0-9][a-z0-9._-]{0,119}\.(woff2|webp)$/;
 
+/** Standard steps on the spacing scale. Component-specific dimensions are separate. */
+export const SPACING_STEPS = ['space.2xs', 'space.xs', 'space.sm', 'space.md', 'space.lg', 'space.xl', 'space.2xl', 'space.3xl'] as const;
+
 /**
  * The tokens every theme defines (the theme contract): a component from any installed theme reads these, so it
  * renders in the site's look on a site made with another theme. A theme may define more; a component that reads one
@@ -308,14 +311,7 @@ export const CORE_TOKEN_IDS: readonly string[] = [
   'text.eyebrow',
   'text.stat',
   'text.button',
-  'space.2xs',
-  'space.xs',
-  'space.sm',
-  'space.md',
-  'space.lg',
-  'space.xl',
-  'space.2xl',
-  'space.3xl',
+  ...SPACING_STEPS,
   'space.section',
   'container.reading',
   'container.content',

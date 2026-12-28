@@ -10,6 +10,7 @@ import { pathToFileURL } from 'node:url';
 import sharp from 'sharp';
 import { chromium, type Browser } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { proposalSheet } from '../../src/main/review-changes';
 import { openReviewEdition, writeReviewEdition } from '../../src/main/review-edition';
 import { REVIEW_SHEET_NOTE, reviewSheet, writeReviewSheet } from '../../src/main/review-sheet';
 
@@ -154,4 +155,135 @@ describe.runIf(browserInstalled)('the offline review sheet in a browser', () => 
       await context.close();
     }
   });
+});
+
+it.runIf(browserInstalled)('keeps a proposal readable offline in print, side by side on desktop and stacked on a phone', async () => {
+  const file = join(temp('comparison'), 'proposal.html');
+  const detail = async (width: number, height: number, red: number) => ({
+    width,
+    height,
+    data: (
+      await sharp(await picture(width, height, red))
+        .jpeg()
+        .toBuffer()
+    ).toString('base64')
+  });
+  const pictures = { current: await detail(365, 115, 75), proposed: await detail(365, 130, 120) };
+  const from = 'المدرسة & مركز التعلّم';
+  const to = '<script>document.title="oops"</script>' + 'A'.repeat(240);
+  const chunks = proposalSheet({
+    site: 'School <Leeds>',
+    reference: '1A2B3C4D5E',
+    pages: [
+      {
+        page: { kind: 'page', title: 'Home', route: '/', id: 'home' },
+        wording: [{ pageId: 'home', from, to }]
+      },
+      {
+        page: { kind: 'page', title: 'Learning resources', route: '/learn/' + 'x'.repeat(130), id: 'learn', draft: true },
+        wording: []
+      }
+    ],
+    date: '2026-12-01T12:05:00.000Z',
+    widths: [390, 1280],
+    capture: async ({ page }) => [
+      { width: 390, heightChange: 0, pictures: page.id === 'home' ? [pictures] : [] },
+      { width: 1280, heightChange: 0, pictures: [] }
+    ]
+  });
+  expect(await writeReviewSheet(file, chunks, { fresh: true, stillOpen: () => true })).toBe('written');
+  const context = await browser.newContext({ offline: true, viewport: { width: 1366, height: 850 } });
+  try {
+    const page = await context.newPage();
+    const requests: string[] = [];
+    const problems: string[] = [];
+    page.on('request', (r) => requests.push(r.url()));
+    page.on('console', (m) => m.type() === 'error' && problems.push(m.text()));
+    page.on('pageerror', (e) => problems.push(e.message));
+    const url = pathToFileURL(file).href;
+    await page.goto(url);
+    expect(await page.title()).toBe('Proposed changes to School <Leeds>');
+    expect(await page.locator('script').count()).toBe(0);
+    expect(await page.locator('.change bdi').allTextContents()).toEqual([from, to]);
+    expect(await page.locator('.view p').allTextContents()).toEqual(Array(3).fill('No visible difference at this width.'));
+    expect(await page.locator('#page-2 .draft').innerText()).toMatch(/draft/i);
+    expect(await page.evaluate('Array.from(document.images,i=>i.complete && [i.naturalWidth,i.naturalHeight])')).toEqual([
+      [365, 115],
+      [365, 130]
+    ]);
+    const overflow = () => page.evaluate('document.documentElement.scrollWidth - innerWidth');
+    expect(await overflow()).toBe(0);
+    const positions = async () => {
+      const [before, after] = await Promise.all([
+        page.getByAltText('Current detail of Home').boundingBox(),
+        page.getByAltText('Proposed detail of Home').boundingBox()
+      ]);
+      expect(before!.width).toBeGreaterThan(190);
+      return { before: before!, after: after! };
+    };
+    const wide = await positions();
+    expect(wide.before.y).toBe(wide.after.y);
+    expect(wide.before.x + wide.before.width).toBeLessThan(wide.after.x);
+    await page.getByRole('link', { name: /Learning resources/ }).click();
+    expect(page.url()).toBe(url + '#page-2');
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await page.setViewportSize({ width: 320, height: 740 });
+    expect(await overflow()).toBe(0);
+    const small = await positions();
+    expect(small.before.x).toBe(small.after.x);
+    expect(small.before.y + small.before.height).toBeLessThan(small.after.y);
+    await page.setViewportSize({ width: 800, height: 1120 });
+    await page.emulateMedia({ media: 'print', colorScheme: 'light' });
+    expect(await overflow()).toBe(0);
+    expect(await page.locator('.contents').isVisible()).toBe(false);
+    expect(await page.getByAltText('Proposed detail of Home').isVisible()).toBe(true);
+    expect(requests).toEqual([url]);
+    expect(problems).toEqual([]);
+  } finally {
+    await context.close();
+  }
+});
+
+it.runIf(browserInstalled)('lets a reader open the rest of a long comparison by keyboard and prints every detail', async () => {
+  const file = join(temp('split'), 'changes.html');
+  const image = {
+    width: 390,
+    height: 500,
+    data: (
+      await sharp(await picture(390, 500, 180))
+        .jpeg()
+        .toBuffer()
+    ).toString('base64')
+  };
+  const pair = { current: image, proposed: image };
+  const sheet = proposalSheet({
+    date: '2026-12-01T12:05:00.000Z',
+    site: 'High Street',
+    reference: 'AA11223344',
+    pages: [{ page: { id: 'home', title: 'Home', route: '/', kind: 'page' }, wording: [] }],
+    widths: [390],
+    capture: async () => [{ width: 390, heightChange: -39, pictures: [pair, pair, { current: image }] }]
+  });
+  await writeReviewSheet(file, sheet, { fresh: true, stillOpen: () => true });
+  const page = await browser.newPage({ offline: true, viewport: { width: 390, height: 844 } });
+  try {
+    await page.goto(pathToFileURL(file).href);
+    const toggle = page.locator('summary');
+    const last = page.getByText('The proposed page ends above this area.');
+    expect(await page.getByText('The proposed page is 39 px shorter.').isVisible()).toBe(true);
+    expect(await toggle.innerText()).toContain('Compare 2 more areas');
+    expect(await last.isVisible()).toBe(false);
+    await toggle.focus();
+    await page.keyboard.press('Enter');
+    expect(await last.isVisible()).toBe(true);
+    expect(await page.evaluate('document.documentElement.scrollWidth')).toBe(390);
+    await page.keyboard.press('Space');
+    await expect.poll(() => last.isVisible()).toBe(false);
+    await page.emulateMedia({ media: 'print' });
+    expect(await toggle.isVisible()).toBe(false);
+    expect(await last.isVisible()).toBe(true);
+    expect(await page.evaluate('document.querySelector("details").getBoundingClientRect().height')).toBeGreaterThan(600);
+  } finally {
+    await page.close();
+  }
 });

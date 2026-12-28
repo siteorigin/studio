@@ -122,6 +122,75 @@ function project() {
 const enabled = { page: true, scope: 'selection' as const };
 
 describe('an edit draft left behind on the canvas', () => {
+  it('names the field inside the selected row only if the row and text marker agree', () => {
+    const { state: initial, home } = project();
+    const owner = { kind: 'page' as const, id: home };
+    const nodeId = 'n_contact';
+    const items = ['Desk', 'Office'].map((label) => ({ label, value: 'By phone' }));
+    const { state } = applyOperations(initial, [
+      { type: 'node.insert', owner, parentId: null, newNodeId: nodeId, componentId: 'contact.details', props: { items } }
+    ]);
+    const node = state.pages[home].nodes[nodeId] as InstanceNode;
+    const def = state.components[node.definitionId];
+    const rows = node.props.items as Array<{ id: string }>;
+    const selection = { owner, nodeId: def.parts.method.nodeId, instancePath: [nodeId], partId: 'method', itemPath: [rows[1].id] };
+    const scope = composerScope(state, { pageId: home, selection, definitionMode: null });
+    const context = (selectionText?: string) => chatContextFor(state, scope, { enabled, viewport: 900, selectionText });
+    expect(context('items.value#' + rows[1].id).selectionLabel).toBe('Value in item 2');
+    expect(context('items.label#' + rows[1].id).selectionLabel).toBe('Label in item 2');
+    expect(context('items.value#' + rows[0].id).selectionLabel).toBe(scope.selectionLabel);
+    expect(context().selectionLabel).toBe(scope.selectionLabel);
+  });
+
+  it('names the clicked list cell by position in the chat, including identical prices', () => {
+    const { state: initial, home } = project();
+    const owner = { kind: 'page' as const, id: home };
+    const nodeId = 'n_pricelist';
+    const items = ['Bench', 'Desk', 'Lamp'].map((name) => ({ name, price: '£100' }));
+    const { state } = applyOperations(initial, [
+      { type: 'node.insert', owner, parentId: null, newNodeId: nodeId, componentId: 'pricing.menu', props: { items } }
+    ]);
+    const node = state.pages[home].nodes[nodeId] as InstanceNode;
+    const def = state.components[node.definitionId];
+    const selection = { owner, nodeId: def.parts.price.nodeId, instancePath: [nodeId], partId: 'price' };
+    const rows = node.props.items as Array<{ id: string }>;
+    const scope = composerScope(state, { pageId: home, selection, definitionMode: null });
+    const context = (selectionText?: string) => chatContextFor(state, scope, { enabled, viewport: 900, selectionText });
+    const bind = 'items.price#' + rows[1].id;
+    const second = context(bind);
+    expect(second.selectionLabel).toBe('Price in item 2');
+    expect(scopeOf(second, state)).toBe(second.pageTitle + ' → Price in item 2');
+    expect(context('items.price#' + rows[2].id).selectionLabel).toBe('Price in item 3');
+    expect(context().selectionLabel).toBe(scope.selectionLabel);
+    expect(context('items.price#gone').selectionLabel).toBe(scope.selectionLabel);
+    node.props.items = [rows[1], rows[0], rows[2]];
+    expect(context(bind).selectionLabel).toBe('Price in item 1');
+    expect(scopeOf(second, state)).toBe(second.pageTitle + ' → Price in item 2');
+  });
+
+  it('keeps a picked list field on its own request and drops it when the scope widens', () => {
+    const { state, home } = project();
+    const nodeId = state.pages[home].rootIds[0];
+    const scope = composerScope(state, {
+      pageId: home,
+      selection: { owner: { kind: 'page', id: home }, nodeId, instancePath: [] },
+      definitionMode: null
+    });
+    const options = { enabled, viewport: 900, selectionText: 'items.price#chair' };
+    const first = chatContextFor(state, scope, options);
+    const second = chatContextFor(state, scope, { ...options, selectionText: 'items.price#lamp' });
+    expect(first.selectionText).toBe('items.price#chair');
+    expect(requestTarget({ context: first })).not.toEqual(requestTarget({ context: second }));
+    for (const choice of ['page', 'site'] as const)
+      expect(chatContextFor(state, scope, { ...options, enabled: { ...enabled, scope: choice } })).not.toHaveProperty('selectionText');
+    expect(withGrant(first, true)).not.toHaveProperty('selectionText');
+    expect(withGrant(first, false)).toEqual(first);
+    expect(chatContextFor(state, { ...scope, additionalSelections: [first.selection!] }, options)).not.toHaveProperty('selectionText');
+    const draft = draftTarget(scope, 'selection', 'Price', first.selectionText);
+    expect(draft.key).not.toBe(draftTarget(scope, 'selection', 'Price', second.selectionText).key);
+    expect(canReturnToDraftTarget(state, draft)).toBe(false);
+  });
+
   it('compares element IDs even when labels match, and only offers a return to that element while it exists', () => {
     const { state, home } = project();
     const page = state.pages[home];

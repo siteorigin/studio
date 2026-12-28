@@ -4,7 +4,8 @@
  */
 import type { NativeImage } from 'electron';
 import type { ReviewCapture } from '@shared/review-edition';
-import { MAX_SHOT_HEIGHT, VIEW_HEIGHT, pngSize } from './review-shot';
+import { MAX_SHOT_HEIGHT } from './capture-area';
+import { VIEW_HEIGHT, pngSize } from './review-shot';
 
 /** The thumbnail's pixels for each of the page's: twice the tenth it is drawn at, so it is sharp on a dense screen. */
 const SCALE = 0.2;

@@ -7,6 +7,8 @@ import type { SavedComponent } from '@shared/api';
 import { catalogueComponent, findTheme, listThemes, searchCatalogue, type CatalogueEntry, type ThemePack } from '@catalogue/index';
 import type { ToolDefinition } from './types';
 import { placementChoices, releasedSource, themeDesignReference } from './theme-design-reference';
+import { componentReadProblem } from './component-args';
+import { componentTextPage } from './component-text';
 import { componentDetail, componentStructure } from './context';
 import { allTrees } from '@engine/tree';
 import { examplesFor, exampleSection } from './examples';
@@ -151,16 +153,9 @@ function readComponent(
       );
     return toolError('INVALID_ARGUMENT', 'Component not found. Use search_components.');
   }
-  if ((a.section !== undefined || a.offset !== undefined || a.placement !== undefined) && !a.structure)
-    return toolError(
-      'INVALID_ARGUMENT',
-      'section, offset and placement go with structure: true. Send placement without section or offset.'
-    );
   // A placement named with the design, by its node ID: one of this component, wherever the run may read.
   let placed: { node: InstanceNode; owner: OwnerRef } | undefined;
   if (a.placement !== undefined) {
-    if (a.offset !== undefined || a.section !== undefined)
-      return toolError('INVALID_ARGUMENT', 'placement comes with the first part of a design: leave section and offset out.');
     // A run limited to a collection's layout reads that layout alone, never the page behind it.
     const layout = host.layoutLimit?.() ?? null;
     const trees = allTrees(state).filter((t) => !layout || (t.owner.kind === layout.owner.kind && t.owner.id === layout.owner.id));
@@ -199,6 +194,19 @@ function readComponent(
         `"${named}" places ${def.name} in ${own.length} places (${own.map((f) => `${f.owner.kind} ${f.owner.id}`).join(', ')}): inspect_element reads the one you mean with its owner.`
       );
     placed = own[0];
+  }
+  if (a.section === 'text') {
+    if (def.kind !== 'managed' || !def.tree)
+      return toolError('INVALID_ARGUMENT', 'Only a managed design has text layers. Omit section to read this component’s properties.');
+    return {
+      ok: true,
+      content: {
+        definitionId: def.id,
+        owner: def.owner,
+        ...referenceContext(def, Object.hasOwn(state.components, def.id), placed?.owner, host, pack),
+        structure: componentTextPage(def, def.tree, a.offset, placed)
+      }
+    };
   }
   // A theme's code section is read as a design reference (#3447): its release's markup, CSS and token values, each a
   // page at a time, without Developer mode. A project's own code is not: its source is read_source's, in Developer
@@ -269,8 +277,8 @@ function readComponent(
 export function readComponentTool(state: ProjectState, host: ToolHost, a: z.infer<(typeof TOOL_ARGS)['read_component']>): ToolOutcome {
   // Another installed theme's component, named by its theme (#3800): read before the project has it, and placed with
   // node.insert's packId. The site theme named outright reads as its bare ID does.
-  if (a.packId !== undefined && (a.componentId === undefined || a.definitionId !== undefined))
-    return toolError('INVALID_ARGUMENT', 'packId names the theme of a componentId: give it with componentId, and no definitionId.');
+  const problem = componentReadProblem(a);
+  if (problem) return toolError('INVALID_ARGUMENT', problem);
   const foreign = a.packId !== undefined && a.packId !== state.site.themeId;
   const pack = foreign ? findTheme(a.packId!) : undefined;
   if (foreign && !pack)
@@ -308,13 +316,8 @@ export function readComponentTool(state: ProjectState, host: ToolHost, a: z.infe
  */
 export function readComponents(state: ProjectState, host: ToolHost, a: z.infer<(typeof TOOL_ARGS)['read_component']>): ToolOutcome {
   const ids = a.componentIds ?? [];
-  if (a.componentId !== undefined || a.definitionId !== undefined)
-    return toolError(
-      'INVALID_ARGUMENT',
-      'componentIds goes alone: name one component with componentId or definitionId, or several with componentIds.'
-    );
-  if (a.structure !== undefined || a.section !== undefined || a.offset !== undefined || a.placement !== undefined)
-    return toolError('INVALID_ARGUMENT', "componentIds reads contracts alone: read a design's structure one component at a time.");
+  const problem = componentReadProblem(a);
+  if (problem) return toolError('INVALID_ARGUMENT', problem);
   // What is left out is named by a count: the IDs are the ones the call sent, and the components returned say which were read.
   const components: Record<string, unknown>[] = [];
   let left = 0;

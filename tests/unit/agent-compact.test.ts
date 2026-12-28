@@ -5,6 +5,7 @@ import { installComponent, makeInstance } from '@engine/install';
 import { createStarterState } from '@catalogue/starters';
 import { captionInsteadOfAlt } from '@agent/alt-text';
 import { buttonRequest } from '@agent/selection';
+import { describeSelection } from '@agent/context';
 import { offeredGroups } from '@agent/tool-groups';
 import { call, calls, finish, setup, useTempDirs } from './helpers/agent-harness';
 
@@ -381,6 +382,45 @@ describe('Small model selection tools', () => {
     expect(env.session.revision).toBe(1);
   });
 
+  it('identifies the part that owns the compact selection styles', () => {
+    const state = createStarterState('business', 'Workshop', false);
+    const page = state.pages[state.site.homePageId];
+    const node = page.nodes[page.rootIds[0]] as InstanceNode;
+    const textFields = { heading: 'Heading' };
+    const read = (part?: string) => describeSelection(state, hero(state, part).selection, { textFields });
+    expect(read()).toEqual({ text: textFields });
+    node.overrides = { root: { phone: { paddingBlock: '18px' } }, heading: { tablet: { fontSize: '29px' } } };
+    expect(read()).toEqual({ partId: 'root', text: textFields, styles: { phone: { paddingBlock: '18px' } } });
+    expect(read('heading')).toEqual({ partId: 'heading', text: textFields, styles: { tablet: { fontSize: '29px' } } });
+  });
+
+  it.each([
+    { part: undefined, scope: 'phone', property: 'paddingBlock', value: '24px' },
+    { part: 'heading', scope: 'tablet', property: 'fontSize', value: '29px' }
+  ] as const)('uses a single assignment on a selected component for $property at $scope', async ({ part, scope, property, value }) => {
+    const env = await setup(
+      [() => [call('a', 'set_selected_style', { scope, property, value })], () => finish('Edited that width.')],
+      compact
+    );
+    const before = structuredClone(env.session.state);
+    const target = hero(before, part);
+    const { result } = await env.run('Change just the ' + property + ' to ' + value + ' at ' + scope + ' width.', target);
+    const [first] = env.adapter.requests;
+    const provided = schema(first, 'set_selected_style');
+    expect(provided).toMatchObject({
+      properties: { scope: { enum: expect.arrayContaining(['base', 'phone', 'tablet', 'desktop', 'wide']) } }
+    });
+    expect(tools(first)).not.toContain('style_selected_element');
+    expect(result?.status).toBe('completed');
+    expect(env.session.revision).toBe(1);
+    const home = before.pages[before.site.homePageId];
+    const selected = home.nodes[home.rootIds[0]] as InstanceNode;
+    selected.overrides ??= {};
+    const layers = selected.overrides[part ?? 'root'] ?? {};
+    selected.overrides[part ?? 'root'] = { ...layers, [scope]: { ...layers[scope], [property]: value } };
+    expect(env.session.state).toEqual(before);
+  });
+
   it('keeps the words when styling and opens responsive controls on request', async () => {
     const env = await setup(
       [
@@ -428,6 +468,42 @@ describe('Small model selection tools', () => {
     expect(JSON.stringify(schema(first, 'request_tools'))).not.toContain('advanced_styles');
     expect(second.items.at(-1)).toMatchObject({ kind: 'tool_result', isError: true });
     expect(env.session.state).toEqual(expected);
+  });
+
+  it.each([
+    'How is this section set up? Explain only.',
+    'Please do not edit the site. Is the title too small?',
+    'Why does the image overflow? Don’t change anything.'
+  ])('opens an explicitly read-only request without editing tools even when sent in Edit, %s', async (text) => {
+    const env = await setup(
+      [
+        () => [call('n', 'set_selected_style', { property: 'paddingBlock', value: '24px', scope: 'phone' })],
+        () => finish('I can explain this setting.')
+      ],
+      compact
+    );
+    const before = structuredClone(env.session.state);
+    const { result } = await env.run(text, { ...hero(before), mode: 'edit', scope: 'selection' });
+    expect(env.adapter.requests.length).toBeGreaterThan(0);
+    for (const request of env.adapter.requests) {
+      expect(tools(request)).not.toContain('set_selected_style');
+      expect(tools(request)).not.toContain('style_selected_element');
+      expect(tools(request)).not.toContain('set_selected_text');
+      expect(JSON.stringify(schema(request, 'request_tools')) ?? '').not.toContain('advanced_styles');
+    }
+    expect(result?.canUndo).toBe(false);
+    expect(env.session.revision).toBe(0);
+    expect(env.session.state).toEqual(before);
+  });
+  it.each([
+    'Set the heading to “Explain only.”',
+    'Change the heading. Do not edit the picture.',
+    'Set “Explain only.” on the heading. Do not change “the old price”.'
+  ])('retains editing for supplied copy or instructions to protect a different part, %s', async (text) => {
+    const env = await setup([() => [write('title', 'heading', 'Explain only.')], () => finish('Set the heading.')], compact);
+    await env.run(text, { ...hero(env.session.state), mode: 'edit', scope: 'selection' });
+    expect(tools(env.adapter.requests[0])).toContain('set_selected_text');
+    expect(props(env.session.state).heading).toBe('Explain only.');
   });
 
   it('does not offer a text mutation in Ask mode', async () => {

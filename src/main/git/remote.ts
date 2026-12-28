@@ -55,6 +55,8 @@ import {
   type GitLimits,
   type HostCommit,
   type Oid,
+  pushChecks,
+  type PushChecks,
   type PushReply,
   type RemoteAuth,
   type RemoteComparison,
@@ -1225,11 +1227,10 @@ export async function pushCommit(
   secrets: unknown,
   signal: AbortSignal,
   opts: RemoteOptions = {},
-  over?: unknown
+  checks: PushChecks = {}
 ): Promise<PushReply> {
   const t = checkTarget(target);
-  if (over !== undefined && (typeof over !== 'string' || !OID_RE.test(over)))
-    throw new GitError('invalid', 'A push over the host’s branch needs the commit it was checked at.');
+  const { over, expectedTip } = pushChecks(checks);
   const values = [...new Set([...checkSecrets(secrets), ...(t.auth ? [t.auth.password] : [])])];
   if (typeof commit !== 'string' || !OID_RE.test(commit)) throw new GitError('invalid', 'A push needs the commit to send.');
   const { gitdir, files, tip } = await repo.source(PUBLISH_BRANCH);
@@ -1264,15 +1265,16 @@ export async function pushCommit(
         if (localRef.oid !== commit || remoteRef.ref !== t.ref || !OID_RE.test(remoteRef.oid))
           throw new GitError('invalid', 'The host’s branches are not what a push to it needs.');
         previous = remoteRef.oid === NONE ? null : remoteRef.oid;
-        held = previous === commit;
-        if (held) return false;
-        // Published over the host's own history (#3896): only while the host's branch is where the author saw it.
-        if (over !== undefined && previous !== over)
+        // The build may have taken minutes. Even a fast-forward or a newly absent branch
+        // needs another decision if this is no longer what the author reviewed.
+        if ((expectedTip !== undefined && previous !== expectedTip) || (over !== undefined && previous !== over && previous !== commit))
           throw new GitError(
             'conflict',
             'The branch at the host changed since it was checked, so nothing was sent. Check it again.',
             previous
           );
+        held = previous === commit;
+        if (held) return false;
         // The whole history, not only what is sent: a commit of another history the publication was made to follow
         // (the host's README, pointed at here by a stock Git) would otherwise be built on, its branch taken over. One the
         // author chose to publish over (BUILDS_ON) is where that history stops being looked at.

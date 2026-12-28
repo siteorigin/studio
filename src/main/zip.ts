@@ -10,7 +10,7 @@ import { randomUUID } from 'node:crypto';
 import { extname, join, sep } from 'node:path';
 import { promisify } from 'node:util';
 import { crc32, deflateRaw } from 'node:zlib';
-import { renameReplacing } from './project/fsutil';
+import { placeNew, renameReplacing } from './project/fsutil';
 
 const deflate = promisify(deflateRaw);
 
@@ -151,7 +151,7 @@ export async function zipEntries(entries: ReadonlyArray<{ name: string; data: Bu
  * top-level `folder`). Symbolic links are skipped. The archive is written to a new temporary file beside its
  * destination and renamed into place, so a failed export never leaves a partial ZIP or damages an existing one.
  * `beforeFile` runs before each file is added, and may call the export off by throwing (#1891). `tmp` names the
- * temporary file, for a caller that records it first (zip-leftovers.ts).
+ * temporary file, for a caller that records it first (zip-leftovers.ts). `fresh`: a file already there is never replaced.
  */
 export async function zipDirectory(
   dir: string,
@@ -159,7 +159,8 @@ export async function zipDirectory(
   folder = '',
   beforeCommit?: () => Promise<void>,
   beforeFile?: () => void,
-  tmp = `${zipPath}.${randomUUID()}.tmp`
+  tmp = `${zipPath}.${randomUUID()}.tmp`,
+  fresh = false
 ): Promise<{ files: number; bytes: number }> {
   if (folder && !/^[\w][\w.-]*$/.test(folder)) throw new Error('Invalid folder name for a ZIP export.');
   const files = (await listFiles(dir)).sort();
@@ -201,7 +202,7 @@ export async function zipDirectory(
     closed = true;
     // The last chance to call the export off: an existing ZIP is left as it was.
     await beforeCommit?.();
-    await renameReplacing(tmp, zipPath);
+    await (fresh ? placeNew : renameReplacing)(tmp, zipPath);
     return { files: files.length, bytes: offset };
   } catch (e) {
     if (!closed) await out.close().catch(() => undefined);

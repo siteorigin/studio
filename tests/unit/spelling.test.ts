@@ -68,7 +68,11 @@ const EXEMPT: { file: string; text: RegExp; why: string }[] = [
     text: /^catalogue\.images$/,
     why: 'a perf counter name the perf scenarios and their reader share'
   },
-  { file: 'src/main/project-cli/mcp.ts', text: /^notifications\/cancelled$/, why: 'a method name the Model Context Protocol defines' },
+  {
+    file: 'src/main/project-cli/mcp-connection.ts',
+    text: /^notifications\/cancelled$/,
+    why: 'a method name the Model Context Protocol defines'
+  },
   { file: 'src/renderer/src/panels/ExportModal.tsx', text: /^export-cancelled$/, why: 'a class name and test id' },
   {
     file: 'src/renderer/src/panels/CommandMenu.tsx',
@@ -215,6 +219,8 @@ describe('American spelling', () => {
       'centrepiece'
     ]);
     expect(britishWords('src/panels/a.tsx', 'catalogue')).toEqual(['catalogue']);
+    expect(britishWords('src/main/project-cli/mcp-connection.ts', 'notifications/cancelled')).toEqual([]);
+    expect(britishWords('src/main/project-cli/mcp-connection.ts', 'The request was cancelled')).toEqual(['cancelled']);
     expect(britishWords('src/shared/help-docs/package.ts', 'catalogue.json')).toEqual([]);
     expect(britishWords('src/shared/help-docs/package.ts', 'The catalogue is missing.')).toEqual(['catalogue']);
     expect(britishWords('src/shared/visitor-text-translations.ts', 'Analyse site utilisation')).toEqual(['Analyse', 'utilisation']);

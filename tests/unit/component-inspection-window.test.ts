@@ -94,6 +94,17 @@ beforeEach(() => {
 });
 
 describe('the windows of a component inspection', () => {
+  it('keeps an isolated draft and the saved preview separate across simultaneous batches', async () => {
+    const { i } = inspector();
+    const draft = vi.fn(async () => ({ ok: true as const, key: 'k2', path: '/__siteorigin/component/k2/', definitionId: 'draft' }));
+    const signal = new AbortController().signal;
+    const [fromDraft, saved] = await Promise.all([i.run({ steps }, signal, () => true, draft), i.run({ steps }, signal, () => true)]);
+    expect(fromDraft.map((r) => r.definitionId)).toEqual(['draft', 'draft']);
+    expect(saved.map((r) => r.definitionId)).toEqual(['cmp', 'cmp']);
+    expect(draft).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(i.windows).toBe(0));
+  });
+
   it('opens a frame’s window in the app’s own session, as wide as its widest step, and closes it with the batch', async () => {
     const { i, guard } = inspector();
     const results = await i.run({ steps }, new AbortController().signal, () => true);

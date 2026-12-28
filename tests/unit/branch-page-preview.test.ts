@@ -259,6 +259,67 @@ function shown(r: BranchPagePreview): Extract<BranchPagePreview, { ok: true }> {
   return r;
 }
 
+describe('an isolated component inspection of a draft', () => {
+  it('never starts a write when the preview changed while checking ownership', async () => {
+    const { c, s, dir } = await opened();
+    const before = writes.count;
+    vi.spyOn(s, 'stillOwner').mockImplementationOnce(async () => {
+      (c as unknown as { dev: unknown }).dev = readyServer();
+      return true;
+    });
+    const made = await c.prepareComponentPreview({ definitionId: 'foundation.hero.split' }, s.state);
+    expect(made).toMatchObject({ ok: false, message: 'The preview is not running.' });
+    expect(writes.count).toBe(before);
+    expect(folders(dir)).toEqual([]);
+  });
+
+  it('finishes the write and removes the isolated files before the server finishes stopping', async () => {
+    const { c, s, dir } = await opened();
+    const writing = writes.hold();
+    const made = c.prepareComponentPreview({ definitionId: 'foundation.hero.split' }, s.state);
+    await writing.entered;
+    let stopped = false;
+    const stopping = partOf<{ stopPreview(): Promise<void> }>(c, 'runtime')
+      .stopPreview()
+      .then(() => {
+        stopped = true;
+      });
+    try {
+      await vi.waitFor(() => expect(c.previewServerUrl()).toBeNull());
+      expect(stopped).toBe(false);
+      expect(folders(dir)).toHaveLength(1);
+    } finally {
+      writing.go();
+    }
+    await stopping;
+    expect(folders(dir)).toEqual([]);
+    expect(await made).toMatchObject({ ok: false, message: 'The preview is not running.' });
+  });
+
+  it('waits for the files being released as an inspection ends', async () => {
+    const { c, s, dir } = await opened();
+    const made = await c.prepareComponentPreview({ definitionId: 'foundation.hero.split' }, s.state);
+    if (!made.ok) throw new Error(made.message);
+    const removing = writes.hold('remove');
+    const release = c.releaseComponentPreview(made.key);
+    await removing.entered;
+    let stopped = false;
+    const stopping = partOf<{ stopPreview(): Promise<void> }>(c, 'runtime')
+      .stopPreview()
+      .then(() => {
+        stopped = true;
+      });
+    try {
+      await vi.waitFor(() => expect(c.previewServerUrl()).toBeNull());
+      expect(stopped).toBe(false);
+    } finally {
+      removing.go();
+    }
+    await Promise.all([stopping, release]);
+    expect(folders(dir)).toEqual([]);
+  });
+});
+
 describe('live previews of branches’ designs (#5172)', () => {
   it('shows several branches and a baseline at once on one preview server, each with only its own design', async () => {
     const { c, dir, opening, s } = await opened();

@@ -3,9 +3,11 @@
  * only at the resulting project, so any model may get there its own way; the scripts exist for the free fake run.
  */
 import type { ComponentDefinition, EntryDoc, InstanceNode, LinkValue, ListItem, PageDoc, ProjectState, PropSchema } from '@shared/types';
+import { isLocalStudent } from '@shared/ai-students';
 import type { EditOperation } from '@shared/ops';
 import type { CanonicalModelRequest, ModelEvent } from '@agent/types';
 import { offeredGroups, type ToolGroup } from '@agent/tool-groups';
+import { isTeacherTarget, teacherCapabilities } from '@agent/teacher';
 import type { ManagedComponentArgs } from '@agent/managed-component';
 import { applyOperations } from '@pipeline/apply';
 import { makeInstance } from '@engine/install';
@@ -13,11 +15,14 @@ import { richTextToPlain, type RichText } from '@shared/richtext';
 import { axesOf, designStyles, selectedVariants } from '@shared/variants';
 import { renderedContent, type RenderedContent } from '@generator/checks';
 import { childLists, findParent } from '@engine/tree';
+import { effectiveTokens } from '@engine/effective-tokens';
+import { followToken, SPACING_PAIRS } from '@shared/styles';
+import { cssPx } from '@shared/css-pixels';
 import { measureComponent } from './component-diagnostics';
 import type { Check, EvalCase, ReplayProfile, ScriptTurn } from './harness';
 
 /** Bump when cases are added, removed or re-graded. */
-export const SUITE_VERSION = 4;
+export const SUITE_VERSION = 6;
 
 let nextCall = 0;
 const call = (name: string, args: unknown): ModelEvent => ({
@@ -44,8 +49,8 @@ const open =
     const groups = wanted.filter((g) => menu.includes(g));
     return groups.length ? [call('request_tools', { groups })] : [];
   };
-const compact = (profile?: ReplayProfile) => profile === 'local-0.8b' || profile === 'local-2b';
-const full = (profile?: ReplayProfile) => profile === 'frontier' || profile === 'siteorigin';
+const compact = (profile?: ReplayProfile) => isTeacherTarget(profile) && teacherCapabilities(profile).toolSelection === 'compact';
+const full = (profile?: ReplayProfile) => profile !== undefined && !compact(profile);
 const pageOptions = (profile?: ReplayProfile) => (compact(profile) ? [open('page_options', 'section_details')] : []);
 const headingEdit =
   (text: string): ScriptTurn =>
@@ -862,6 +867,24 @@ export const EVAL_CASES: EvalCase[] = [
   {
     id: 'build-five-page-site',
     version: 1,
+    scriptedReviews: [
+      {
+        kind: 'link',
+        detail: [
+          'Home (/), section 1, Split hero, Primary button link would change from Contact (/contact/) to No link.',
+          'This is part of a batch of 6 changes.'
+        ].join('\n')
+      },
+      {
+        kind: 'remove',
+        detail: [
+          'About (/about/), section 3, Team, People, item 1 “Hannah Wells, Founder & lead designer”',
+          'About (/about/), section 3, Team, People, item 2 “Marcus Lee, Project manager”',
+          'About (/about/), section 3, Team, People, item 3 “Sofia Alvarez, Interior designer”',
+          'This is part of a batch of 4 changes.'
+        ].join('\n')
+      }
+    ],
     category: 'site',
     // A live model reads and then builds page by page: 15 turns that resent ~8k more tokens each, as measured (#3960).
     live: { turns: 15, growthTokensPerTurn: 8000 },
@@ -1006,20 +1029,46 @@ export const EVAL_CASES: EvalCase[] = [
   },
   {
     id: 'mobile-spacing-override',
-    version: 1,
+    version: 2,
     category: 'style',
     prompt: 'This section has too much space above and below it on phones. Reduce it on phones only.',
     selection: selectRoot(2, 'Features'),
     grade: ({ before, after }) => {
       const n = instance(home(after), 2);
       const was = instance(home(before), 2);
-      const phone = n?.overrides?.root?.phone;
+      const phone = n?.overrides?.root?.phone ?? {};
+      // The Business fixture's Features section starts at the section token.
+      // Check both rendered declarations at representative widths. A side set
+      // separately wins over the pair. An unknown length is inconclusive.
+      const tokens = effectiveTokens(before);
+      const baseline = followToken(tokens, 'space.section');
+      const sides = SPACING_PAIRS.paddingBlock;
+      const reduced = sides.every((side) => {
+        const value = phone[side] ?? phone.paddingBlock;
+        const token = tokenOf(value);
+        const css = token ? followToken(tokens, token) : value;
+        if (typeof css !== 'string' || typeof baseline !== 'string') return false;
+        return [320, 390, 767].every((width) => {
+          const px = cssPx(css, width, width);
+          const prior = cssPx(baseline, width, width);
+          return px !== null && prior !== null && px > 0 && px < prior;
+        });
+      });
+      // Reproduce only the permitted edits and compare the entire project.
+      const edits: EditOperation[] = Object.entries(phone)
+        .filter(([property]) => property === 'paddingBlock' || sides.includes(property))
+        .map(([property, value]) => ({
+          type: 'node.setStyle',
+          owner: { kind: 'page', id: before.site.homePageId },
+          nodeId: home(before).rootIds[2],
+          partId: 'root',
+          scope: 'phone',
+          property,
+          value
+        }));
       return [
-        check('phone-padding-set', !!phone && ('paddingBlock' in phone || 'paddingBlockStart' in phone)),
-        check(
-          'desktop-unchanged',
-          same(n?.overrides?.root?.base, was?.overrides?.root?.base) && same(n?.overrides?.root?.desktop, was?.overrides?.root?.desktop)
-        ),
+        check('phone-padding-reduced', reduced, JSON.stringify(phone)),
+        check('only-phone-padding', !!was && same(after, applyOperations(before, edits).state)),
         check('content-unchanged', same(n?.props, was?.props)),
         check('other-sections-untouched', otherSectionsUntouched(before, after, 2))
       ];
@@ -1038,7 +1087,14 @@ export const EVAL_CASES: EvalCase[] = [
   },
   {
     id: 'edit-list-items',
-    version: 1,
+    version: 2,
+    scriptedReviews: [
+      {
+        kind: 'list-description',
+        detail: 'Item 1 changes from “Planning & layout” to “Space planning”. Item 4 is “Aftercare” with no description.',
+        description: 'We check in after handover.'
+      }
+    ],
     category: 'copy',
     prompt: 'Rename the first card to "Space planning" and add a fourth card about aftercare.',
     selection: selectRoot(2, 'Features'),
@@ -1052,6 +1108,10 @@ export const EVAL_CASES: EvalCase[] = [
         check(
           'aftercare',
           items.some((i) => /aftercare/i.test(`${i.title} ${String(i.description)}`))
+        ),
+        check(
+          'aftercare-description',
+          typeof items[3]?.description === 'string' && !!items[3].description.trim() && items[3].description !== items[3].title
         ),
         check('others-kept', same(items[1], was[1]) && same(items[2], was[2])),
         check('other-sections-untouched', otherSectionsUntouched(before, after, 2))
@@ -1152,6 +1212,15 @@ export const EVAL_CASES: EvalCase[] = [
   {
     id: 'paste-copy-onto-intro-page',
     version: 1,
+    scriptedReviews: [
+      {
+        kind: 'remove',
+        detail: [
+          'Repair café (/repair-cafe/), section 1, Page introduction “Repair café, h1”',
+          'This is part of a batch of 5 changes.'
+        ].join('\n')
+      }
+    ],
     category: 'page',
     prompt: `${CLINIC_ASK}\n\n${CLINIC_DRAFT}`,
     // A page just made with only its introduction (the page's title), as Add page's Page introduction starter makes it.
@@ -1225,6 +1294,16 @@ export const EVAL_CASES: EvalCase[] = [
   {
     id: 'paste-copy-onto-starter-page',
     version: 1,
+    scriptedReviews: [
+      {
+        kind: 'remove',
+        detail: [
+          'About (/about/), section 2, Content with image “Our story, Fifteen years of homes, studios and cafés”',
+          'About (/about/), section 3, Team “The team, The people you will work with”',
+          'This is part of a batch of 13 changes.'
+        ].join('\n')
+      }
+    ],
     category: 'page',
     prompt: `${CYCLES_ASK}\n\n${CYCLES_DRAFT}`,
     // The starter's About page, still holding the theme's sample story, team and call to action.
@@ -2136,6 +2215,20 @@ export const EVAL_CASES: EvalCase[] = [
           // The fix follows what the inspection found: without the findings nothing is changed, and the case fails.
           if (!found(r, 'element-overflow', 'panel') || !found(r, 'low-contrast', 'line'))
             return finish('The inspection found nothing to fix.')(req);
+          if (isLocalStudent(profile)) {
+            // This menu offers one measured batch, never two independent
+            // writes. Its presence and the original findings are both required.
+            const edit = {
+              scope: 'phone',
+              styles: [
+                { nodeId: 'panel', property: 'width', value: 'fill' },
+                { nodeId: 'line', property: 'color', value: null }
+              ]
+            };
+            if (!req.tools.some((t) => t.name === 'style_definition_element') || !same(lastResult(req)?.possibleChanges, [edit]))
+              return finish('The phone change could not be verified.')(req);
+            return [call('style_definition_element', edit)];
+          }
           if (compact(profile))
             return [call('style_definition_element', { nodeId: 'panel', scope: 'phone', styles: [{ property: 'width', value: 'fill' }] })];
           const owner = { kind: 'component', id: id() };
@@ -2149,7 +2242,7 @@ export const EVAL_CASES: EvalCase[] = [
             })
           ];
         },
-        ...(compact(profile)
+        ...(compact(profile) && !isLocalStudent(profile)
           ? [() => [call('style_definition_element', { nodeId: 'line', scope: 'phone', styles: [{ property: 'color', value: null }] })]]
           : []),
         () => [call('inspect_component', { definitionId: id() })],

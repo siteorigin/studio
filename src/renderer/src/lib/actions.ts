@@ -1,4 +1,5 @@
 import type { ApplyResult, EditOperation } from '@shared/ops';
+import type { RevealPanel } from '@shared/preview-control';
 import { attachedCopyFor } from './chatCopiedComponent';
 import type { ElementRef, GraphNode, NodeTree, OwnerRef, ProjectState, PropSchema, RichText } from '@shared/types';
 import { newId } from '@shared/ids';
@@ -120,6 +121,7 @@ import {
   type BridgeDesc,
   type CodeTextTarget
 } from '@shared/model';
+import { selectedListText } from '@shared/list-text';
 import { NEW_STUDIO, type StudioCapture, type StudioSurround, type StudioView } from '@shared/studio';
 import { forgetPlace, placeOn, selectionBack } from './page-place';
 import { sampleEntries, templateOwner } from '@shared/template-view';
@@ -2133,6 +2135,15 @@ export function heldCodeText(ref: ElementRef | null): { desc: BridgeDesc; code: 
   return { desc: textHit.desc, code };
 }
 
+/** Keep the field as well as the row. Two fields in a single styleable
+ * part can show exactly the same text. */
+export function heldItemMarker(ref: ElementRef | null): string | undefined {
+  const hit = heldCodeText(ref);
+  if (!hit?.code.itemId || hit.code.owner.kind !== 'page' || hit.code.owner.id !== ref?.owner.id) return;
+  const state = getState().snapshot?.state;
+  if (state && selectedListText(state, ref, hit.desc.bind)) return hit.desc.bind;
+}
+
 /**
  * Text and button labels can be edited on the canvas when they are the page's own, or a placement's content. A live
  * session's copy editor edits only the words of a page's own text elements there (#1318), and none while editing is
@@ -3484,9 +3495,15 @@ export async function openPost(
  * Bring a placed section into view on its page, selected, as the command menu's "On the site" results do: the page
  * opens first when it is out of sight, and the section is scrolled to even when it is selected already (#902).
  */
-export function revealSection(pageId: string, ref: ElementRef) {
+export function revealSection(pageId: string, ref: ElementRef, panel: RevealPanel = 'inspector') {
   if (pageOutOfSight(getState(), pageId)) selectPage(pageId);
-  setState({ mode: 'edit', selection: ref, rightTab: 'inspect', dockOpen: true, showSelection: getState().showSelection + 1 });
+  // Open one panel in the same update as the pick. The author keeps their conversation, mode and draft.
+  setState({
+    mode: 'edit',
+    selection: ref,
+    showSelection: getState().showSelection + 1,
+    ...(panel === 'assistant' ? { aiOpen: true } : { rightTab: 'inspect' as const, dockOpen: true })
+  });
 }
 
 /**

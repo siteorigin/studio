@@ -30,8 +30,26 @@ export function quotedLabels(text: string) {
 }
 
 /** Quoted text is copy supplied by the author, not another instruction. */
-export function withoutQuotedText(text: string) {
-  return text.replace(passagePattern, ' ').replace(/`[^`]+`|‘[^’\n]+’|(?<!\p{L})'[^'\n]+'(?!\p{L})/gu, ' ');
+export function withoutQuotedText(text: string, placeholder = ' ') {
+  return text.replace(passagePattern, placeholder).replace(/`[^`]+`|‘[^’\n]+’|(?<!\p{L})'[^'\n]+'(?!\p{L})/gu, placeholder);
+}
+
+/** An independent instruction from the author to answer only. Retain a
+ * placeholder for each quotation so "Do not edit <label>" still has an object. */
+export function answerOnly(text: string) {
+  const request = withoutQuotedText(maskCode(text), ' @ ').toLowerCase().replaceAll('’', "'");
+  return request.split(/[.!?;\n]+/).some((sentence) => {
+    const clause = sentence
+      .trim()
+      .replace(/\s+/g, ' ')
+      .replace(/^please[ ,]+/, '')
+      .replace(/,? please$/, '');
+    return (
+      /^(?:(?:only|just) (?:explain|answer|review|inspect)|(?:explain|answer|review|inspect) only|read[ -]only)$/.test(clause) ||
+      /^(?:do not|don't) (?:edit|modify|change)(?: (?:anything|the (?:site|page|project)))?$/.test(clause) ||
+      /^(?:(?:do not|don't) make (?:any )?|(?:make )?no )(?:edits|changes)$/.test(clause)
+    );
+  });
 }
 
 /** In an explicit instruction, also accept a pair of single quotation
@@ -45,6 +63,27 @@ const fieldPattern = new RegExp(
 
 export function fieldQuotes(request: string) {
   return [...request.matchAll(fieldPattern)].map(position);
+}
+
+/** The opening heading named for a new page. When the author specifies a
+ * level, offers alternatives or describes another heading, leave it alone. */
+export function quotedPageHeading(request: string) {
+  if (request.length > 1200 || request !== maskCode(request)) return;
+  const [title] = fieldQuotes(request);
+  if (!title?.value) return;
+  const words = withoutQuotedText(request);
+  if (words.match(/\bpages?\b/giu)?.length !== 1 || !/\bpage\b/iu.test(request.slice(0, title.start))) return;
+  if (
+    /\b(?:h[1-6]|level|heading +(?:[1-6]|one|two|three|four|five|six)|or|instead|without|not|never|don['’]t|only|example|reference|secondary|subheading)\b/iu.test(
+      words
+    )
+  )
+    return;
+  if (words.match(/\b(?:headings?|headlines?|headed)\b/giu)?.length !== 1) return;
+  if (
+    /\b(?:headed|(?:use|with) (?:the |a )?(?:(?:main|page|opening) )?(?:heading|headline))\s*:?\s*$/iu.test(request.slice(0, title.start))
+  )
+    return title.value;
 }
 
 /** Both lines have explicit new text. A subtitle or a line below a heading

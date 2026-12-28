@@ -63,13 +63,29 @@ export function changeText(c: ChatChange): { label: string; operations: string[]
   return { label: c.label, operations: c.operations ?? [] };
 }
 
+/** A draft has its own copy action even when a clean refusal changed nothing. */
+export function copyableDraft(r: NonNullable<ChatMessage['result']>) {
+  const draft = r.replacementDraft;
+  if (
+    (r.status === 'no-changes' || r.status === 'failed') &&
+    !r.ask &&
+    Array.isArray(r.changes) &&
+    !r.changes.length &&
+    typeof draft === 'string' &&
+    draft.length > 0 &&
+    draft.length <= 2000
+  )
+    return draft;
+}
+
 /**
  * Whether a finished turn is an answer and nothing more: it changed nothing, and has nothing unfinished, nothing a check
  * found, no review edition to save, and nothing to recover (`offers`: Continue or Try again). It then reads as a reply rather than a result card, so a
  * card always means the site changed or something needs the author.
  */
 export function answerOnly(r: NonNullable<ChatMessage['result']>, offers: boolean): boolean {
-  if (r.status !== 'no-changes' || r.incomplete || offers || (Array.isArray(r.changes) && r.changes.length)) return false;
+  if (r.status !== 'no-changes' || r.incomplete || offers || copyableDraft(r) || (Array.isArray(r.changes) && r.changes.length))
+    return false;
   // A client review edition the turn captured is offered on its card, to be saved (#1984).
   if (typeof r.reviewEdition?.editionId === 'string') return false;
   const { issues, unverified } = checksOf(r);

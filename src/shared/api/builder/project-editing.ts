@@ -4,7 +4,7 @@ import type { ApplyResult, EditBatch } from '../../ops';
 import type { ProjectChange } from '../../project-feed';
 import type { ShopView } from '../../shop-view';
 import type { ViewAsRole } from '../../view-as';
-import type { AiTurnCaptures, AiTurnChanges, AiTurnReview, HistoryExpectation } from '../history';
+import type { AiTurnCaptures, AiTurnChanges, AiTurnReview, HistoryExpectation, HistoryStepExpectation } from '../history';
 import type { SavedInsertPlace, SavedInsertResult } from '../library';
 import type { ComponentCopy, ProjectSnapshot, RetrySaveResult, UnfinishedSaveFate } from '../project';
 
@@ -189,10 +189,5 @@ export type BuilderProjectEditingApi = {
    * the entry has gone or History already stands past it that way, and with STALE_REVISION once History is not as
    * it was shown (`expected`): the project has moved on from its revision, or the step no longer takes `count` changes.
    */
-  stepHistory(
-    entryId: string,
-    direction: 'undo' | 'redo',
-    expected: { revision?: number; count?: number },
-    workspaceKey: string
-  ): Promise<ApplyResult>;
+  stepHistory(entryId: string, direction: 'undo' | 'redo', expected: HistoryStepExpectation, workspaceKey: string): Promise<ApplyResult>;
 };

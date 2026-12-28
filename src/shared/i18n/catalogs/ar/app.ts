@@ -3,6 +3,12 @@ import type { Translation } from '../../types';
 
 /** What the app says about the screen it shows, in Arabic. */
 export default {
+  'copy.action': 'نسخ',
+  'copy.done': 'تم النسخ',
+  'copy.failed': 'تعذّر النسخ',
+  'copy.label': 'نسخ {what}',
+  'copy.success': 'تم نسخ {what}.',
+  'copy.problem': 'تعذّر نسخ {what}.',
   'opening.named': 'جارٍ فتح {name}…',
   'opening.finding': 'جارٍ البحث عن {name}…',
   'opening.unnamed': 'جارٍ فتح مشروع…',

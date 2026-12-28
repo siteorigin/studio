@@ -5,6 +5,7 @@
 
 import { hasCommandModifier } from '../../shared/shortcuts';
 import { bridge, parentWin, PROTOCOL, sessionId } from './state.js';
+import { paintedRect } from './clipping.js';
 import { shownPath } from './navigation.js';
 
 const MAC = /Mac|iPhone|iPad/.test(navigator.platform);
@@ -23,9 +24,9 @@ export function send(type, payload = {}, transfer = []) {
 
 export function descOf(el) {
   return {
-    ctx: el.getAttribute('data-so-ctx') || '',
-    node: el.getAttribute('data-so-node') || '',
-    items: el.getAttribute('data-so-items') || ''
+    ctx: GET_ATTRIBUTE.call(el, 'data-so-ctx') || '',
+    node: GET_ATTRIBUTE.call(el, 'data-so-node') || '',
+    items: GET_ATTRIBUTE.call(el, 'data-so-items') || ''
   };
 }
 export function sameDesc(a, b) {
@@ -211,7 +212,7 @@ export function typeableRichAt(target) {
   return el && typeableText(el) ? el.classList.contains('so-rich') : null;
 }
 /** The class prefix an item's own styles take, which the preview gives every item of a code placement's repeated parts. */
-const ITEM_CLASS = 'so-oi-';
+export const ITEM_CLASS = 'so-oi-';
 const partItemMaps = new WeakMap();
 /**
  * Which item of which repeated part each item class names, in a code placement (`data-so-part-items`, written by the
@@ -601,7 +602,7 @@ export function findAll(desc) {
   }
   const sel = `[data-so-ctx="${cssEscape(desc.ctx)}"][data-so-node="${cssEscape(desc.node)}"]`;
   const els = notMoved(
-    [...document.querySelectorAll(sel)].filter((el) => !desc.items || (el.getAttribute('data-so-items') || '') === desc.items)
+    [...document.querySelectorAll(sel)].filter((el) => !desc.items || (GET_ATTRIBUTE.call(el, 'data-so-items') || '') === desc.items)
   );
   const part = typeof desc.part === 'string' && desc.part ? desc.part : '';
   // Text a code placement's author marked: every element of its own markup carrying that marker.
@@ -719,11 +720,12 @@ export function ownOrder(item) {
 /**
  * An element's box in the frame, or null with none. `shown`: only a box the page paints, so content laid out in a
  * closed disclosure's body (content-visibility: hidden), which sits where what follows the disclosure shows, has none
- * (#6423).
+ * (#6423). 'painted' also excludes transparent and invisible content from a screenshot, including the children
+ * of a placement whose wrapper has no box of its own.
  */
 export function rectOf(el, shown = false) {
-  // Only `true`: `.map(rectOf)` passes each element's index here.
-  shown = shown === true;
+  // Explicit values only. .map(rectOf) passes each element's index here.
+  if (shown !== 'painted') shown = shown === true;
   // Through the prototype: a form's control named "getBoundingClientRect" would hide the form's own.
   let r = Element.prototype.getBoundingClientRect.call(el);
   if (getComputedStyle(el).display === 'contents') {
@@ -744,7 +746,10 @@ export function rectOf(el, shown = false) {
     return { x: x1, y: y1, width: x2 - x1, height: y2 - y1 };
   }
   if (!r.width && !r.height) return null;
-  if (shown && Element.prototype.checkVisibility?.call(el) === false) return null;
+  if (shown === 'painted') {
+    if (Element.prototype.checkVisibility?.call(el, { checkOpacity: true, checkVisibilityCSS: true }) === false) return null;
+    return paintedRect(el, r);
+  } else if (shown && Element.prototype.checkVisibility?.call(el) === false) return null;
   return { x: r.left, y: r.top, width: r.width, height: r.height };
 }
 

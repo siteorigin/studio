@@ -266,6 +266,52 @@ describe('collection tools for every model', () => {
     });
   });
 
+  it('offers article text for missing public excerpts only when requested and within scope', async () => {
+    const state = blog();
+    const input = { collectionId: 'posts', excerptSources: true };
+    const list = async () => tool(host(state).h, 'list_collection_entries', input);
+    const first = await list();
+    expect(first.content).toMatchObject({
+      entries: [
+        { entryId: 'en_spring', skipExcerpt: 'already written' },
+        { entryId: 'en_winter', excerptSource: 'Read the spring post.' }
+      ]
+    });
+    expect(JSON.stringify(first.content)).not.toMatch(/Twenty|November|en_spring\)/);
+    expect(JSON.stringify((await tool(host(state).h, 'list_collection_entries', { collectionId: 'posts' })).content)).not.toContain(
+      'Read the spring post.'
+    );
+    const restricted = host(state, { kind: 'entry', label: 'Spring', collectionId: 'posts', entryId: 'en_spring' });
+    expect((await tool(restricted.h, 'list_collection_entries', input)).ok).toBe(false);
+    const winter = state.collections.posts.entries.en_winter;
+    winter.draft = true;
+    expect(JSON.stringify((await list()).content)).not.toContain('Read the spring post.');
+    winter.draft = false;
+    winter.publishAt = '2099-05-20T12:00:00Z';
+    expect(JSON.stringify((await list()).content)).not.toContain('Read the spring post.');
+    delete winter.publishAt;
+    state.collections.posts.settings.passwordProtected = true;
+    expect(JSON.stringify((await list()).content)).not.toContain('Read the spring post.');
+  });
+
+  it('paginates excerpt sources by size and flags a long article for individual reading', async () => {
+    const state = blog();
+    const input = { collectionId: 'posts', excerptSources: true };
+    const spring = state.collections.posts.entries.en_spring;
+    delete spring.excerpt;
+    spring.body = [{ type: 'p', spans: [{ text: '😀'.repeat(ENTRY_PART_CHARS) }] }];
+    const { h } = host(state);
+    const first = await tool(h, 'list_collection_entries', input);
+    expect(first.content).toMatchObject({
+      next: 1,
+      entries: [{ entryId: 'en_spring', clipped: true, excerptSource: '😀'.repeat(ENTRY_PART_CHARS / 2) }]
+    });
+    expect((await tool(h, 'list_collection_entries', { ...input, offset: 1 })).content).toMatchObject({
+      next: null,
+      entries: [{ entryId: 'en_winter', excerptSource: 'Read the spring post.' }]
+    });
+  });
+
   it('reads an entry with its details, and a long text as Markdown parts that join up exactly', async () => {
     let s = blog();
     const long = Array.from(

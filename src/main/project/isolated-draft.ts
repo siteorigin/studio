@@ -12,7 +12,7 @@ import type { Diagnostic } from '@shared/api';
 import type { ProjectState } from '@shared/types';
 import type { RunSession } from '@agent/orchestrator-shared';
 import type { TurnHistory } from '@shared/turns';
-import { stateToDocs } from './documents';
+import { sameDocs, stateToDocs } from './documents';
 import type { DraftCommit } from './session-branches';
 import type { DraftBase } from './session-types';
 
@@ -264,11 +264,4 @@ export class DraftSession implements RunSession {
     this.listeners.clear();
     this.owner.unpinDesign(this.pin);
   }
-}
-
-/** Whether two sets of documents hold the same text at the same paths. */
-function sameDocs(a: ReadonlyMap<string, string>, b: ReadonlyMap<string, string>): boolean {
-  if (a.size !== b.size) return false;
-  for (const [path, text] of a) if (b.get(path) !== text) return false;
-  return true;
 }

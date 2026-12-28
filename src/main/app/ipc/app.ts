@@ -27,6 +27,8 @@ import { localServerKey } from '@shared/local';
 import { RELAY_URL_ENV } from '@shared/live/relay-url';
 import { searchProjectDesigns } from '@catalogue/design-search';
 import { gitRuntime } from '../../git/process';
+import { agentAccess, allowAgents } from '../agent-gateway';
+import { followAgentAccess } from '../../agent-gateway/access';
 import { readTableFile, readFigmaFile, readTokenFile } from '../../text-file';
 import { figma } from '../../figma';
 import { nativeText, nativeLocale } from '../../i18n';
@@ -281,6 +283,7 @@ export function registerAppRequests() {
   });
   // Asked by Settings only while it shows Git snapshots: the first ask starts the Git worker and looks for the computer's Git.
   handle('app:gitRuntime', () => gitRuntime());
+  handle('app:agentAccess', () => agentAccess());
   handle('app:liveRelayEnv', () => process.env[RELAY_URL_ENV]?.trim() || null);
   handle('app:credentialProtection', () => credentialProtection(app.getPath('userData')));
   // On-device dictation (#4535), from Settings › Dictation and, later, the chat's microphone.
@@ -330,6 +333,9 @@ export function registerAppRequests() {
     // Turning AI features off (#3385) closes admission first, then ends whatever was under way: nothing more goes to
     // any provider, from this computer or for a collaborator.
     const aiOff = before.enabled && patch.ai?.enabled === false;
+    // Disconnect at once, even if stopping local work or saving settings takes time.
+    const withdraw = patch.agentAccess === false || patch.ai?.enabled === false;
+    const disconnected = withdraw ? allowAgents(false) : undefined;
     if (aiOff) {
       setAiFeaturesOn(false);
       for (const test of cloudTestAborts) test.abort();
@@ -365,8 +371,12 @@ export function registerAppRequests() {
     let rebuildMenu = false;
     // Turned off, or on for another model (#4269): the description under way stops before Settings change.
     if (aiOff || (patch.ai && 'autoAltText' in patch.ai)) autoAlt.stop();
+    // Turned off, agents are cut off now, whether or not the change can be saved; `finally` follows what was.
+    if (disconnected) await disconnected;
+    let saved = false;
     try {
       s = await updateSettings(patch);
+      saved = true;
       // A picture being described for a local chat goes to the server the chat named (#4267): one moved to another
       // address stops it before it is sent, and a description asked for from now on finds the new one and is refused.
       if (localServerKey(s.ai.local.baseURL) !== localServerKey(before.local.baseURL)) imageDescriber.stopProvider('local');
@@ -397,6 +407,11 @@ export function registerAppRequests() {
         rebuildMenu = true;
       }
       if (rebuildMenu) buildMenu();
+      // As the setting is by now, which a later change may have made.
+      if (patch.agentAccess !== undefined || withdraw) {
+        const wanted = aiFeaturesOn && (await loadSettings()).settings.agentAccess;
+        await followAgentAccess({ withdraw, saved }, wanted, allowAgents);
+      }
       // Whether new images are described automatically follows any change to AI Settings (#4269).
       if (patch.ai) refreshAutoAlt();
       // The language on disk: a change still being written, or one whose write failed, is never shown.
@@ -408,7 +423,8 @@ export function registerAppRequests() {
       applyWindowAppearance();
       controller.send('appearance', appearance);
     }
-    return s;
+    // Starting or stopping the gateway takes a moment, in which another setting may have been changed.
+    return patch.agentAccess === undefined && !withdraw ? s : (await loadSettings()).settings;
   });
   // While Settings records a shortcut, the app's menus leave every key to it (Cmd/Ctrl+W, say, is refused there by
   // name rather than closing the window). The editor's page still sees every key press.

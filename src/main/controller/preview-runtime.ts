@@ -40,6 +40,9 @@ export class PreviewRuntime {
 
   /** No editor window is open: macOS keeps the app, and the project with it, running without one (#1036). */
   private windowless = false;
+  /** Active agent reads belong to one opening. A late completion from a
+   * closed project must never keep another project's preview alive. */
+  private readonly agentReaders = new WeakMap<ProjectSession, number>();
 
   /**
    * The preview at rest because nobody can see it (settlePreview): `pending` once that is decided, until its stop has its
@@ -368,16 +371,34 @@ export class PreviewRuntime {
     if (stage) this.peers.previewStage.syncStage(session);
   }
 
-  /**
-   * Nobody can see or use the preview: no editor window is open, and no live session's guests are being shown it. (The
-   * assistant's layout checks measure a running preview only: with it at rest, they say it is not running.) The project
-   * stays open, its lock held and its folder watched.
-   */
-  previewUnseen(): boolean {
-    return this.windowless && !this.context.live.running;
+  /** Start a resting preview for a gateway request, without creating or
+   * focusing an editor window. Another read may share the same start. */
+  keepPreview() {
+    const session = this.context.session;
+    if (!session) throw new Error('The project closed.');
+    const readers = () => this.agentReaders.get(session) ?? 0;
+    this.agentReaders.set(session, readers() + 1);
+    if (readers() === 1) this.settlePreview();
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      const left = readers() - 1;
+      if (left) this.agentReaders.set(session, left);
+      else {
+        this.agentReaders.delete(session);
+        if (this.context.session === session) this.settlePreview();
+      }
+    };
   }
 
-  /** The last editor window closed with the project still open: its preview stops until a window shows it again. */
+  /** The project stays open, its lock held and its folder watched. */
+  previewUnseen(): boolean {
+    const session = this.context.session;
+    return this.windowless && !this.context.live.running && !(session && this.agentReaders.has(session));
+  }
+
+  /** Once the last window closes, only guests or active agent reads need the preview. */
   windowClosed() {
     this.windowless = true;
     // A backup's password (#3709) went with the review or Import that held it.
@@ -466,6 +487,7 @@ export class PreviewRuntime {
   async stopPreview() {
     const dev = this.context.dev;
     const stage = this.peers.previewStage.stage;
+    if (dev) this.stoppingDev = dev;
     // Prepared for this preview server alone: a frame showing one fails to load once the server is gone anyway.
     await this.peers.pagePreviews.dropComponentPreviews();
     await this.peers.pagePreviews.dropBranchPreviews();
@@ -474,7 +496,6 @@ export class PreviewRuntime {
     if (this.peers.previewStage.stageTimer) clearTimeout(this.peers.previewStage.stageTimer);
     this.peers.previewStage.stageTimer = null;
     this.pendingStatus = null;
-    if (dev) this.stoppingDev = dev;
     await dev?.stop();
     if (this.stoppingDev === dev) this.stoppingDev = null;
     if (this.context.dev === dev) this.context.dev = null;
@@ -486,7 +507,7 @@ export class PreviewRuntime {
     // So is one prepared meanwhile. A branch preview's write under way finds its handle gone and removes what it wrote:
     // waited for, so nothing it writes lands after the project's lock goes, nor brings back a private copy removed below.
     await this.peers.pagePreviews.dropBranchPreviews();
-    while (this.peers.pagePreviews.branchWrites.size) await Promise.allSettled([...this.peers.pagePreviews.branchWrites]);
+    while (this.peers.pagePreviews.previewWrites.size) await Promise.allSettled([...this.peers.pagePreviews.previewWrites]);
     if (!stage) return;
     await this.peers.previewStage.stageSync;
     await removePreviewStage(stage).catch(() => undefined);
