@@ -193,6 +193,8 @@ it.each([
   ['You can’t take a bike', 'You can take a bike'],
   ['No pets on board', 'Pets on board'],
   ['Walk 3 kilometres', 'Walk 3 metres'],
+  ['Add 2 litres', 'Add 2 millilitres'],
+  ['Add 2 liters', 'Add 2 milliliters'],
   ['6 feet high', '6 inches high'],
   ['Add 1½ cups', 'Add 1 cup'],
   ['½ price on Fridays', '¼ price on Fridays'],
@@ -223,6 +225,8 @@ it.each([
   ['A 30-minute class', 'A 30 minute class'],
   ['A 90 min class', 'A 90 minute class'],
   ['5 kg bag', '5-kilogram bag'],
+  ['Walk 3 kilometres', 'Walk 3 kilometers'],
+  ['Walk 250 metres', 'Walk 250 m'],
   ['15 percent off', '15% off'],
   ['You cannot bring pets', "You can't bring pets"]
 ])('accepts equivalent formatting of “%s”', (source, edited) => {

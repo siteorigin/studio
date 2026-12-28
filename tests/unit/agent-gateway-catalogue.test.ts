@@ -207,6 +207,8 @@ describe('finding an operation', () => {
     ['duplicate this block on a different page', 'node.copy'],
     ['make the subheading bigger', 'style_element'],
     ['centre this button', 'style_element'],
+    ['keep this button centred', 'style_element'],
+    ['centring the heading', 'style_element'],
     ['add a staff member', 'edit_list'],
     ['reset visitor consent', 'site.update']
   ])('recognises the editing intent in “%s”', (query, id) => {
@@ -397,6 +399,9 @@ describe('finding an operation', () => {
     ['summarise articles locally', 'summarize articles locally'],
     ['customisation of the main colour', 'customization of the main color'],
     ['theme catalogue', 'theme catalog'],
+    ['centre this button', 'center this button'],
+    ['centred logo', 'centered logo'],
+    ['centring an image', 'centering an image'],
     ['image licences', 'image licenses']
   ])('keeps the ranking for “%s”', (a, b) => {
     expect(top(a)).not.toEqual([]);

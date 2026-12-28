@@ -325,9 +325,11 @@ const currency = CURRENCY_CODES.join('|');
 // with the number even after a title has been put into sentence case.
 const prefix = String.raw`(?:\p{Sc}|\b(?:${currency}|R|[Tt][Rr][Yy]|[Tt][Oo][Pp]|[Aa][Ll][Ll])|\b[A-Z]{1,3}(?=\p{Nd}))`;
 const amount = String.raw`(?:\p{Nd}+(?:[.,:٫٬]\p{Nd}+|[\p{Zs}’']\p{Nd}{3}(?!\p{Nd}))*\p{No}?|\p{No})`;
+const metricUnit = /(?:kilo|milli|centi)?(?:metre|meter|gram|litre|liter)/;
+const pluralUnit = new RegExp(`^(day|week|month|year|${metricUnit.source})s$`);
 const measures = [
   '°[CF]|kg|mg|g|lbs?|oz|ml|mL|km|cm|mm|m|mi|mph|ft|in|miles?|feet|foot|inches',
-  '(?:kilo|milli|centi)?(?:metres?|meters?|grams?|litres?|liters?)',
+  metricUnit.source + 's?',
   'days?|weeks?|months?|years?|hours?|hrs?|minutes?|mins?|seconds?|secs?',
   'percent|thousand|million|billion|trillion|[kMGT]?[BWV]|[kMGT]?Wh'
 ].join('|');
@@ -370,7 +372,7 @@ const aliases: Record<string, string> = {
 };
 function measure(unit: string) {
   if (/^[ap]\.?m\.?$/i.test(unit)) return unit.toLowerCase().replaceAll('.', '');
-  const singular = unit.replace(/^(day|week|month|year|(?:kilo|milli|centi)?(?:metre|meter|gram|litre|liter))s$/, '$1');
+  const singular = unit.replace(pluralUnit, '$1');
   return Object.hasOwn(aliases, singular) ? aliases[singular] : singular;
 }
 

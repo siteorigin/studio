@@ -17,7 +17,7 @@ const SAME: readonly (readonly string[])[] = [
   ['color', 'colors', 'palette', 'recolor'],
   ['font', 'fonts', 'typeface', 'typography'],
   ['width', 'wide', 'wider', 'widths'],
-  ['center', 'centre', 'centered', 'centred', 'centering', 'centring'],
+  ['center', 'centered', 'centering'],
   ['alignment', 'align', 'aligned'],
   ['sticky', 'stick'],
   ['radius', 'round', 'rounded', 'rounding'],
@@ -89,6 +89,8 @@ const PHRASES: readonly (readonly [RegExp, string])[] = [
   // Keep the same ranking, including literal keyword matches, in both spellings.
   [/\b(re)?colour(s|ed|ing)?\b/g, '$1color$2'],
   [/\b(custom|summar)is(e|es|ed|ing|ation)\b/g, '$1iz$2'],
+  [/\bcentre(d?)\b/g, 'center$1'],
+  [/\bcentring\b/g, 'centering'],
   [/\bcatalogue(s?)\b/g, 'catalog$1'],
   [/\blicence(s?)\b/g, 'license$1'],
   [/\bone (?:[a-z-]+ ){0,3}per row\b|\bone (?:in|to) a row\b|\b(?:one|single)[- ]column\b/g, ' stack grid '],
@@ -211,7 +213,7 @@ function addIntentWords(surrounding: string[], intent: string) {
   // A request about the size, alignment or position of an element is a style edit,
   // even if the caller describes the problem instead of naming the property.
   if (
-    /\b(?:centre|center|align|sticky|stick|bigger|larger|smaller|taller|narrower|shorter|too (?:big|small|large|tall|short|narrow))\b/i.test(
+    /\b(?:centre|centred|centring|center(?:ed|ing)?|align|sticky|stick|bigger|larger|smaller|taller|narrower|shorter|too (?:big|small|large|tall|short|narrow))\b/i.test(
       intent
     ) &&
     !/\b(?:bytes?|files?|compress|wording|words|copy|rewrite|seo|title|sentence|paragraph|notes?)\b/i.test(intent)
