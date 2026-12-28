@@ -5,6 +5,13 @@ import { managedComponentSchema } from '@agent/managed-component';
 
 const size = (v: unknown) => Buffer.byteLength(JSON.stringify(v));
 
+it('says no limit on a whole number but the tool’s own, so a small window is not spent on what a computer can count to', () => {
+  const tools = toolDefinitions();
+  expect(JSON.stringify(tools)).not.toContain(String(Number.MAX_SAFE_INTEGER));
+  const properties = tools.find((t) => t.name === 'read_source')!.parameters.properties;
+  expect(properties).toMatchObject({ startLine: { type: 'integer', minimum: 1 }, offset: { type: 'integer', minimum: 0 } });
+});
+
 describe('a tool schema as the cloud providers are sent it (#2072)', () => {
   const owner = {
     type: 'object',

@@ -11,9 +11,7 @@ export const READ_COMPONENT_ARGS = z.object({
     .min(1)
     .max(MAX_BATCH_COMPONENTS)
     .optional()
-    .describe(
-      'Several components at once, up to 8: each contract in one result, an unknown ID reported beside the others. Alone: no structure.'
-    ),
+    .describe('Several components at once, up to 8: each contract in one result, unknown IDs reported. Alone: no structure.'),
   packId: z
     .string()
     .min(1)
@@ -25,9 +23,7 @@ export const READ_COMPONENT_ARGS = z.object({
   section: z
     .enum(['markup', 'css', 'tokens', 'text'])
     .optional()
-    .describe(
-      'With structure, text lists a managed design’s own text and button labels with their bindings. Add placement for its overrides.'
-    ),
+    .describe('With structure. text: a managed design’s own words and their bindings.'),
   offset: z.number().int().min(0).optional().describe('With structure: next, from the last read.'),
   placement: z.string().optional().describe('With structure: a node ID placing it, for its overrides.')
 });

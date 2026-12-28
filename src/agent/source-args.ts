@@ -12,14 +12,9 @@ export const READ_SOURCE_ARGS = z.object({
     .max(240)
     .optional()
     .describe(
-      'Exact case-sensitive text. Instead of a line range, return up to eight matches with nearby code, line and column starting at 1, and the whole source hash. Read line 1 separately for editable properties.'
+      'Exact case-sensitive text. Instead of a line range, return up to eight matches with nearby code, line and column starting at 1, and the whole source hash.'
     ),
-  offset: z
-    .number()
-    .int()
-    .nonnegative()
-    .optional()
-    .describe('With find only. Skip this many matches. Continue at nextOffset with the same text and hash.'),
+  offset: z.number().int().nonnegative().optional().describe('With find only. Continue at nextOffset with the same text and hash.'),
   hash: z.string().min(1).optional().describe('Require the source hash from a previous read.')
 });
 
