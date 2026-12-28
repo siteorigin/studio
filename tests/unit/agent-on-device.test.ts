@@ -17,7 +17,7 @@ import { Orchestrator } from '@agent/orchestrator';
 import { briefDevicePrompt } from '@agent/device-prompt';
 import { offeredTiers } from '@agent/routing';
 import type { AgentModelAdapter, CanonicalModelRequest, ModelEvent } from '@agent/types';
-import type { AiEvent, ChatContext } from '@shared/api';
+import type { AiEvent, ChatContext, InspectLayoutOptions } from '@shared/api';
 import { studentModel, type LocalStudent } from '@shared/ai-students';
 import { SITEORIGIN_AI_MODEL } from '@shared/siteorigin-ai';
 import { localReviewDetails } from '@agent/local-review';
@@ -542,6 +542,7 @@ describe('SiteOrigin Studio’s own model loader', () => {
       grid = false,
       resume = false,
       compact = false,
+      inspectLayout = async (_pageId: string, _width: number, _opts?: InspectLayoutOptions): Promise<unknown> => ({ issues: [] }),
       windowSize = (): number => 131_072
     } = {}
   ) {
@@ -650,7 +651,7 @@ describe('SiteOrigin Studio’s own model loader', () => {
             });
         },
         compileAll: async () => [],
-        inspectLayout: async () => ({ issues: [] }),
+        inspectLayout,
         ...(measureComponents ? { inspectComponent: staticInspector(() => session.state) } : {}),
         onBusyChange: (busy) => {
           if (!busy) done();
@@ -683,6 +684,41 @@ describe('SiteOrigin Studio’s own model loader', () => {
     };
     return { session, id, send };
   }
+
+  it.each(['local-2b', 'local-4b'] as const)('measures the selected section before stepping its phone padding with %s', async (student) => {
+    const inspectLayout = vi.fn(async (_pageId: string, width: number, _opts?: InspectLayoutOptions) => ({
+      viewportWidth: width,
+      targets: [
+        { elements: [{ visible: true, computed: { paddingBlockStart: '64px', paddingBlockEnd: '64px', writingMode: 'horizontal-tb' } }] }
+      ]
+    }));
+    const { session, id, send } = await offlineEditor(student, false, false, true, true, { inspectLayout });
+    const before = structuredClone(session.state);
+    const nodeId = before.pages[id].rootIds[2];
+    const owner = { kind: 'page' as const, id };
+    const selection = { owner, nodeId, instancePath: [] };
+    const turn = await send('Reduce vertical padding on phones.', { scope: 'selection', selection, selectionLabel: 'Features' }, [
+      { id: 'one', name: 'set_selected_style', args: { scope: 'phone', property: 'paddingBlock', value: 'smaller' } }
+    ]);
+    try {
+      expect(turn.bodies).toHaveLength(1);
+      expect(inspectLayout).toHaveBeenCalledWith(id, 390, {
+        targets: [selection],
+        computed: true,
+        styleFields: ['paddingBlockStart', 'paddingBlockEnd', 'writingMode']
+      });
+      expect(turn.message?.text).toContain('48px');
+      expect(session.state).toEqual(
+        applyOperations(before, [
+          { type: 'node.setStyle', owner, nodeId, partId: 'root', scope: 'phone', property: 'paddingBlock', value: { token: 'space.2xl' } }
+        ]).state
+      );
+      await turn.undo();
+      expect(session.state).toEqual(before);
+    } finally {
+      await turn.close();
+    }
+  });
 
   async function studioCard(duplicate: boolean | 'other' = false) {
     const { session, send } = await offlineEditor('local-2b', false, false, true, true, { measureComponents: true });

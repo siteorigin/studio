@@ -54,7 +54,7 @@ body{margin:0;font:16px/1.5 sans-serif;color:#111;background:#fff}
 </style></head><body><main ${so('main')}><h1 ${so('title')}>Readable page</h1>${body}</main><script type="module" src="/bridge.js"></script></body></html>`;
 
 /** Inspect `body` (inside a page with one h1) at `width`, twice when asked, and count what the inspection left behind. */
-async function inspect(body: string, width = 390, payload: Record<string, unknown> = {}): Promise<Report> {
+async function inspect(body: string, width = 390, payload: Record<string, unknown> = {}, preview = false): Promise<Report> {
   const page = await browser.newPage();
   try {
     await page.route(`${ORIGIN}/**`, (route) => {
@@ -75,6 +75,7 @@ async function inspect(body: string, width = 390, payload: Record<string, unknow
         if (e.data?.sessionId !== 'so-test') return;
         if (e.data.type === 'ready') {
           before = frame.contentDocument.querySelectorAll('*').length;
+          if (${preview}) frame.contentWindow.postMessage({protocolVersion:1, sessionId:'so-test',type:'mode',payload:{mode:'preview'}}, '*');
           frame.contentWindow.postMessage({ protocolVersion: 1, sessionId: 'so-test', type: 'inspect', payload: { requestId: 'r', ...${JSON.stringify(payload)} } }, '*');
         }
         if (e.data.type === 'inspectResult') done({ ...e.data.payload.report, leftovers: frame.contentDocument.querySelectorAll('*').length - before });
@@ -869,6 +870,30 @@ describe('layout inspection of chosen elements (#743)', () => {
       expect(many).toMatchObject({ visible: true, box: { width } });
     }
     expect((await read(390))[0]).toHaveProperty('computed.rowGap', '12px');
+  });
+
+  it.skipIf(!browserInstalled)('tells an entrance waiting below the fold from a hidden section without calling it visible', async () => {
+    const attrs = 'data-appear="lift" data-appear-state="waiting"';
+    const body = `<style>
+      @keyframes so-appear-wait { from, to { opacity:0 } }
+      [data-appear-state=waiting] { animation:so-appear-wait 1s paused both }
+      section {padding-block:64px}
+    </style><div style="height:1300px"></div>
+    <div ${so('waiting')} data-so-code="true" style="display:contents"><section ${attrs}>Card</section></div>
+    <section ${so('off')} style="opacity:0">Gone</section>
+    <section ${so('none')} ${attrs} style="display:none">Hidden</section>
+    <section ${so('hidden')} ${attrs} style="visibility:hidden">Hidden</section>
+    <div style="opacity:0"><section ${so('nested')} ${attrs}>Hidden</section></div>
+    <section ${so('noEffect')} ${attrs} style="animation:none;opacity:0">Hidden</section>`;
+    const targets = ['waiting', 'off', 'none', 'hidden', 'nested', 'noEffect'].map((id) => at(id));
+    const [pending, ...hidden] = (
+      await inspect(body, 390, { targets, computed: true, styleFields: ['paddingBlockStart'] }, true)
+    ).targets!.map((t) => t.elements[0]);
+    expect(pending).toMatchObject({ visible: false, waitingForEntrance: true, computed: { paddingBlockStart: '64px' } });
+    for (const target of hidden) {
+      expect(target).toHaveProperty('visible', false);
+      expect(target).not.toHaveProperty('waitingForEntrance');
+    }
   });
 
   it.skipIf(!browserInstalled)('reads only requested logical sides for comparisons, including RTL and vertical flows', async () => {

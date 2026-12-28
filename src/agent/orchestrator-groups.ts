@@ -7,6 +7,7 @@ import { buttonReadHint, preservedButton } from './local-buttons';
 import { itemPositionHint, listRewrite, namedList, quotedItem } from './local-items';
 import { copyOnly, requestedCopy, requestedOpening, starterRewrite } from './paragraph';
 import { quotedPassages, quotedReplacement } from './quoted-text';
+import { selectionSpacing } from './selection-spacing';
 import { buttonRequest, phoneStackRequest } from './selection';
 import { projectReadWindow, repeatedProjectReads, repeatsProjectReadCycle, revisitedProjectReads } from './read-guard';
 import {
@@ -707,6 +708,31 @@ function focusedSelection(attempt: RunAttempt, actual: RunTools): RunTools | und
     return;
   const state = attempt.session.state;
   const request = attempt.userMsg.text;
+  const single = actual.tools.find((t) => t.name === 'set_selected_style');
+  const spacing = single && selectionSpacing(state, attempt.selected, request, attempt.session.revision);
+  if (spacing) {
+    const one = (value: string) => ({ type: 'string', enum: [value] });
+    const description =
+      'Set the selected section at the requested size. For a relative value Studio chooses the adjacent spacing step from this site.';
+    return {
+      ...actual,
+      selectionFocus: spacing,
+      tools: [
+        {
+          ...single,
+          brief: description,
+          description,
+          parameters: {
+            type: 'object',
+            properties: { scope: one(spacing.scope), property: one(spacing.property), value: one(spacing.value) },
+            required: ['scope', 'property', 'value'],
+            additionalProperties: false
+          }
+        },
+        ...actual.tools.filter((t) => t.name === 'request_clarification' || t.name === 'request_wider_scope')
+      ]
+    };
+  }
   const button = actual.tools.some((t) => t.name === 'set_selected_button') && buttonRequest(state, attempt.selected, request);
   const focus = button
     ? { name: 'set_selected_button' as const, button }

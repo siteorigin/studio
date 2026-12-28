@@ -208,6 +208,22 @@ try {
   assert.deepEqual(saved, { ...services, props: { ...services.props, items: saved.props.items } });
   await win.locator('.msg-ai').last().getByRole('button', { name: 'Undo all', exact: true }).click();
   await eventually(async () => assert.deepEqual(await snapshot(), renamed));
+  step('measure default section spacing in the phone preview and step it down without changing other screen sizes');
+  await install('local-2b', 'set_selected_style', { scope: 'phone', property: 'paddingBlock', value: 'smaller' });
+  const spaced = await send('This section has too much space above and below it on phones. Reduce it on phones only.');
+  assert.equal(spaced.status, 'completed', spaced.summary);
+  assert.equal(spaced.canUndo, true);
+  assert.equal(await app.evaluate(() => globalThis.studentRequests.length), 1);
+  assert.match((await messages()).at(-1).text, /48px/);
+  assert.equal(server.requests.length, 0);
+  const smaller = structuredClone(renamed);
+  smaller.pages[pageId].nodes[services.id].overrides = {
+    ...services.overrides,
+    root: { ...services.overrides?.root, phone: { paddingBlock: { token: 'space.2xl' } } }
+  };
+  assert.deepEqual(await snapshot(), smaller);
+  await win.locator('.msg-ai').last().getByRole('button', { name: 'Undo all', exact: true }).click();
+  await eventually(async () => assert.deepEqual(await snapshot(), renamed));
   if ((await layers.getAttribute('aria-pressed')) === 'true') await layers.click();
   await clickPreview(win, heading);
   if ((await chat.getAttribute('aria-pressed')) !== 'true') await chat.click();

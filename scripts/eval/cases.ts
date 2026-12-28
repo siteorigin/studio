@@ -17,7 +17,8 @@ import { renderedContent, type RenderedContent } from '@generator/checks';
 import { childLists, findParent } from '@engine/tree';
 import { effectiveTokens } from '@engine/effective-tokens';
 import { followToken, SPACING_PAIRS } from '@shared/styles';
-import { cssPx, measureComponent } from './component-diagnostics';
+import { cssPx } from '@shared/css-pixels';
+import { measureComponent } from './component-diagnostics';
 import type { Check, EvalCase, ReplayProfile, ScriptTurn } from './harness';
 
 /** Bump when cases are added, removed or re-graded. */

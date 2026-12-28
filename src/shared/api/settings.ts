@@ -5,6 +5,7 @@ import type { PaletteScheme } from '../color-scheme';
 import type { AutoCompactSetting } from '../context-usage';
 import type { DictationSettings } from '../dictation';
 import type { EditorLanguage } from '../i18n/locales';
+import type { INSPECT_STYLES } from '../inspect-styles';
 import type { LocalProviderSettings } from '../local';
 import type { ShopifyBinding } from '../shopify/connection';
 import type { ShortcutSettings } from '../shortcuts';
@@ -28,6 +29,8 @@ export interface InspectLayoutOptions {
   markup?: boolean;
   /** Read the resolved typography, colors and layout on the first few matches for each element. */
   computed?: boolean;
+  /** Restrict a computed read to these resolved properties, in the editor's closed measurement set. */
+  styleFields?: readonly (typeof INSPECT_STYLES)[number][];
   /** List only the findings on these elements (validate_project narrowed to them). */
   focus?: string[];
   /**

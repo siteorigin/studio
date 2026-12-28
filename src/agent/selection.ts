@@ -93,6 +93,7 @@ import { codePartReach, hasEditableAlt, partReach, type CodePartTexts, type Part
 import { enclosingGroup, partInInteractionGroup } from '@shared/interaction-groups';
 import { isCarouselTrack } from '@engine/card-links';
 import { PLACEMENT_ARGS, placementBrief, placementFields, placementFieldsSchema, placementOps } from './placement-fields';
+import { measuredStep, sameSection } from './selection-spacing';
 import { requestedButton, requestedStack, type SelectedGrid } from './selection-focus';
 
 type ContentField = Extract<EditOperation, { type: 'node.setContent' }>['field'];
@@ -143,6 +144,8 @@ const SIMPLE_STYLES = [
   'background',
   'paddingBlock',
   'paddingInline',
+  'marginBlockStart',
+  'marginBlockEnd',
   'gap',
   'radius',
   'maxWidth',
@@ -1573,7 +1576,31 @@ export async function runSelectionTool(
   }
 
   if (name === 'set_selected_style') {
-    const { property, value, partId, child: layer, scope = 'base' } = args as z.infer<typeof SELECTION_ARGS.set_selected_style>;
+    const { property, value, partId, child: layer, scope: requestedScope } = args as z.infer<typeof SELECTION_ARGS.set_selected_style>;
+    const scope = requestedScope ?? 'base';
+    const focus = host.selectionFocus?.();
+    if (focus?.name === name) {
+      if (!sameSection(focus, target) || partId !== undefined || layer !== undefined || r.node.kind !== 'instance' || r.node.locked)
+        return fieldError([{ field: 'partId', message: 'Only the selected section itself can change.' }], note);
+      if (requestedScope !== focus.scope || property !== focus.property || value !== focus.value)
+        return fieldError([{ field: 'property', message: 'Use only the requested property, size and value in the tool.' }], note);
+      const relative = value === 'larger' || value === 'smaller';
+      const step = relative ? await measuredStep(host, focus) : undefined;
+      if (host.signal?.aborted || host.revision() !== focus.revision || !sameSection(focus, host.selection?.()))
+        return fieldError(
+          [{ field: 'scope', message: 'The site changed while choosing a spacing value. Check the selection again.' }],
+          note
+        );
+      if (relative && !step)
+        return fieldError([{ field: 'value', message: 'I could not confirm a suitable spacing step. Ask for an exact length.' }], note);
+      const result = await runSelectionTool(
+        'style_selected_element',
+        { partId: 'root', scope, styles: [{ property, value: step ? { token: step.token } : value }] },
+        host,
+        callId
+      );
+      return result.ok ? { ...result, content: { ...result.content, scope, property, spacing: step?.css ?? value } } : result;
+    }
     if (r.node.kind !== 'element' && (layer !== undefined || property === 'order' || property === 'gridTemplate'))
       return fieldError([{ field: 'property', message: 'For layout styles here, request advanced_styles.' }], note);
     if (property === 'hidden' && value !== 'true' && value !== 'false')

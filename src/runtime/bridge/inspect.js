@@ -16,7 +16,7 @@ import { CODE_ROOT_CLASS, descOf, findAll, ownBoxOf, rectOf, textPreview } from 
 import { imagePath, imageReport, previewState } from './layout.js';
 import { pictureOf } from './picture.js';
 import { textFlowOf } from './text-flow.js';
-import { childrenOf, drawn, findingDesc, MAX_ISSUES, pickIssues, readability, stackGaps } from './readability.js';
+import { childrenOf, drawn, parentOf, findingDesc, MAX_ISSUES, pickIssues, readability, stackGaps } from './readability.js';
 import { MAX_REPORT_CHARS, rhythm } from './rhythm.js';
 import { errors } from './reporting.js';
 import { spaceAround, spaceReader } from './space-around.js';
@@ -330,6 +330,21 @@ const boxPixel = (n) => Math.round(Math.round(n * 1024) / 1024);
  */
 const SCROLL_WIDTH = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollWidth').get;
 const SCROLL_HEIGHT = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollHeight').get;
+// An entrance below the fold is transparent while waiting for the reader to scroll.
+// Its box already participates in layout. Keep it distinct from both a visible box
+// and an element that the author has hidden at this width.
+function waitingForEntrance(el, style) {
+  if (
+    style.opacity !== '0' ||
+    style.animationName !== 'so-appear-wait' ||
+    !Element.prototype.matches.call(el, '[data-appear][data-appear-state="waiting"]') ||
+    !Element.prototype.checkVisibility?.call(el, { visibilityProperty: true, contentVisibilityAuto: true })
+  )
+    return false;
+  const parent = parentOf(el);
+  return !parent || drawn(parent);
+}
+
 function targetReport(els, { markup, computed, styleFields }, spacing) {
   let omittedLayouts = 0;
   const layoutOf = (el, i) => {
@@ -377,6 +392,7 @@ function targetReport(els, { markup, computed, styleFields }, spacing) {
         box,
         scrollWidth: contents ? (box ? box.width : 0) : SCROLL_WIDTH.call(el),
         scrollHeight: contents ? (box ? box.height : 0) : SCROLL_HEIGHT.call(el),
+        ...(!visible && box?.width && box.height && resolved && waitingForEntrance(target, resolved) ? { waitingForEntrance: true } : {}),
         ...(resolved && styleFields?.length !== 0 ? { computed: computedStyles(resolved, styleFields) } : {}),
         ...(picture ? { picture } : {}),
         ...(textFlow ? { textFlow } : {}),
