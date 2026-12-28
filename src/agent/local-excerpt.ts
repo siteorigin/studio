@@ -89,7 +89,7 @@ export function localExcerpt(request: string, state: ProjectState, target: Targe
   }
   const source = richTextToPlain(Array.isArray(entry.body) ? entry.body : []);
   if (source.length > articleScanLimit) return tooLong;
-  const { sentences } = sourceSentences(source, 220, entry.excerpt, { acrossArticle: true });
+  const { sentences } = sourceSentences(source, 220, entry.excerpt, { acrossArticle: true, title: entry.title });
   if (!sentences.length)
     return 'I couldn’t find a new sentence to use as the excerpt. I need a complete statement of 10 to 220 characters. Nothing was changed.';
   return new ExcerptChoice({ collectionId, entryId }, revision, intent, sentences);

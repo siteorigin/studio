@@ -724,6 +724,21 @@ describe('SiteOrigin Studio’s own model loader', () => {
       return offlineEditor('local-2b', false, false, true, true, { post: { body, before } });
     }
 
+    it('uses the saved article title when choosing statements between regular sample points', async () => {
+      const body = Array.from({ length: 50 }, (_, i) => 'Receipt ' + i + ' covers the delivery of new supplies.');
+      body[16] = excerpt;
+      const { session, send } = await article(body);
+      const expected = structuredClone(session.state);
+      const { bodies } = await send(prompt, { ...context, post: { ...target, title: 'Outdated preview title' } }, [save]);
+      expect(bodies).toHaveLength(1);
+      const { properties } = bodies[0].tools[0].function.parameters as { properties: { excerpt: { enum: string[] } } };
+      const choices = properties.excerpt.enum;
+      expect(choices).toHaveLength(8);
+      expect(choices).toContain(excerpt);
+      expected.collections.posts.entries.en_wheels.excerpt = excerpt;
+      expect(session.state).toEqual(expected);
+    });
+
     it('reads the post in full and saves just the selected sentence in one undoable edit', async () => {
       const filler = Array.from({ length: 76 }, (_, i) => 'Record ' + i + ' documents a meeting at the club during the restoration work.');
       const body = [first, ...filler, excerpt];

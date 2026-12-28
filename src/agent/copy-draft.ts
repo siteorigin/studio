@@ -80,13 +80,55 @@ export function searchOpening(text: string) {
   return opening;
 }
 
+/** Include up to two statements sharing distinctive headline words. Count
+ * each word once per sentence so repetition cannot win a place. Keep
+ * the rest of the sample spread across the article, in reading order. */
+function sampleArticle(lines: string[], title?: string) {
+  const count = 8;
+  if (lines.length <= count) return lines;
+  const positions = Array.from({ length: count }, (_, i) => Math.round((i * (lines.length - 1)) / (count - 1)));
+  if (title) {
+    const segmenter = new Intl.Segmenter(undefined, { granularity: 'word' });
+    const terms = (line: string) => {
+      const result = new Set<string>();
+      for (const { segment, isWordLike } of segmenter.segment(line.normalize().toLowerCase()))
+        if (isWordLike && !/^[a-z0-9]$/.test(segment)) result.add(segment);
+      return result;
+    };
+    const subject = terms(title);
+    const frequency = new Map<string, number>();
+    const matches = lines.map((line) => {
+      const hits = [...terms(line)].filter((word) => subject.has(word));
+      for (const word of hits) frequency.set(word, (frequency.get(word) ?? 0) + 1);
+      return hits;
+    });
+    const weight = (word: string) => {
+      const n = frequency.get(word)!;
+      return n * 4 <= lines.length ? 1 / n : 0;
+    };
+    const highlights = matches
+      .map((hits, index) => ({ index, score: hits.reduce((sum, word) => sum + weight(word), 0) }))
+      .filter((hit) => hit.score > 0)
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 2)
+      .map((hit) => hit.index);
+    for (const index of highlights) {
+      if (positions.includes(index)) continue;
+      const movable = positions.slice(1, -1).filter((p) => !highlights.includes(p));
+      const nearest = movable.reduce((a, b) => (Math.abs(index - a) <= Math.abs(index - b) ? a : b));
+      positions[positions.indexOf(nearest)] = index;
+    }
+  }
+  return positions.sort((a, b) => a - b).map((i) => lines[i]);
+}
+
 /** A literal filter or a sample across the article can scan further without
  * sending more text to either model. Offer complete statements only. */
 export function sourceSentences(
   source: string,
   limit: number,
   before?: string,
-  { contains, acrossArticle }: { contains?: string; acrossArticle?: true } = {}
+  { contains, acrossArticle, title }: { contains?: string; acrossArticle?: true; title?: string } = {}
 ) {
   const needle = contains?.normalize().toLowerCase();
   const scan = needle || acrossArticle ? articleScanLimit : maxDraftSource;
@@ -125,11 +167,7 @@ export function sourceSentences(
   // With a 320-character ceiling even eight long choices fit the same
   // budget. Count only distinct, eligible statements. Keep both ends.
   const all = [...choices];
-  const count = 8;
-  const sentences =
-    acrossArticle && all.length > count
-      ? Array.from({ length: count }, (_, i) => all[Math.round((i * (all.length - 1)) / (count - 1))])
-      : all;
+  const sentences = acrossArticle ? sampleArticle(all, title) : all;
   return { sentences, shortened: shortened || sentences.length < all.length, ...(overLimit ? { overLimit } : {}) };
 }
 

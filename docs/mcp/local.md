@@ -24,7 +24,7 @@ Use `studio_read` with operation `inspect_copy_batch` and put a `draft_site_copy
 
 Verbatim selection normally checks the first 3,000 characters. To find a phrase later in an article, include `contains` in the request, or `prepare.values.contains` for a runbook. Studio looks for the literal phrase locally, ignoring case, in the first 60,000 characters. Both paths offer up to 18 complete statements and 3,000 characters per item. If `shortenedSource` is true, narrow the phrase or read the original. A missing answer can mean the search stopped early. Keep the same filter when supplying sentence numbers.
 
-For an overview, use `acrossArticle: true` with verbatim excerpts. Studio takes up to eight distinct statements spread across the article in reading order, including the first and last eligible statements. It skips articles over 60,000 characters. Omit `contains` and `onlyMatch`. When `shortenedSource` is true, other eligible sentences were left out. Read the original for context before choosing a quotation.
+For an overview, use `acrossArticle: true` with verbatim excerpts. Studio takes up to eight distinct statements spread across the article in reading order, including the first and last eligible statements. Up to two places favour sentences with distinctive words from the headline. A paraphrase can be missed. It skips articles over 60,000 characters. Omit `contains` and `onlyMatch`. When `shortenedSource` is true, other eligible sentences were left out. Read the original for context before choosing a quotation.
 
 **Arguments for `studio_read`**
 

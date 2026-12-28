@@ -256,3 +256,30 @@ it('samples the article in order and reports that it left out eligible sentences
   const crossing = 'x'.repeat(59_999 - cut.length) + '\n' + cut + '95 a day.';
   expect(sourceSentences(crossing, 220, undefined, { acrossArticle: true })).toEqual({ sentences: [], shortened: true });
 });
+
+it('keeps rare headline terms in the sample, in reading order, without crowding out the opening or ending', () => {
+  const lines = Array.from({ length: 50 }, (_, i) => 'The winter register includes the item marked ' + i + '.');
+  lines[1] = 'The CAFE\u0301 stays open on New Year’s Eve.';
+  lines[2] = 'The last running of the Umgeni tram leaves at five.';
+  lines[3] = 'A tram always has the right of way.';
+  const from = (title?: string) => sourceSentences(lines.join('\n'), 220, undefined, { acrossArticle: true, title }).sentences;
+  const chosen = from('Winter café hours and Umgeni tram');
+  expect(chosen).toHaveLength(8);
+  expect(chosen.slice(0, 3)).toEqual([lines[0], lines[1], lines[2]]);
+  expect(chosen).toContain(lines[35]);
+  expect(chosen.at(-1)).toBe(lines.at(-1));
+  expect(chosen).toEqual(lines.filter((line) => chosen.includes(line)));
+  expect(from('The winter register')).toEqual(from());
+  expect(from('Umgeni tram')).toEqual(from('Umgeni Umgeni tram tram'));
+  expect(from('A different subject')).toEqual(from());
+});
+
+it('never reintroduces the previous excerpt, an incomplete sentence or a filtered phrase on a title match', () => {
+  const lines = Array.from({ length: 22 }, (_, i) => 'Installers returned to finish room ' + i + '.');
+  const old = 'The wharf is open to visitors after lunch.';
+  const source = [old, 'When will the wharf close?', 'The wharf reopens', ...lines].join('\n');
+  const sample = sourceSentences(source, 220, old, { acrossArticle: true, title: 'Wharf' });
+  expect(sample.sentences.every((line) => lines.includes(line))).toBe(true);
+  expect(sourceSentences(source, 220, old, { contains: 'Wharf', title: 'Installers' }).sentences).toEqual([]);
+  expect(sourceSentences(source, 220, old, { title: 'Wharf' })).toEqual(sourceSentences(source, 220, old));
+});

@@ -443,7 +443,7 @@ async function copyPlan(state: ProjectState, input: Request) {
       skip = `over ${maxCopyCharacters} characters. Set maxCharacters to shorten it or use set_text for a longer rewrite`;
     const window =
       !skip && 'quoteTitle' in item.prompt && item.prompt.quoteTitle !== undefined
-        ? sourceSentences(item.source, limit, item.before, { contains, acrossArticle: sample })
+        ? sourceSentences(item.source, limit, item.before, { contains, acrossArticle: sample, title: item.prompt.quoteTitle })
         : undefined;
     const choices = window?.sentences;
     const source = choices ? choices.join('\n') : clipSource(item.source, maxDraftSource);

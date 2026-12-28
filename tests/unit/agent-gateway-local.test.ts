@@ -2391,3 +2391,26 @@ it('shares the same numbered sample with the optional writer and reports an inco
   const choices = JSON.parse(String(inputs[0].messages.at(-1)?.content)).sentences;
   expect(choices).toEqual((read.items as { sentences: string[] }[])[0].sentences.map((text, i) => ({ number: i + 1, text })));
 });
+
+it('offers a headline match from between sample points to the client and to the writer', async () => {
+  const { r, attach, inputs } = await connected(async function* () {
+    yield done('{"pick":2}');
+  });
+  attach();
+  const story = 'The first public report names the new chair of the electric railway.';
+  const lines = Array.from({ length: 50 }, (_, i) => 'Number ' + (i + 1) + ' records a vote by the council.');
+  lines[2] = story;
+  const base = await quotedPosts(r, [lines]);
+  const request = { ...base, acrossArticle: true };
+  const { body: read } = await r.call('studio_read', { operation: 'inspect_copy_batch', input: { request, sources: true } });
+  const choices = (read.items as { sentences: string[] }[])[0].sentences;
+  expect(choices).toHaveLength(8);
+  expect(choices[1]).toBe(story);
+  const result = await r.call('studio_edit', { changes: batch(request) });
+  expect(result.body).toMatchObject({
+    status: 'proposed',
+    review: { acrossArticle: true, requests: 1, drafts: [{ item: 1, text: story, shortenedSource: true }] }
+  });
+  expect(inputs).toHaveLength(1);
+  expect(JSON.parse(String(inputs[0].messages.at(-1)?.content)).sentences).toEqual(choices.map((text, i) => ({ number: i + 1, text })));
+});
