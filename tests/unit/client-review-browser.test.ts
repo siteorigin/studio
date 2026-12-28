@@ -57,6 +57,7 @@ const ENTRY = [
   'window.__holdEdits = () => { let release; const held = new Promise((r) => (release = r)); const gone = registerFlush(() => held); return () => (release(), gone()); };',
   // Another project opened, or this one changed (by a collaborator, say), for a test to send.
   'window.__setOpening = (workspaceKey) => flushSync(() => useStore.setState((s) => ({ snapshot: { ...s.snapshot, workspaceKey } })));',
+  "window.__setReadOnly = () => flushSync(() => useStore.setState((s) => ({ snapshot: { ...s.snapshot, readOnly: { reason: 'Open elsewhere.' } } })));",
   'window.__goTo = (route) => useStore.setState((s) => ({ pageId: Object.values(s.snapshot.state.pages).find((p) => p.route === route).id }));',
   'window.__setProject = (state) => flushSync(() => useStore.setState((s) => ({ snapshot: { ...s.snapshot, state, revision: s.snapshot.revision + 1 } })));'
 ].join('\n');
@@ -850,13 +851,15 @@ describe.skipIf(!browserInstalled)('Client review dialog (#5931)', { timeout: 60
     return `(() => {
       const small = ${JSON.stringify(small.map((b) => `data:image/jpeg;base64,${b.toString('base64')}`))};
       const full = ${JSON.stringify(full.map((b) => b.toString('base64')))};
-      window.__asked = []; window.__most = 0; let running = 0;
+      window.__small = small; window.__asked = []; window.__most = 0; let running = 0;
       window.__picture = async (id, at, size) => {
         window.__asked.push([id, at, size]);
         window.__most = Math.max(window.__most, ++running);
         await window.__held;
         await new Promise((r) => setTimeout(r, 5));
         running--;
+        if (window.__refused === at) throw new Error('no answer');
+        if (window.__garbled === at) return size === 'full' ? { ok: true, size, png: new Uint8Array([1, 2, 3]) } : { ok: true, size, url: 'data:image/jpeg;base64,AAAA' };
         if (window.__gone === at) return { ok: false, message: 'This picture has changed or gone missing since it was captured.' };
         return size === 'full' ? { ok: true, size, png: Uint8Array.from(atob(full[at % 9]), (c) => c.charCodeAt(0)) } : { ok: true, size, url: small[at % 9] };
       };
@@ -877,7 +880,13 @@ describe.skipIf(!browserInstalled)('Client review dialog (#5931)', { timeout: 60
     await rows().first().click();
     await expect.poll(drawn).toBe(9);
     expect(await page.evaluate(`window.__asked.map((a) => a[2]).join()`)).toBe(Array(9).fill('thumbnail').join());
-    expect(await page.evaluate(`new Set([...document.querySelectorAll('.client-review-shot > img')].map((i) => i.src)).size`)).toBe(9);
+    // Nine different pictures, each in its own page's row and width's column.
+    expect(await page.evaluate(`new Set(window.__small).size`)).toBe(9);
+    expect(
+      await page.evaluate(
+        `[...document.querySelectorAll('.client-review-shot')].map((b) => window.__small.indexOf(b.querySelector('img').src))`
+      )
+    ).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8]);
     expect(await page.evaluate<number>(`window.__most`)).toBeLessThanOrEqual(2);
     expect(await thumbs().evaluateAll((all) => all.slice(0, 4).map((b) => (b as unknown as { ariaLabel: string }).ariaLabel))).toEqual([
       'Home at Desktop, 1440 px wide',
@@ -906,10 +915,17 @@ describe.skipIf(!browserInstalled)('Client review dialog (#5931)', { timeout: 60
     await reference.getByRole('button', { name: 'Copy reference' }).click();
     await expect.poll(() => reference.getByRole('button').innerText()).toBe('Copied');
     expect(await page.evaluate(`window.__copied`)).toBe(EARLIER);
+    // Refused, it says what to do instead, until the next copy works.
+    await page.evaluate(`void (navigator.clipboard.writeText = () => Promise.reject(new Error('refused')))`);
+    await reference.getByRole('button').click();
+    await expect.poll(() => reference.getByRole('status').innerText()).toBe('Could not copy. Select the reference and copy it.');
+    expect(await reference.locator('.client-review-error').isVisible()).toBe(true);
   });
 
   it('opens a picture whole and goes back to it with Escape, which then closes the dialog (#7077)', async () => {
     await open({ editions: await pictured({ pages: 8 }) });
+    // A project open read-only shows its pictures too.
+    await page.evaluate(`window.__setReadOnly()`);
     await rows().first().click();
     const at = 5 * 3 + 2;
     const thumb = page.locator(`[data-capture="${at}"]`);
@@ -918,11 +934,14 @@ describe.skipIf(!browserInstalled)('Client review dialog (#5931)', { timeout: 60
     const before = await scrolled();
     expect(before).toBeGreaterThan(0);
     await expect.poll(() => thumb.locator('img').count()).toBe(1);
-    await thumb.focus();
+    // Reached with Tab, from the picture before it.
+    await page.locator(`[data-capture="${at - 1}"]`).focus();
+    await page.keyboard.press('Tab');
+    expect(await active(`el?.dataset.capture`)).toBe(String(at));
     await page.keyboard.press('Enter');
     await expect.poll(() => viewer().locator('img').count()).toBe(1);
     expect(await viewer().getByRole('heading').innerText()).toBe('Page 5 at Phone, 390 px wide');
-    expect(await page.evaluate(`window.__asked.at(-1)`)).toEqual([EARLIER, at, 'full']);
+    expect(await page.evaluate(`window.__asked.filter((a) => a[2] === 'full')`)).toEqual([[EARLIER, at, 'full']]);
     // As it was taken: never enlarged, and the keys scroll it to the bottom of the page.
     await expect
       .poll(() =>
@@ -941,7 +960,6 @@ describe.skipIf(!browserInstalled)('Client review dialog (#5931)', { timeout: 60
         )
       )
       .toBe(true);
-    const asked = await page.evaluate<number>(`window.__asked.length`);
 
     await page.keyboard.press('Escape');
     await expect.poll(() => active(`el?.dataset.capture`)).toBe(String(at));
@@ -953,7 +971,6 @@ describe.skipIf(!browserInstalled)('Client review dialog (#5931)', { timeout: 60
     expect(
       await page.evaluate(`new Set(window.__asked.filter((a) => a[2] === 'thumbnail').map((a) => a[1])).size === window.__asked.length - 1`)
     ).toBe(true);
-    expect(asked).toBeGreaterThan(0);
 
     // A picture wider than the dialog is fitted to it; the button goes back as Escape does, even with focus let go of.
     await page.locator('[data-capture="15"]').click();
@@ -981,9 +998,13 @@ describe.skipIf(!browserInstalled)('Client review dialog (#5931)', { timeout: 60
     await expect.poll(() => page.evaluate(`window.__asked.length`)).toBe(2);
     // Left while its first pictures are still being made: the rest are never asked for.
     await rows().nth(1).click();
-    await expect.poll(() => page.evaluate(`window.__asked.length`)).toBe(4);
+    await page.locator('.client-review-detail').waitFor();
+    // The next round's wait for those: never more than two at once, whichever round they are of.
+    await page.waitForTimeout(100);
+    expect(await page.evaluate(`window.__asked.length`)).toBe(2);
     await page.evaluate(`window.__release()`);
     await expect.poll(drawn).toBeGreaterThan(9);
+    expect(await page.evaluate(`window.__most`)).toBe(2);
     await page.waitForTimeout(200);
     const asked = await page.evaluate<Array<[string, number, string]>>(`window.__asked`);
     expect(asked.filter(([id]) => id === EARLIER)).toHaveLength(2);
@@ -1016,6 +1037,33 @@ describe.skipIf(!browserInstalled)('Client review dialog (#5931)', { timeout: 60
     await page.keyboard.press('Escape');
     await expect.poll(() => lost.count()).toBe(2);
     await expect.poll(() => active(`el?.dataset.capture`)).toBe('3');
+    // Its reason, shown as a tooltip to who goes to it, does not open by itself: the next Escape closes the dialog.
+    await page.keyboard.press('Escape');
+    await expect.poll(() => dialog().count()).toBe(0);
+  });
+
+  it('says so too when a picture’s read fails or what is read cannot be drawn (#7077)', async () => {
+    await open({ editions: await pictured({ pages: 2 }) });
+    await page.evaluate(`window.__refused = 0; window.__garbled = 4;`);
+    await rows().first().click();
+    const lost = page.locator('.client-review-shot.is-unreadable');
+    await expect
+      .poll(() => lost.evaluateAll((all) => all.map((c) => (c as unknown as { ariaLabel: string }).ariaLabel)))
+      .toEqual([
+        'Home at Desktop, 1440 px wide: This picture could not be read.',
+        'Page 1 at Tablet, 834 px wide: This picture could not be read.'
+      ]);
+    for (const [how, at] of [
+      ['refused', 1],
+      ['garbled', 2]
+    ] as const) {
+      await expect.poll(() => page.locator(`[data-capture="${at}"] img`).count()).toBe(1);
+      await page.evaluate(`window.__${how} = ${at}`);
+      await page.locator(`[data-capture="${at}"]`).click();
+      await expect.poll(() => viewer().getByRole('alert').innerText()).toContain('This picture could not be read.');
+      await page.keyboard.press('Escape');
+    }
+    await expect.poll(() => lost.count()).toBe(4);
   });
 
   it('fits a round of eight widths beside its pages’ names, at one scale (#7077)', async () => {
@@ -1036,6 +1084,22 @@ describe.skipIf(!browserInstalled)('Client review dialog (#5931)', { timeout: 60
       expect(fit.name).toBeGreaterThan(100);
       expect(Math.max(...fit.scales) - Math.min(...fit.scales)).toBeLessThan(0.002);
     }
+    // Widths of its own are named by their pixels, and two pages of one title by their addresses.
+    expect(await thumbs().first().getAttribute('aria-label')).toBe('Home at 2560 px wide');
+  });
+
+  it('keeps pictures that can be made out when no scale fits them all, scrolling sideways (#7077)', async () => {
+    const twins = await pictured({ pages: 2, widths: [2560, 2559, 2558, 2557, 2556, 2555, 2554, 390] });
+    await open({ editions: `${twins}.map((e) => ({ ...e, routes: e.routes.map((r) => ({ ...r, title: 'Home' })) }))` });
+    await rows().first().click();
+    await expect.poll(drawn).toBe(16);
+    const detail = page.locator('.client-review-detail');
+    expect((await thumbs().nth(7).boundingBox())!.width).toBeGreaterThan(15);
+    expect((await detail.locator('tbody th').first().boundingBox())!.width).toBeGreaterThanOrEqual(120);
+    expect(await detail.evaluate((d) => (d as any).scrollWidth > (d as any).clientWidth)).toBe(true);
+    const [wrap, table] = [await detail.locator('.client-review-table-wrap').boundingBox(), await detail.locator('table').boundingBox()];
+    expect(wrap!.width).toBeGreaterThanOrEqual(table!.width);
+    expect(await thumbs().nth(15).getAttribute('aria-label')).toBe('Home (/page-1/) at Phone, 390 px wide');
   });
 
   it('uses a round for a new round, choosing a draft it showed again only when it is the same draft (#5931)', async () => {

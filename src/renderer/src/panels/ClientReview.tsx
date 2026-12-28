@@ -52,9 +52,9 @@ import { api, confirmDialog, editRunStatus, getState, setState, useStore, withdr
 import { Modal, Spinner, useCopyText } from '../components/ui';
 import { settleEdits } from '../lib/leave';
 import { afterEditsSettle } from '../lib/pending';
-import { Tooltip } from '../components/Tooltip';
+import { quietFocus, Tooltip } from '../components/Tooltip';
 import { ExportPath } from './ExportPath';
-import { ReviewPictureView, useReviewThumbs } from './ClientReviewPictures';
+import { ReviewPictureView, UNREAD, useReviewThumbs } from './ClientReviewPictures';
 
 /** What Client review is doing: picturing pages, saving a round as one file, or deleting one. */
 export type ReviewBusy = 'capture' | 'save' | 'delete';
@@ -246,7 +246,7 @@ type Cell =
   | { kind: 'current' }
   | { kind: 'taken' }
   | { kind: 'missing'; why: string }
-  | { kind: 'shot'; at: number; name: string; width: number; url: string | null; open?: () => void }
+  | { kind: 'shot'; at: number; name: string; width: number; url: string | null; open?: () => void; broken: () => void }
   | { kind: 'unreadable'; at: number; name: string; width: number; why: string };
 
 function PictureCell({ cell }: { cell: Cell }) {
@@ -293,7 +293,7 @@ function PictureCell({ cell }: { cell: Cell }) {
           aria-disabled={!cell.open || undefined}
           onClick={cell.open}
         >
-          {cell.url && <img src={cell.url} alt="" draggable={false} />}
+          {cell.url && <img src={cell.url} alt="" draggable={false} onError={cell.broken} />}
         </button>
       );
     case 'unreadable':
@@ -383,14 +383,15 @@ const COLUMN_PX = 48;
 
 /**
  * The scale a captured round's pictures are drawn at, one for all of its widths: a tenth of the page, or as much less as
- * keeps a round of many or very wide widths inside the dialog, beside its pages' names.
+ * keeps a round of many or very wide widths inside the dialog, beside its pages' names. Never so small that nothing can
+ * be made out: past that the round scrolls sideways.
  */
 function shotScale(widths: readonly ReviewWidth[]): string {
   const narrow = widths.filter((w) => w.width / 10 <= COLUMN_PX).length;
   const across = widths.reduce((sum, w) => sum + (w.width / 10 <= COLUMN_PX ? 0 : w.width), 0);
   // What the pictures leave room for: the pages' names (160px), the table's edges (22px) and each column's own padding.
   const beside = 160 + 22 + widths.length * 8 + narrow * COLUMN_PX;
-  return across ? `min(0.1px, (100cqi - ${beside}px) / ${across})` : '0.1px';
+  return across ? `clamp(0.04px, (100cqi - ${beside}px) / ${across}, 0.1px)` : '0.1px';
 }
 
 /**
@@ -400,10 +401,13 @@ function shotScale(widths: readonly ReviewWidth[]): string {
 function RoundPictures({
   edition,
   lost,
+  onLost,
   open
 }: {
   edition: ReviewEditionManifest;
   lost: ReadonlyMap<string, string>;
+  /** The picture at a place in the round could not be shown, and why. */
+  onLost: (at: number, why: string) => void;
   /** Opens the picture at a place in the round; absent while other work is under way. */
   open?: (at: number) => void;
 }) {
@@ -435,6 +439,7 @@ function RoundPictures({
             name,
             width,
             url: thumb && 'url' in thumb ? thumb.url : null,
+            broken: () => onLost(at, UNREAD),
             ...(open ? { open: () => open(at) } : {})
           };
         }}
@@ -893,10 +898,16 @@ export function ClientReviewDialog({ opening, opener }: { opening: string; opene
   const picture = shown && opened?.editionId === shown.editionId ? opened : null;
   // Pictures found changed or gone as they were opened, each with what was said, so the round shows them as such too.
   const [lost, setLost] = useState<ReadonlyMap<string, string>>(new Map());
+  const loseIn = (editionId: string) => (at: number, why: string) => setLost((l) => new Map(l).set(lostKey(editionId, at), why));
   const backToRound = () => {
     if (!picture) return;
     setOpened(null);
-    focusSoon(() => mainRef.current?.querySelector<HTMLElement>(`[data-capture="${picture.at}"]`));
+    // Quietly: the tooltip of one that can no longer be read would take the next Escape, which closes the dialog.
+    focusSoon(() => {
+      const cell = mainRef.current?.querySelector<HTMLElement>(`[data-capture="${picture.at}"]`);
+      if (cell) quietFocus(cell);
+      return null;
+    });
   };
   const outcomeHere = outcome && (outcome.editionId ?? NEW_ROUND) === view ? outcome : null;
   // A result shown above what the author scrolled to is brought into view; focus stays on what they used.
@@ -1290,7 +1301,12 @@ export function ClientReviewDialog({ opening, opener }: { opening: string; opene
             ? `${plural(counts.total, 'picture')} of ${plural(shown.routes.length, 'page')} at ${plural(shown.widths.length, 'width')}`
             : `${counts.taken} of ${plural(counts.total, 'picture')} taken, ${plural(shown.routes.length, 'page')} at ${plural(shown.widths.length, 'width')}`}
         </h4>
-        <RoundPictures edition={shown} lost={lost} open={busy ? undefined : (at) => setOpened({ editionId: shown.editionId, at })} />
+        <RoundPictures
+          edition={shown}
+          lost={lost}
+          onLost={loseIn(shown.editionId)}
+          open={busy ? undefined : (at) => setOpened({ editionId: shown.editionId, at })}
+        />
       </section>
       <RoundReference reference={shown.editionId} titleId={`${ids}-reference`} />
       {shown.note && (
@@ -1433,7 +1449,7 @@ export function ClientReviewDialog({ opening, opener }: { opening: string; opene
           edition={shown}
           at={picture.at}
           name={pictureName(shown, picture.at)}
-          onLost={(why) => setLost((l) => new Map(l).set(lostKey(picture.editionId, picture.at), why))}
+          onLost={(why) => loseIn(picture.editionId)(picture.at, why)}
         />
       )}
       {/* Kept while one of its pictures is open, so going back finds the round where it was left, its pictures loaded. */}

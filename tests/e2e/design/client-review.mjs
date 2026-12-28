@@ -373,19 +373,19 @@ await pause(600);
 await shot('capturing', '.modal .client-review-progress-block');
 await releaseCapture();
 await dialog().locator('.client-review-detail .client-review-outcome').waitFor({ timeout: 30000 });
-/** Every picture of the round shown has loaded. */
-const picturesIn = () =>
-  win.waitForFunction(() => {
-    const shots = [...document.querySelectorAll('.client-review-detail .client-review-shot')];
-    return shots.length > 0 && shots.every((s) => s.querySelector('img')?.complete);
-  });
-await picturesIn();
+/** All `count` pictures of the round shown have loaded and drawn. */
+const picturesIn = (count) =>
+  win.waitForFunction(
+    (count) =>
+      [...document.querySelectorAll('.client-review-detail .client-review-shot > img')].filter((i) => i.naturalWidth > 0).length === count,
+    count
+  );
+await picturesIn(9);
 await pause(400);
 await shot('captured', '.modal .client-review-detail .client-review-outcome');
 // One picture opened large, and back.
 await dialog().locator('[data-capture="0"]').click();
-await dialog().locator('.client-review-viewer img').waitFor();
-await pause(300);
+await win.waitForFunction(() => document.querySelector('.client-review-viewer img')?.naturalWidth > 0);
 await shot('picture', '.modal .client-review-viewer img');
 await win.keyboard.press('Escape');
 await dialog().locator('.client-review-viewer').waitFor({ state: 'detached' });
@@ -401,7 +401,7 @@ await nameRound(
 await nextCapture({ missing: { route: '/', width: 390 } });
 await captureButton().click();
 await dialog().locator('.client-review-detail .client-review-outcome').waitFor({ timeout: 30000 });
-await picturesIn();
+await picturesIn(3);
 await pause(600);
 await shot('second-captured', '.modal .client-review-detail .client-review-outcome');
 await closeReview();
@@ -409,7 +409,7 @@ await closeReview();
 // ---- Coming back later: the dialog opened again, to send the first round once more ----
 await openReview();
 await dialog().locator('.client-review-rail li').last().getByRole('button').click();
-await picturesIn();
+await picturesIn(9);
 await shot('revisit', '.modal .client-review-detail .client-review-table');
 await dialog().locator('.modal-foot').getByRole('button', { name: 'Save as one file' }).click();
 await dialog().locator('.client-review-outcome .export-path').waitFor({ timeout: 30000 });

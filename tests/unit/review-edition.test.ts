@@ -1197,6 +1197,8 @@ describe('saving a review edition as its offline sheet (#1134)', () => {
     expect((await c.exportReviewSheet(edition.editionId, sheet)).ok).toBe(true);
     const html = readFileSync(sheet, 'utf8');
     const small = new Set<string>();
+    const sheetPictures = [...html.matchAll(/data:image\/png;base64,([\w+/=]+)/g)].map((m) => m[1]);
+    expect(sheetPictures).toHaveLength(3);
     for (const [i, cap] of edition.captures.entries()) {
       const thumb = await c.reviewPicture(edition.editionId, i, 'thumbnail');
       const full = await c.reviewPicture(edition.editionId, i, 'full');
@@ -1207,7 +1209,8 @@ describe('saving a review edition as its offline sheet (#1134)', () => {
       if (!full.ok || full.size !== 'full') throw new Error('No picture');
       const png = Buffer.from(full.png);
       expect(png.equals(readFileSync(join(path, cap.file)))).toBe(true);
-      expect(html).toContain(png.toString('base64'));
+      // The sheet's figures are in the round's order: this picture is the one in this one's place.
+      expect(sheetPictures[small.size]).toBe(png.toString('base64'));
       expect(thumb).toEqual({
         ok: true,
         size: 'thumbnail',
@@ -1233,6 +1236,8 @@ describe('saving a review edition as its offline sheet (#1134)', () => {
     ];
     const first = join(path, (edition.captures[0] as { file: string }).file);
     const png = readFileSync(first);
+    // Changed after it was shown small: read again as it is opened.
+    expect((await both(0)).map((r) => r.ok)).toEqual([true, true]);
     writeFileSync(first, Buffer.concat([png, Buffer.from('x')]));
     expect(await both(0)).toEqual([unreadable, unreadable]);
     rmSync(first);
@@ -1241,17 +1246,24 @@ describe('saving a review edition as its offline sheet (#1134)', () => {
     writeFileSync(elsewhere, png);
     symlinkSync(elsewhere, first);
     expect(await both(0)).toEqual([unreadable, unreadable]);
-    expect((await both(1)).map((r) => r.ok)).toEqual([true, true]);
+    // The others are shown all the same, their own bytes, without the words read from the pages too.
+    rmSync(join(path, 'text'), { recursive: true });
+    const [, other] = await both(1);
+    expect(other.ok && other.size === 'full' && Buffer.from(other.png)).toEqual(
+      readFileSync(join(path, (edition.captures[1] as { file: string }).file))
+    );
     rmSync(first);
     // Bytes the manifest vouches for: another size than it says is never decoded, nor is one the decoder refuses shown.
     const manifest = join(path, 'manifest.json');
     const whole = JSON.parse(readFileSync(manifest, 'utf8')) as Manifest;
-    const vouched = (bytes: Buffer) => {
+    const vouched = (bytes: Buffer, height = 1000) => {
       writeFileSync(first, bytes);
-      const m = { ...whole, captures: whole.captures.map((x, i) => (i ? x : { ...x, sha256: sha(bytes) })) } as Manifest;
+      const m = { ...whole, captures: whole.captures.map((x, i) => (i ? x : { ...x, height, sha256: sha(bytes) })) } as Manifest;
       writeFileSync(manifest, JSON.stringify({ ...m, contentDigest: sha(reviewDigestInput(m)) }));
     };
-    vouched(fakePng(1440, 60_000, 'enormous'));
+    vouched(fakePng(1440, 60_000, 'enormous'), 60_000);
+    expect(await both(0)).toEqual([unreadable, unreadable]);
+    vouched(fakePng(1440, 1200, 'another height'));
     expect(await both(0)).toEqual([unreadable, unreadable]);
     vouched(fakePng(1440, 1000, 'undecodable'));
     expect((await both(0))[0]).toEqual(unreadable);

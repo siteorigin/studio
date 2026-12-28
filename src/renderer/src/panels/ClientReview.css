@@ -676,6 +676,13 @@
   .client-review-table-wrap.is-captured .client-review-table td {
     padding-block: 8px;
   }
+  /* A round too wide for the dialog at the least scale scrolls sideways whole, its pages' names keeping a column. */
+  .client-review-table-wrap.is-captured {
+    min-width: min-content;
+  }
+  .client-review-table-wrap.is-captured thead th:first-child {
+    min-width: 120px;
+  }
 
   /* One picture open over its round, as wide as the dialog, in the round's place and at its height. */
   .modal:has(> .modal-body > .client-review-viewer) {

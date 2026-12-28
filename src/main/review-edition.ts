@@ -439,7 +439,6 @@ export async function openReviewEdition(projectDir: string, id: string): Promise
   const st = await fs.lstat(images).catch(() => null);
   if (manifest.captures.some((c) => c.status === 'captured') && !st?.isDirectory()) return changed;
   const texts = await fs.lstat(join(reviews, id, 'text')).catch(() => null);
-  if (manifest.captures.some((c) => c.status === 'captured' && c.copy) && !texts?.isDirectory()) return changed;
   /** A file of the edition's own (never through a link) whose bytes are those the manifest records. */
   const read = async (file: string, digest: string, max: number): Promise<Buffer> => {
     let bytes: Buffer | null;
@@ -459,6 +458,8 @@ export async function openReviewEdition(projectDir: string, id: string): Promise
   const picture = (c: Captured) => read(c.file, c.sha256, MAX_PICTURE);
   const copy = async (c: Captured): Promise<ReviewCopy | null> => {
     if (!c.copy) return null;
+    // Only the words need their folder: the pictures are shown without it.
+    if (!texts?.isDirectory()) throw new ReviewEditionChanged();
     const bytes = await read(c.copy.file, c.copy.sha256, MAX_COPY_FILE);
     let parsed: unknown;
     try {

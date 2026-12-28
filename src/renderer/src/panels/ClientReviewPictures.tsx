@@ -11,8 +11,16 @@ import { Spinner } from '../components/ui';
 /** A thumbnail as a data URL, or why its picture can no longer be read. */
 export type ReviewThumb = { url: string } | { lost: string };
 
-/** Thumbnails being made at once: each decodes a whole page's picture in the main process. */
+/** Thumbnails being made at once, whichever round they are of: each decodes a whole page's picture in the main process. */
 const AT_ONCE = 2;
+let running = 0;
+/** The rounds with pictures still to ask for, each told when one may be. */
+const rounds = new Set<() => void>();
+const oneDone = () => {
+  running--;
+  for (const next of rounds) next();
+};
+
 /** How far outside the round's view a page's pictures are asked for, so they are there as it scrolls in. */
 const AHEAD = '120px 0px';
 
@@ -29,7 +37,6 @@ export function useReviewThumbs(edition: ReviewEditionManifest, table: RefObject
     const across = edition.widths.length;
     const asked = new Set<number>();
     let waiting: number[] = [];
-    let running = 0;
     let live = true;
     const next = () => {
       while (live && running < AT_ONCE && waiting.length) {
@@ -43,10 +50,8 @@ export function useReviewThumbs(edition: ReviewEditionManifest, table: RefObject
             () => ({ lost: UNREAD })
           )
           .then((thumb) => {
-            running--;
-            if (!live) return;
-            setThumbs((t) => new Map(t).set(at, thumb));
-            next();
+            if (live) setThumbs((t) => new Map(t).set(at, thumb));
+            oneDone();
           });
       }
     };
@@ -62,9 +67,11 @@ export function useReviewThumbs(edition: ReviewEditionManifest, table: RefObject
       },
       { root: table.current?.closest('.client-review-detail') ?? null, rootMargin: AHEAD }
     );
+    rounds.add(next);
     for (const row of rows) seen.observe(row);
     return () => {
       live = false;
+      rounds.delete(next);
       seen.disconnect();
     };
     // An edition never changes: its ID is all there is to follow.
@@ -72,7 +79,7 @@ export function useReviewThumbs(edition: ReviewEditionManifest, table: RefObject
   return thumbs;
 }
 
-const UNREAD = 'This picture could not be read.';
+export const UNREAD = 'This picture could not be read.';
 
 /**
  * One picture of a round, large (#7077): the whole page as it was captured, the very image the saved file shows, as wide

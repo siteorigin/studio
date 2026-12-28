@@ -11,13 +11,14 @@ const png = (width: number, height: number) =>
 /** A stand-in for nativeImage that keeps what was asked of it. */
 function decoder({ empty = false, jpeg = 'jpeg' } = {}) {
   const asked: unknown[] = [];
-  const image: ThumbImage = {
+  // Only the picture cropped, then resized, gives the JPEG.
+  const image = (stage: number): ThumbImage => ({
     isEmpty: () => empty,
-    crop: (rect) => (asked.push(rect), image),
-    resize: ({ width, height }) => (asked.push({ width, height }), image),
-    toJPEG: () => Buffer.from(jpeg)
-  };
-  return { asked, decode: () => image };
+    crop: (rect) => (asked.push(rect), image(stage === 0 ? 1 : -1)),
+    resize: ({ width, height }) => (asked.push({ width, height }), image(stage === 1 ? 2 : -1)),
+    toJPEG: () => Buffer.from(stage === 2 ? jpeg : 'not the small picture')
+  });
+  return { asked, decode: () => image(0) };
 }
 
 describe('a review picture’s thumbnail', () => {
@@ -48,7 +49,9 @@ describe('a review picture’s thumbnail', () => {
     expect(isReviewPicture(Buffer.from('not a picture'), c)).toBe(false);
     // Taller than any capture is taken, whatever its round says: read from the header alone.
     const tall = Buffer.from(page);
-    tall.writeUInt32BE(60_000, 20);
-    expect(isReviewPicture(tall, { ...c, height: 60_000 })).toBe(false);
+    tall.writeUInt32BE(16_384, 20);
+    expect(isReviewPicture(tall, { ...c, height: 16_384 })).toBe(true);
+    tall.writeUInt32BE(16_385, 20);
+    expect(isReviewPicture(tall, { ...c, height: 16_385 })).toBe(false);
   });
 });
