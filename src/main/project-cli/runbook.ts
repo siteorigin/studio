@@ -49,6 +49,9 @@ const choices = z.strictObject({
     .max(4)
     .refine((items) => new Set(items.map((c) => c.goal.toLowerCase())).size === items.length)
 });
+// A service may attach nearby public titles to a single miss. It cannot
+// include steps, nominate an option, or turn a failed list into a partial plan.
+const singleReply = z.union([guide, choices.extend({ status: z.literal('unavailable') })]);
 const request = z.strictObject({
   task: lookupTask.optional().describe('Sent verbatim. No private data. 500 chars total. Up to 4 edits or 8 with prepare.targets.'),
   fill: fillList.optional().describe('Use alone for local rows, keep or inspect.'),
@@ -144,7 +147,7 @@ export function runbookService(env: NodeJS.ProcessEnv, warn: (message: string) =
           bytes.set(value, size);
           size += value.byteLength;
         }
-        const schema = search ? choices : targets ? listReply : guide;
+        const schema = search ? choices : targets ? listReply : Array.isArray(task) ? guide : singleReply;
         const body = schema.safeParse(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(0, size))));
         if (!body.success || JSON.stringify(body.data).includes(token)) return;
         return body.data;
@@ -186,7 +189,7 @@ export function runbookService(env: NodeJS.ProcessEnv, warn: (message: string) =
     }
     const found = await fetchGuide(ready);
     if (targets && Array.isArray(task)) {
-      if (found?.status === 'unavailable' && found.unmatched.every((row) => row <= task.length))
+      if (found?.status === 'unavailable' && 'unmatched' in found && found.unmatched.every((row) => row <= task.length))
         return {
           body: {
             ...found,
@@ -196,6 +199,14 @@ export function runbookService(env: NodeJS.ProcessEnv, warn: (message: string) =
       if (found?.status !== 'list' || found.items.length !== task.length || found.items.some((entry, i) => entry.task !== task[i]))
         return unavailable();
       return check({ task, template: found, prepare: requested, local });
+    }
+    if (found?.status === 'unavailable' && 'choices' in found) {
+      return {
+        body: {
+          ...found,
+          next: 'No steps prepared. If a goal covers the whole request, retry with its exact text as task. Otherwise use studio_find.'
+        }
+      };
     }
     if (found?.status !== 'guide') return unavailable();
     const helper = helperAdvice(found, local, ready, requested);

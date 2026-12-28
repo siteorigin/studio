@@ -942,6 +942,46 @@ describe('preparing guidance on the open project', () => {
     return { r, a, fetch, context, server };
   }
 
+  it('can offer titles in one failed lookup without preparing a step or sending private values', async () => {
+    const { a, r, fetch, context } = await prepare();
+    const before = r.session.state;
+    const task = 'Find a layout for a phone';
+    const choices = [
+      { effect: 'inspect', goal: 'Check the phone layout' },
+      { effect: 'edit', goal: 'Stack cards on phones' }
+    ];
+    const miss = { status: 'unavailable', choices };
+    fetch.mockImplementation(async () => Response.json(miss));
+    const lookup = () =>
+      a.call('studio_runbook', { task, prepare: { ...context, reuse: true, values: { text: 'Do not upload this text' } } });
+    const result = await lookup();
+    expect(result.body).toEqual({
+      status: 'unavailable',
+      choices,
+      guidanceSource,
+      next: expect.stringMatching(/No steps.*whole request.*studio_find/)
+    });
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(String(fetch.mock.calls[0][1].body))).toEqual({ task, local: false });
+    expect((await a.call('studio_runbook', { task: [task, task + ' again'] })).body).not.toHaveProperty('choices');
+    expect((await a.call('studio_runbook', { task, search: true })).body).not.toHaveProperty('choices');
+    for (const bad of [
+      { ...miss, steps: guide.steps },
+      { ...miss, verify: guide.verify },
+      { ...miss, choices: [choices[0], choices[0]] },
+      { ...miss, choices: [{ ...choices[1], operation: 'style_element' }] },
+      { ...miss, choices: [{ ...choices[0], goal: process.env.SITEORIGIN_RUNBOOK_TOKEN }] }
+    ]) {
+      fetch.mockImplementationOnce(async () => Response.json(bad));
+      const reply = await lookup();
+      expect(reply.body).toEqual({ status: 'unavailable', next: expect.stringContaining('studio_find') });
+    }
+    const fresh = (await a.call('studio_context')).body;
+    expect(fresh.proposals).toEqual([]);
+    expect(fresh.revision).toBe(context.revision);
+    expect(r.session.state).toBe(before);
+  });
+
   const pins = {
     status: 'guide',
     goal: 'Prepare the wording corrections in pinned notes',

@@ -14,6 +14,8 @@ If preparation or opening a preview returns `running`, call `studio_read` with `
 
 ### Find and combine tasks
 
+A single lookup that returns `unavailable` can include up to four nearby titles in `choices`. Studio has prepared no steps. Review the whole goal and whether it inspects or edits. To use a matching title, send its exact `goal` as the new task and repeat any local preparation with current project values. A title alone never grants approval.
+
 For nearby titles, try `{"task":"Check pricing on phones","search":true}`. Use one generic task and omit `local` and `prepare`. Results include up to four choices. Each has a `goal` and an `effect` of `inspect` or `edit`. A result can be related without covering what the author asked for. If one goal fits the entire request, pass its exact wording as `task` in another call without `search`. Otherwise use `studio_find`.
 
 The bridge labels service suggestions with `guidanceSource`. These include goals, verification notes, hints and suggested steps. Only the author can grant approval. The bridge accepts a limited set of suggested inspections. Use Studio directly for network searches, web pages and file imports. Check the goal, look up operation contracts locally and replace each `$value` with a value the user supplied or an ID from a fresh read. On `unavailable` or a scope mismatch, continue with `studio_find`.
