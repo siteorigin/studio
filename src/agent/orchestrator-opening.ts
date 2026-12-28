@@ -27,6 +27,7 @@ import { designReferenceScale } from './theme-design-reference';
 import { rebuildBrief } from './theme-rebuild';
 import type { RunAttempt } from './orchestrator-attempt';
 import { askUser, confirmWrite } from './orchestrator-questions';
+import { localExcerpt } from './local-excerpt';
 import { localBrand } from './local-brand';
 import { quotedItem } from './local-items';
 import { selectedItemReply } from './selected-item';
@@ -346,7 +347,7 @@ function withdrawnEdit(request: string) {
     .at(-1)!
     .trim()
     .replace(/^(?:actually|please|on second thought|no) /i, '');
-  return /^(?:never ?mind|i(?: have|['’]ve)? changed my mind|cancel (?:that|this)|forget that|ignore my (?:last|previous) request|(?:leave|keep) (?:it|this|everything) (?:alone|untouched|unchanged|as it (?:is|was)))$/i.test(
+  return /^(?:never ?mind|i(?: have|['’]ve)? changed my mind|cancel (?:that|this)|forget that|ignore my (?:last|previous) request|(?:leave|keep) (?:it|this|this one|everything) (?:alone|untouched|unchanged|as it (?:is|was)))$/i.test(
     last
   );
 }
@@ -372,6 +373,24 @@ async function prepareLocalScope(attempt: RunAttempt) {
     return false;
   }
   if (!attempt.toolCaps.sectionEdits) return true;
+  if (
+    authority.kind === 'entry' &&
+    current.mode === 'entry' &&
+    !attempt.run.learn &&
+    !turnSteers(attempt.msg).length &&
+    !attempt.userMsg.context?.mentions?.length &&
+    !attempt.userMsg.images?.length &&
+    current.tools.some((t) => t.name === 'read_collection_entry') &&
+    current.tools.some((t) => t.name === 'upsert_collection_entry')
+  ) {
+    const choice = localExcerpt(attempt.userMsg.text, session.state, authority, session.revision);
+    if (typeof choice === 'string') {
+      await endUnusedRun(attempt, 'no-changes', choice);
+      return false;
+    }
+    attempt.localExcerpt = choice;
+  }
+
   if (authority.kind === 'selection' && selected?.texts?.pickedItem) {
     const reply = selectedItemReply(session.state, selected, attempt.userMsg.text);
     if (reply) {

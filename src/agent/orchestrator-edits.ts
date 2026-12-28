@@ -707,6 +707,7 @@ export async function applyChange(
   // reaches both. Its permission cannot outlive the instruction.
   const originalOnly =
     requireOriginalRequest ||
+    !!attempt.localExcerpt ||
     !!attempt.current?.localBrand ||
     (attempt.authority.kind === 'selection' && !!attempt.authority.part?.texts?.pairedEdit);
   const guard =

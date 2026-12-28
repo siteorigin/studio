@@ -411,6 +411,15 @@ function holdCall(attempt: RunAttempt, batch: CallBatch, asked: AskedCall): 'ski
 function refusedByOffer(attempt: RunAttempt, batch: CallBatch, asked: AskedCall, offered: boolean): string | null {
   const { tools } = batch;
   const { call, args } = asked;
+  if (
+    offered &&
+    call.name === 'upsert_collection_entry' &&
+    attempt.localExcerpt &&
+    (batch.done.toolCalls.length !== 1 || !attempt.localExcerpt.allows(args, attempt.session.revision))
+  )
+    return attempt.localExcerpt.intent === 'custom'
+      ? 'Nothing was applied. Send only collectionId, entryId and excerpt.'
+      : 'Nothing was applied. Send one call with just collectionId, entryId and an exact excerpt from the choices.';
   if (offered && call.name === 'update_site_brand') return brandOutside(attempt.current.localBrand, args);
   // A component the update tool does not offer this run is refused, even from a model that ignored its choices.
   const outside =
@@ -884,6 +893,16 @@ export async function runCalls(
     // the same steering, validation, preview and undo path as a final reply.
     const focus = attempt.current.selectionFocus;
     if (offered && done.toolCalls.length === 1 && outcome.ok && outcome.mutated && outcome.content.ok) {
+      if (call.name === 'upsert_collection_entry' && attempt.localExcerpt && !outcome.content.warnings) {
+        endTurn();
+        return conclude(
+          attempt.localExcerpt.intent === 'custom'
+            ? attempt.localExcerpt.clear
+              ? 'Cleared the excerpt. The article text is unchanged.'
+              : 'Updated the excerpt. The article text is unchanged.'
+            : 'Saved a sentence from the post as the excerpt. The article text is unchanged.'
+        );
+      }
       const brand = attempt.current.localBrand;
       if (call.name === 'update_site_brand' && brand && !brand.palette && !outcome.content.warnings) {
         endTurn();

@@ -699,6 +699,13 @@ async function finishUnchanged(
   // Component tools can be offered to local models without the page section tools.
   const localComponent = !!attempt.ad.onDevice && !attempt.teacher && !attempt.delegation && attempt.authority.kind === 'component';
   const declined = (localComponent || attempt.toolCaps.sectionEdits) && attempt.editRefused;
+  // Only the verified sentence can speak for the model. A rejected write
+  // during a request for suggestions still leaves its source available.
+  const suggestion =
+    !unfinished.length && !noted && attempt.localExcerpt?.intent === 'suggest'
+      ? attempt.localExcerpt.suggestion(attempt.finalText)
+      : undefined;
+  if (suggestion) attempt.finalText = suggestion;
   if (!unfinished.length && !noted && !declined && attempt.phoneReview) attempt.finalText = phoneSummary(attempt) ?? attempt.finalText;
   const localEditContext =
     localComponent ||
@@ -706,6 +713,7 @@ async function finishUnchanged(
     (!!attempt.toolCaps.sectionEdits &&
       (attempt.triedSiteWrite || attempt.deviceReplyRetried || attempt.claimNudged || !!latestSectionRead(items)));
   const unapplied =
+    !suggestion &&
     !noted &&
     !unfinished.length &&
     (claimsEdit(attempt.finalText, localEditContext) || (attempt.claimNudged && /^(?:done\.?)?$/i.test(attempt.finalText)));
@@ -798,11 +806,13 @@ async function finishUnchanged(
   // An on-device model can claim success in any language. If a site edit failed, a later
   // read or an unchanged value cannot establish success. A real correction clears editRefused.
   else if (unapplied || (declined && !noted)) {
-    msg.text = existingLink
-      ? `${existingLink} Nothing on the site changed.`
-      : attempt.ad.onDevice
-        ? 'The requested edit was not made, and nothing on the site changed. Select one item in Layers and try one change, or edit its fields in Inspector.'
-        : UNAPPLIED_EDIT;
+    msg.text =
+      suggestion ??
+      (existingLink
+        ? `${existingLink} Nothing on the site changed.`
+        : attempt.ad.onDevice
+          ? 'The requested edit was not made, and nothing on the site changed. Select one item in Layers and try one change, or edit its fields in Inspector.'
+          : UNAPPLIED_EDIT);
     await finish(attempt, 'no-changes', msg.text, {
       usage: attempt.usage,
       ...(!attempt.declinedLocalChange && !existingLink && attempt.replacementDraft ? { replacementDraft: attempt.replacementDraft } : {}),

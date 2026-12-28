@@ -873,6 +873,32 @@ export function runTools(attempt: RunAttempt): RunTools {
       };
     }
   }
+  const excerpt = attempt.localExcerpt;
+  if (excerpt && actual.mode === 'entry') {
+    if (excerpt.offset !== null) return { ...actual, tools: actual.tools.filter((t) => t.name === 'read_collection_entry') };
+    if (excerpt.intent === 'suggest') return { ...actual, tools: [] };
+    const read = actual.tools.filter((t) => t.name === 'read_collection_entry' || t.name === 'request_clarification');
+    if (excerpt.intent === 'read' || attempt.mutated) return { ...actual, tools: read };
+    const { collectionId, entryId } = excerpt.target;
+    const custom = excerpt.intent === 'custom';
+    const description = custom
+      ? 'Change only this post’s excerpt as requested. Preserve the entire article.'
+      : 'Choose the single sentence that best describes the subject named in the title. Save the exact sentence, including its punctuation, as the excerpt.';
+    const parameters = requiredFields({
+      collectionId: { type: 'string', enum: [collectionId] },
+      entryId: { type: 'string', enum: [entryId] },
+      excerpt: custom
+        ? excerpt.clear
+          ? { type: 'string', enum: [''] }
+          : { type: 'string', minLength: 1, maxLength: 320 }
+        : { type: 'string', enum: excerpt.sentences }
+    });
+    const tools: ToolDefinition[] = actual.tools
+      .filter((t) => t.name === 'upsert_collection_entry')
+      .map((t) => ({ ...t, description, brief: description, parameters }));
+    if (custom) tools.push(...read);
+    return { ...actual, tools };
+  }
   const limited = focusedSelection(attempt, actual);
   if (limited) return limited;
   const offer = attempt.localBrand;

@@ -327,6 +327,8 @@ export class RunAttempt {
   groupAsked!: Record<ToolGroup, boolean>;
   /** The groups the model opened with request_tools in this run, with those they bring: never carried to the next request. */
   readonly requested = new Set<ToolGroup>();
+  /** An excerpt-only request stays bound to the article read for this attempt. */
+  localExcerpt?: import('./local-excerpt').ExcerptChoice;
   /** One precise brand change the local editor may offer after the author grants site scope. */
   localBrand?: import('./local-brand').BrandOffer;
   /** The local editor's isolated check, valid for this component and this request only. */

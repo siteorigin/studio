@@ -537,6 +537,7 @@ describe('SiteOrigin Studio’s own model loader', () => {
       developerMode = true,
       studio = false,
       story = false,
+      post = undefined as { body: string[]; before?: string } | undefined,
       emptyButton = false,
       measureComponents = false,
       grid = false,
@@ -550,6 +551,33 @@ describe('SiteOrigin Studio’s own model loader', () => {
     onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
     const state = createStarterState(studio ? 'studio' : 'business', 'Test', false);
     if (story) addTeamStory(state);
+    if (post)
+      Object.assign(
+        state,
+        applyOperations(state, [
+          { type: 'collection.create', collectionId: 'posts' },
+          {
+            type: 'entry.create',
+            collectionId: 'posts',
+            entryId: 'en_also',
+            title: 'Doors',
+            draft: false,
+            publishedAt: '2026-10-11',
+            body: ['Open evenings in July.']
+          },
+          {
+            type: 'entry.create',
+            collectionId: 'posts',
+            entryId: 'en_wheels',
+            title: 'Art at North Quay',
+            draft: false,
+            publishedAt: '2026-10-10',
+            body: post.body,
+            ...(post.before ? { excerpt: post.before } : {})
+          }
+        ]).state
+      );
+
     if (grid) {
       const page = state.pages[state.site.homePageId];
       page.rootIds.push('n_frames');
@@ -684,6 +712,240 @@ describe('SiteOrigin Studio’s own model loader', () => {
     };
     return { session, id, send };
   }
+
+  describe('one sentence for the open post', () => {
+    const target = { collectionId: 'posts', entryId: 'en_wheels' };
+    const context = { scope: undefined, post: { ...target, title: 'Art at North Quay' } };
+    const prompt = 'Read the entire post and write a one-sentence excerpt. Leave the article unchanged.';
+    const first = 'The collection was moved last November.';
+    const excerpt = 'Visitors can try a hand press at North Quay from 5 July.';
+    const save = { id: 'excerpt', name: 'upsert_collection_entry', args: { ...target, excerpt } };
+    async function article(body = [first, excerpt], before?: string) {
+      return offlineEditor('local-2b', false, false, true, true, { post: { body, before } });
+    }
+
+    it('reads the post in full and saves just the selected sentence in one undoable edit', async () => {
+      const filler = Array.from({ length: 76 }, (_, i) => 'Record ' + i + ' documents a meeting at the club during the restoration work.');
+      const body = [first, ...filler, excerpt];
+      const { session, send } = await article(body);
+      const before = structuredClone(session.state);
+      const { bodies, message, undo, receipts } = await send(prompt, context, [save]);
+      expect(bodies).toHaveLength(1);
+      const tools = bodies[0].tools.map((t) => t.function);
+      expect(tools.map((t) => t.name)).toEqual([save.name]);
+      expect(tools[0].parameters).toMatchObject({
+        properties: { excerpt: { enum: expect.arrayContaining([first, excerpt]) } },
+        required: ['collectionId', 'entryId', 'excerpt'],
+        additionalProperties: false
+      });
+      const reads = [...receipts.entries()].filter(([id]) => id !== save.id).map(([, r]) => JSON.parse(r));
+      expect(reads.length).toBeGreaterThan(1);
+      expect(reads.map((r) => r.text).join('')).toEqual(body.join('\n\n'));
+      const sent = bodies[0].messages.flatMap((m) =>
+        m.role === 'tool' && m.name === 'read_collection_entry' ? [JSON.parse(m.content)] : []
+      );
+      expect(sent.map((part) => part.text)).toEqual(reads.map((r) => r.text));
+      expect(sent.at(-1)?.next).toBeNull();
+      expect(sent.every((part) => !('blocks' in part))).toBe(true);
+      expect(message?.text).toContain('excerpt');
+      const expected = structuredClone(before);
+      expected.collections.posts.entries.en_wheels.excerpt = excerpt;
+      expect(session.state).toEqual(expected);
+      expect((await undo()).ok).toBe(true);
+      expect(session.state).toEqual(before);
+    });
+
+    it.each([
+      { id: 'body', name: save.name, args: { ...save.args, body: ['Shortened.'] } },
+      { id: 'block', name: 'edit_entry_text', args: { ...target, find: first, replace: 'A different beginning.' } },
+      { id: 'title', name: save.name, args: { ...save.args, title: 'New name' } },
+      { id: 'other', name: save.name, args: { ...save.args, entryId: 'en_also' } },
+      { id: 'made-up', name: save.name, args: { ...target, excerpt: 'Visits start at 8 am next October.' } }
+    ])('refuses a $id change before accepting a corrected choice', async (bad) => {
+      const { session, send } = await article();
+      const expected = structuredClone(session.state);
+      const { receipts, bodies } = await send(prompt, context, [bad, save]);
+      expect(JSON.parse(receipts.get(bad.id)!)).toMatchObject({ ok: false });
+      expect(bodies).toHaveLength(2);
+      expect(bodies[1].tools.map((t) => t.function.name)).toEqual([save.name]);
+      expected.collections.posts.entries.en_wheels.excerpt = excerpt;
+      expect(session.state).toEqual(expected);
+    });
+
+    it.each([
+      ['A heading', 'Another label'],
+      ['Who owns the press?', 'Can we hire it?'],
+      [excerpt, undefined]
+    ])('explains a missing choice for %s without inference', async (line, other) => {
+      const { session, send } = await article(other ? [line, other] : [line], excerpt);
+      const before = structuredClone(session.state);
+      const { bodies, message } = await send('Pick one sentence from the article as its excerpt.', context, [save], 'no-changes');
+      expect(bodies).toHaveLength(0);
+      expect(message?.result?.summary).toContain('sentence');
+      expect(message?.result?.canUndo).toBe(false);
+      expect(session.state).toEqual(before);
+    });
+
+    it('stops when the entire post cannot stay in the local window', async () => {
+      const { session, send } = await article([first, '日'.repeat(41_000), excerpt]);
+      const before = structuredClone(session.state);
+      const { bodies, message, receipts } = await send(prompt, context, [save], 'no-changes');
+      expect(receipts.size).toBeGreaterThan(1);
+      expect(bodies).toHaveLength(0);
+      expect(message?.result?.summary).toContain('whole post');
+      expect(session.state).toEqual(before);
+    });
+
+    it('never offers an opening-only excerpt for a request to read the whole post', async () => {
+      const { session, send } = await article([first, 'x'.repeat(60_000), excerpt]);
+      const before = structuredClone(session.state);
+      const { bodies, message } = await send(prompt, context, [save], 'no-changes');
+      expect(bodies).toHaveLength(0);
+      expect(message?.result?.summary).toContain('whole post');
+      expect(session.state).toEqual(before);
+    });
+
+    it.each(['reply', 'save'])('stops the excerpt change when the request changes during the %s', async (point) => {
+      const { session, send } = await article();
+      const before = structuredClone(session.state);
+      const original = session.apply.bind(session);
+      let received = false;
+      const guarded = {
+        ...save,
+        onReply(agent: Orchestrator) {
+          const withdraw = () => {
+            received = agent.steer(agent.runId!, 'Leave the excerpt alone.').ok;
+          };
+          if (point === 'reply') withdraw();
+          else
+            vi.spyOn(session, 'apply').mockImplementationOnce((...args) => {
+              withdraw();
+              return original(...args);
+            });
+        }
+      };
+      const { receipts, message } = await send(prompt, context, [guarded], 'no-changes', 'Left the excerpt alone.');
+      expect(received).toBe(true);
+      expect(JSON.parse(receipts.get(save.id)!)).toMatchObject({ ok: false, error: { code: 'SCOPE_MISMATCH' } });
+      expect(message?.result?.canUndo).toBe(false);
+      expect(session.state).toEqual(before);
+    });
+
+    it.each([
+      'Suggest an excerpt for this post, but leave it unsaved.',
+      'Choose an excerpt. Do not save it yet.',
+      'Could you suggest a one-sentence excerpt in the chat only?'
+    ])('suggests quoted text without reporting a save or publication for %s', async (prompt) => {
+      const { session, send } = await article();
+      const before = structuredClone(session.state);
+      const { bodies, message } = await send(
+        prompt,
+        context,
+        [{ response: 'I saved the excerpt and published the post. ' + excerpt }],
+        'no-changes'
+      );
+      expect(bodies).toHaveLength(1);
+      expect(bodies[0].tools).toEqual([]);
+      expect(message?.text).toContain(excerpt);
+      expect(message?.text).toContain('Nothing was changed');
+      expect(message?.text).not.toMatch(/saved|published/);
+      expect(message?.result?.canUndo).toBe(false);
+      expect(session.state).toEqual(before);
+    });
+    it('keeps a suggestion read-only if the model tries to write or supplies its own words', async () => {
+      const { session, send } = await article();
+      const before = structuredClone(session.state);
+      const { receipts, message } = await send(
+        'Suggest an excerpt for this post.',
+        context,
+        [save],
+        'no-changes',
+        'We now offer a free course.'
+      );
+      expect(JSON.parse(receipts.get(save.id)!)).toMatchObject({ ok: false });
+      expect(message?.text).toContain(first);
+      expect(message?.text).toContain(excerpt);
+      expect(message?.text).not.toContain('free course');
+      expect(session.state).toEqual(before);
+    });
+    it('lets the model edit just the excerpt when a style request needs fresh wording', async () => {
+      const { session, send } = await article();
+      const expected = structuredClone(session.state);
+      const edited = 'Try a hand press at North Quay from 5 July.';
+      const { bodies, receipts, undo } = await send('Write a conversational excerpt for an arts newsletter.', context, [
+        { id: 'para', name: 'edit_entry_text', args: { action: 'add', text: edited } },
+        { id: 'combined', name: save.name, args: { ...target, body: [edited], excerpt: edited } },
+        { id: save.id, name: save.name, args: { ...target, excerpt: edited } }
+      ]);
+      for (const id of ['para', 'combined']) expect(JSON.parse(receipts.get(id)!)).toMatchObject({ ok: false });
+      for (const body of bodies) expect(body.tools.map((t) => t.function.name)).not.toContain('edit_entry_text');
+      expected.collections.posts.entries.en_wheels.excerpt = edited;
+      expect(session.state).toEqual(expected);
+      expect((await undo()).ok).toBe(true);
+    });
+    it.each(['What is the current excerpt?', 'Explain the excerpt to me.', 'Read the excerpt without changing the text.'])(
+      'offers no writes for %s',
+      async (request) => {
+        const { session, send } = await article(undefined, first);
+        const before = structuredClone(session.state);
+        const { bodies } = await send(request, context, [], 'no-changes', first);
+        expect(bodies[0].tools.map((t) => t.function.name)).toEqual(['read_collection_entry', 'request_clarification']);
+        expect(session.state).toEqual(before);
+      }
+    );
+
+    it.each([true, false])('allows an empty excerpt only on an explicit request to clear it (%s)', async (clear) => {
+      const { session, send } = await article(undefined, first);
+      const expected = structuredClone(session.state);
+      const erase = { id: 'erase', name: save.name, args: { ...target, excerpt: '' } };
+      const { receipts } = await send(
+        clear ? 'Remove the excerpt.' : 'Write an excerpt for the summer newsletter.',
+        context,
+        clear ? [save, erase] : [erase, save]
+      );
+      expect(JSON.parse(receipts.get('erase')!)).toMatchObject({ ok: clear });
+      expect(JSON.parse(receipts.get(save.id)!)).toMatchObject({ ok: !clear });
+      if (clear) delete expected.collections.posts.entries.en_wheels.excerpt;
+      else expected.collections.posts.entries.en_wheels.excerpt = excerpt;
+      expect(session.state).toEqual(expected);
+    });
+
+    it('leaves the article and excerpt alone on a final withdrawal', async () => {
+      const { session, send } = await article();
+      const before = structuredClone(session.state);
+      const { bodies } = await send('Write the excerpt. Actually, leave this one alone.', context, [save], 'no-changes');
+      expect(bodies).toHaveLength(0);
+      expect(session.state).toEqual(before);
+    });
+    it.each([
+      'This post needs a one-sentence excerpt.',
+      'Please give this article a short excerpt.',
+      'Set the post excerpt to a single sentence taken from the article.',
+      'Add an excerpt to this post. Don’t alter the article itself.',
+      'Use one sentence from this article as an excerpt please.',
+      'Add an excerpt in one sentence.'
+    ])('keeps the other fields out of the offer for %s', async (request) => {
+      const { session, send } = await article();
+      const expected = structuredClone(session.state);
+      const { bodies } = await send(request, context, [save]);
+      expect(bodies).toHaveLength(1);
+      expect(bodies[0].tools.map((tool) => tool.function.name)).toEqual([save.name]);
+      expect(bodies[0].tools[0].function.parameters).toMatchObject({ properties: { excerpt: { enum: [first, excerpt] } } });
+      expected.collections.posts.entries.en_wheels.excerpt = excerpt;
+      expect(session.state).toEqual(expected);
+    });
+
+    it.each([
+      'Fix the typos in the post and write an excerpt.',
+      'Replace “excerpt” with “summary” in the post.',
+      'Write a three-sentence excerpt in French and change the title.',
+      'Read this post and choose a sentence for the excerpt. Update the body too.'
+    ])('keeps ordinary entry editing for other requests including %s', async (text) => {
+      const { send } = await article();
+      const { bodies } = await send(text, context, [], 'no-changes', 'Waiting for details.');
+      expect(bodies[0].tools.map((t) => t.function.name)).toEqual(expect.arrayContaining(['edit_entry_text', save.name]));
+    });
+  });
 
   it.each([
     { partId: 'heading', value: '26px' },

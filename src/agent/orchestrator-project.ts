@@ -225,7 +225,12 @@ export function resultItem(attempt: RunAttempt, call: ToolCall, outcome: ResultO
   // step, refused, is not one of them.
   if (attempt.stepped && MUTATING_TOOLS.has(call.name as never) && !OFF_SITE_WRITES.has(call.name) && call.name !== 'step_history')
     attempt.followUpRefused = outcome.ok ? attempt.followUpRefused && !outcome.mutated : true;
-  return resultItemOf(attempt, call, outcome);
+  const item = resultItemOf(attempt, call, outcome);
+  if (attempt.localExcerpt && call.name === 'read_collection_entry' && item.kind === 'tool_result') {
+    const part = attempt.localExcerpt.record(call.id, outcome.ok && outcome.content.ok ? outcome.content : undefined);
+    if (part) item.content = part;
+  }
+  return item;
 }
 
 function resultItemOf(attempt: RunAttempt, call: ToolCall, outcome: ResultOutcome): CanonicalItem {
