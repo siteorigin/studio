@@ -25,58 +25,76 @@ export function createReviewShooter(): ReviewShooter {
   const open = new Set<BrowserWindow>();
   /** How many times the windows were disposed of: a picture that began before the last one opens none. */
   let disposals = 0;
-  // A slow reset may outlive its picture. Never give that session to
-  // another picture until all earlier resets have finished.
-  const clearing = new WeakMap<Session, Promise<void>>();
-  function reset(ses: Session) {
-    const prior = clearing.get(ses) ?? Promise.resolve();
-    const fresh = within(
-      prior.then(() => true),
-      false
-    ).then(async (free) => {
-      if (!free) return;
-      try {
-        await ses.clearStorageData();
-        return ses;
-      } catch {
-        return undefined;
-      }
-    });
-    const done = Promise.all([prior, fresh]).then(() => {
-      if (clearing.get(ses) === done) clearing.delete(ses);
-    });
-    clearing.set(ses, done);
-    return fresh;
+  // Storage clearing cannot be cancelled. The picture can give its slot back
+  // immediately, but another visit to that session must wait for the reset.
+  const clearing = new WeakMap<Session, Set<() => void>>();
+
+  async function reset(ses: Session, ended: AbortSignal) {
+    while (!ended.aborted) {
+      const busy = clearing.get(ses);
+      if (!busy) break;
+      // Drop a cancelled or expired waiter even if Electron never answers.
+      await new Promise<void>((resolve) => {
+        const resume = () => {
+          busy.delete(resume);
+          ended.removeEventListener('abort', resume);
+          resolve();
+        };
+        busy.add(resume);
+        ended.addEventListener('abort', resume, { once: true });
+      });
+    }
+    if (ended.aborted) return;
+    const waiting = new Set<() => void>();
+    clearing.set(ses, waiting);
+    try {
+      await ses.clearStorageData();
+      return ses;
+    } catch {
+      return undefined;
+    } finally {
+      clearing.delete(ses);
+      for (const resume of waiting) resume();
+    }
   }
 
-  // Each slot has its own in-memory session. If its reset stalls,
-  // use the second half of the same deadline to try one spare. The
-  // spare needs its own successful reset and never opens a second window.
-  async function firstVisit(slot: number, stopped: () => boolean) {
+  // Give a slow reset half the opening deadline before trying one spare.
+  // Once both have started, either may succeed even if the other fails.
+  async function firstVisit(slot: number, stopped: () => boolean, signal?: AbortSignal) {
     const name = PARTITION + '-' + slot;
     const usual = guardedSession(name);
-    // If the previous picture already waited for this reset, start the
-    // next width on its spare. Every visit still needs a fresh reset.
-    const spareSession = () => guardedSession(name + '-spare');
-    const session = clearing.has(usual) ? spareSession() : usual;
-    const primary = reset(session);
+    const spare = () => guardedSession(name + '-spare');
+    const first = clearing.has(usual) ? spare() : usual;
+    const finished = new AbortController();
+    const ended = signal ? AbortSignal.any([signal, finished.signal]) : finished.signal;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const pending = new Promise<void>((resolve) => {
-      timer = setTimeout(resolve, OPEN_MS / 2);
-    });
-    const spare = pending
-      .then(async () => {
-        if (!stopped()) {
-          const other = session === usual ? spareSession() : usual;
-          if (other !== session) return (await reset(other)) ?? primary;
-        }
-        return primary;
-      })
-      .catch(() => primary);
     try {
-      return await within(Promise.race([primary, spare]), undefined);
+      const ready = new Promise<Session | undefined>((resolve) => {
+        if (ended.aborted) return resolve(undefined);
+        ended.addEventListener('abort', () => resolve(undefined), { once: true });
+        let pending = 0;
+        function attempt(ses: Session) {
+          pending++;
+          void reset(ses, ended).then((clean) => {
+            pending--;
+            if (clean || !pending) resolve(clean);
+          });
+        }
+        attempt(first);
+        timer = setTimeout(() => {
+          if (stopped()) return;
+          try {
+            const other = first === usual ? spare() : usual;
+            if (other !== first) attempt(other);
+          } catch {
+            // The first session can still finish if the spare cannot open.
+          }
+        }, OPEN_MS / 2);
+      });
+      return await within(ready, undefined);
     } finally {
       clearTimeout(timer);
+      finished.abort();
     }
   }
 
@@ -91,7 +109,7 @@ export function createReviewShooter(): ReviewShooter {
       return await queue.run<T | ReviewFailure>(source, signal, async (slot) => {
         if (generation !== disposals) throw new CaptureUnavailable('The capture was stopped.');
         const stopped = () => !!signal?.aborted || generation !== disposals;
-        const ses = await firstVisit(slot, stopped);
+        const ses = await firstVisit(slot, stopped, signal);
         if (stopped()) return { ok: false, reason: 'failed', detail: 'The capture was stopped.' };
         if (!ses)
           return {

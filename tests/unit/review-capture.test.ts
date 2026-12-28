@@ -330,6 +330,80 @@ describe('the review capture window', () => {
     }
   });
 
+  it('waits for the spare if the original reset fails after the spare has started', async () => {
+    vi.useFakeTimers();
+    const shooter = createReviewShooter();
+    const resets: string[] = [];
+    env.reset = async (id) => {
+      resets.push(id);
+      if (resets.length === 1) {
+        await new Promise<void>((resolve) => setTimeout(resolve, OPEN_MS / 2 + 50));
+        throw Error('original reset failed');
+      }
+      await new Promise<void>((resolve) => setTimeout(resolve, 150));
+    };
+    try {
+      const shot = shooter.shoot('http://127.0.0.1:1/', 390);
+      await vi.advanceTimersByTimeAsync(OPEN_MS / 2 + 100);
+      expect(new Set(resets).size).toBe(2);
+      expect(env.windows).toHaveLength(0);
+      await vi.advanceTimersByTimeAsync(250);
+      expect((await shot).ok).toBe(true);
+      expect(env.windows).toHaveLength(1);
+      expect(env.windows[0].options.webPreferences).toMatchObject({ session: { partition: resets[1] } });
+      expect(env.windows[0].destroyed).toBe(true);
+    } finally {
+      shooter.dispose();
+      vi.useRealTimers();
+    }
+  });
+
+  it('releases a cancelled agent’s slot to the author even while its reset is still busy', async () => {
+    const { shooter, take, resets, release, close } = delayedReset((id) => !id.endsWith('-spare'));
+    const stop = new AbortController();
+    try {
+      const agent = shooter.shoot('http://127.0.0.1:1/', 390, stop.signal, { mounts: true });
+      const busy = take(834, true);
+      const author = take(1440);
+      await vi.advanceTimersByTimeAsync(50);
+      expect(new Set(resets).size).toBe(2);
+      stop.abort();
+      await vi.advanceTimersByTimeAsync(250);
+      expect(env.windows.map((w) => w.options.width)).toEqual([1440]);
+      expect(await agent).toMatchObject({ ok: false, detail: 'The capture was stopped.' });
+      expect((await author).ok).toBe(true);
+      expect(resets).toEqual([resets[0], resets[1], resets[0] + '-spare']);
+      release();
+      await vi.advanceTimersByTimeAsync(OPEN_MS);
+      expect((await busy).ok).toBe(true);
+      expect(env.windows.map((w) => w.options.width)).toEqual([1440, 834]);
+      expect(env.windows.every((w) => w.destroyed)).toBe(true);
+    } finally {
+      await close();
+    }
+  });
+
+  it('does not start a cancelled reset behind two still busy sessions', async () => {
+    const { shooter, take, resets, release, close } = delayedReset(() => true);
+    const stop = new AbortController();
+    try {
+      const first = take(390);
+      await vi.advanceTimersByTimeAsync(OPEN_MS);
+      expect((await first).ok).toBe(false);
+      expect(new Set(resets).size).toBe(2);
+      const later = shooter.shoot('http://127.0.0.1:1/', 834, stop.signal, { mounts: true });
+      await vi.advanceTimersByTimeAsync(50);
+      stop.abort();
+      release();
+      await vi.advanceTimersByTimeAsync(OPEN_MS);
+      expect(await later).toMatchObject({ ok: false, detail: 'The capture was stopped.' });
+      expect(resets).toHaveLength(2);
+      expect(env.windows).toHaveLength(0);
+    } finally {
+      await close();
+    }
+  });
+
   it('still uses the original clean session when the spare fails', async () => {
     vi.useFakeTimers();
     const shooter = createReviewShooter();
