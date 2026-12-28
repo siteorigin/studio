@@ -28,6 +28,7 @@ import { slotChildren } from '@shared/types';
 import { effectiveItem, followsPage, teaserFields } from '@shared/page-teasers';
 import { STRUCTURED_DATA_PATCH_BRIEF, type EditOperation } from '@shared/ops';
 import { normalizeRoute, validateRoute } from '@shared/routes';
+import { sha256Hex } from '@shared/sha256';
 import { newId } from '@shared/ids';
 import { isLanguageCode, pageLanguage, translationPeers } from '@shared/languages';
 import { showsPart } from '@shared/page-shell';
@@ -160,7 +161,9 @@ export const UPSERT_ARGS = z
     addToHeaderNav: z.boolean().optional(),
     addToFooterNav: z.boolean().optional(),
     removeOtherSections: z.boolean().optional(),
-    sections: z.array(SECTION_ARGS).min(1).max(MAX_SECTIONS).optional(),
+    // Like slot blocks, preserve stray fields until the page check can
+    // name the section, refuse it and keep its siblings for a repair.
+    sections: z.array(SECTION_ARGS.loose()).min(1).max(MAX_SECTIONS).optional(),
     placements: PLACEMENT_LIST.max(MAX_SECTIONS).optional(),
     samplePrices: z.array(z.string().max(SAMPLE_PRICE_PATH_CHARS)).max(MAX_SAMPLE_PRICES).optional().describe(SAMPLE_PRICES_DESCRIPTION),
     repair: z.boolean().optional().describe('After an error: sections holds only the failed sections, each with its index.')
@@ -213,10 +216,12 @@ export interface EntryTextRead {
 
 /** What the macro tools remember during one run. */
 export interface MacroMemory {
+  /** A check or an isolated batch has nowhere to keep a rejected call for the next request. */
+  transient?: boolean;
   /** Per request, protect a button's words when an unsupported text edit targeted its destination. */
   protectedButtonLabels?: { pageId: string; nodeId: string; label: string }[];
-  /** The last rejected page per route, so one section can be repaired without resending the page. */
-  drafts: Map<string, Omit<UpsertArgs, 'repair' | 'sections'> & { sections: SectionInput[]; pageId: string | null }>;
+  /** The last rejected page per route. The target identifies the page as it was, or null for a new page. */
+  drafts: Map<string, Omit<UpsertArgs, 'repair' | 'sections'> & { sections: SectionInput[]; target: string | null }>;
   pendingLinks: PendingLink[];
   /**
    * upsert_managed_component calls that did not apply, as sent, by the component they are about (see draftKey), so the
@@ -246,7 +251,12 @@ export interface MacroMemory {
   replaced?: Set<string>;
 }
 
-export const newMacroMemory = (): MacroMemory => ({ drafts: new Map(), pendingLinks: [], replay: new Map() });
+export const newMacroMemory = (lifetime?: 'transient'): MacroMemory => ({
+  transient: lifetime === 'transient',
+  drafts: new Map(),
+  pendingLinks: [],
+  replay: new Map()
+});
 
 export interface FieldIssue {
   field: string;
@@ -1308,6 +1318,9 @@ async function compileAndApply(rawArgs: UpsertArgs, host: ToolHost, callId: stri
 
   // Repairing: the rejected page is still held, so only the named sections come back.
   let args: UpsertArgs = rawArgs;
+  // An external editor can retry at a newer revision. A page can still have
+  // its ID after an author changed the fields a repair would carry forward.
+  const target = () => (page ? sha256Hex(JSON.stringify(page)) : null);
   if (rawArgs.repair) {
     const draft = memory.drafts.get(route);
     if (!draft)
@@ -1325,7 +1338,7 @@ async function compileAndApply(rawArgs: UpsertArgs, host: ToolHost, callId: stri
         [{ field: 'repair', message: `a later call for ${route} replaced that draft, and it could not be read` }],
         'Send the whole page in sections, without repair.'
       );
-    if (draft.pageId !== (page?.id ?? null)) {
+    if (draft.target !== target()) {
       memory.drafts.delete(route);
       return fieldError(
         [{ field: 'repair', message: `${route} changed since that draft was rejected` }],
@@ -1358,7 +1371,7 @@ async function compileAndApply(rawArgs: UpsertArgs, host: ToolHost, callId: stri
     });
     if (issues.length) return fieldError(issues, 'Nothing was applied.');
     const { repair: _r, sections: _s, ...meta } = rawArgs;
-    const { pageId: _p, ...held } = draft;
+    const { target: _target, ...held } = draft;
     args = { ...held, ...Object.fromEntries(Object.entries(meta).filter(([, v]) => v !== undefined)), sections: merged };
   }
   if (!args.sections && !page)
@@ -1387,7 +1400,7 @@ async function compileAndApply(rawArgs: UpsertArgs, host: ToolHost, callId: stri
   const keepDraft = () => {
     const { repair: _r, sections: _s, ...meta } = args;
     if (!sections.length) return;
-    memory.drafts.set(route, { ...meta, pageId: page?.id ?? null, sections: sections.map(({ index: _i, ...section }) => section) });
+    memory.drafts.set(route, { ...meta, target: target(), sections: sections.map(({ index: _i, ...section }) => section) });
     memory.outdated?.delete(route);
     memory.replaced?.delete(route);
   };
@@ -1641,6 +1654,9 @@ async function compileAndApply(rawArgs: UpsertArgs, host: ToolHost, callId: stri
   const refusedPlacements: number[] = [];
   const compiled = sections.map((s, i) => {
     const at = `sections[${i}]`;
+    const extra = Object.keys(s).filter((k) => !Object.hasOwn(SECTION_ARGS.shape, k));
+    for (const key of extra) issues.push({ field: `${at}.${key}`, message: 'unknown section field. Put component fields inside props' });
+    if (extra.length) return null;
     const r = resolved[i];
     if (!r) {
       const pack = namedPack(scratch, s.packId);
@@ -1677,19 +1693,21 @@ async function compileAndApply(rawArgs: UpsertArgs, host: ToolHost, callId: stri
     if (issues.length > beforePlacement) refusedPlacements.push(i);
     return { ...section, content, slots: placeSlots(s, section, at) };
   });
-  const repairNote =
-    'Nothing was applied. Call again with repair: true and only the named sections, each with its index; the other sections are kept.';
+  const repairNote = memory.transient
+    ? 'Nothing was applied. Send the whole page in sections, without repair.'
+    : 'Nothing was applied. Call again with repair: true and only the named sections, each with its index; the other sections are kept.';
   if (issues.length) {
     keepDraft();
     // The row number in placements need not be the section index a repair must use.
     const which = refusedPlacements.length === 1 ? 'index' : 'indexes';
-    const withdraw = refusedPlacements.length
-      ? ' For section ' +
-        which +
-        ' ' +
-        refusedPlacements.join(', ') +
-        ', send "" to withdraw a placement field. Omitted fields stay in the draft.'
-      : '';
+    const withdraw =
+      !memory.transient && refusedPlacements.length
+        ? ' For section ' +
+          which +
+          ' ' +
+          refusedPlacements.join(', ') +
+          ', send "" to withdraw a placement field. Omitted fields stay in the draft.'
+        : '';
     return fieldError(issues, repairNote + withdraw);
   }
   const good = compiled as Array<NonNullable<(typeof compiled)[number]>>;

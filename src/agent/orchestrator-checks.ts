@@ -48,7 +48,7 @@ export function unfinishedPages(attempt: RunAttempt) {
 
   const out: NonNullable<NonNullable<ChatMessage['result']>['unfinished']> = missing(attempt).map((w) => savedPage(w, session.state));
   for (const [route, d] of macros.drafts)
-    if (!d.pageId && !Object.values(session.state.pages).some((p) => p.route === route) && !out.some((o) => o.route === route))
+    if (d.target === null && !Object.values(session.state.pages).some((p) => p.route === route) && !out.some((o) => o.route === route))
       out.push({ title: d.title ?? route, route });
   return out;
 }

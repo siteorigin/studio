@@ -827,7 +827,7 @@ const targetOf = (state: ProjectState, a: Record<string, unknown>): string | nul
     ? sha256Hex(JSON.stringify(state.components[a.definitionId]))
     : null;
 
-const NOTHING_APPLIED =
+const REPAIR_NOTE =
   'Nothing was applied. Call again with repair: true, the same name (and definitionId), and only what needs fixing: the corrected nodes (by id) and properties (by name), removeNodes or removeProperties for any to leave out, and any other list to replace whole.';
 const SEND_WHOLE = 'Send the whole component, without repair.';
 
@@ -852,6 +852,7 @@ export async function runManagedComponent(
 }
 
 async function compileAndApply(raw: unknown, host: ToolHost, callId: string, memory: MacroMemory): Promise<ToolOutcome> {
+  const repairNote = memory.transient ? 'Nothing was applied. ' + SEND_WHOLE : REPAIR_NOTE;
   if (!isRecord(raw)) return fieldError([{ field: 'arguments', message: 'expected an object' }], 'Nothing was applied.');
   // Anything but a plain true or false would be taken for a whole new description, losing what a repair keeps.
   if (raw.repair !== undefined && typeof raw.repair !== 'boolean')
@@ -867,7 +868,7 @@ async function compileAndApply(raw: unknown, host: ToolHost, callId: string, mem
   // Refused before it is merged: merged, it would take the place of every row the held call has.
   for (const k of ['nodes', 'properties'] as const)
     if (raw.repair === true && raw[k] !== undefined && !Array.isArray(raw[k]))
-      return fieldError([{ field: k, message: 'expected a list' }], NOTHING_APPLIED);
+      return fieldError([{ field: k, message: 'expected a list' }], repairNote);
   // Read below before the arguments are checked: anything but text is the arguments' to name, never a crash here.
   for (const k of ['name', 'definitionId'] as const)
     if (raw[k] !== undefined && typeof raw[k] !== 'string')
@@ -920,7 +921,7 @@ async function compileAndApply(raw: unknown, host: ToolHost, callId: string, mem
       if (m && keyOf(row, m[3]) === undefined)
         r.message += `. A row without its ${m[3]} cannot be repaired by it: send the whole component again, without repair`;
     }
-    return fieldError(rows, NOTHING_APPLIED);
+    return fieldError(rows, repairNote);
   }
   // Check the whole repaired draft. A field held from a rejected earlier call may also require the full contract.
   if (host.basicComponent && !BASIC_ARGS.safeParse(held).success)
@@ -970,7 +971,7 @@ async function compileAndApply(raw: unknown, host: ToolHost, callId: string, mem
   }
   // Every call, the new design and each repair of it, is held to what a rebuild may place (never the original).
   const compiled = compile(state, parsed.data, pin ? pin.sourceId : undefined);
-  if ('issues' in compiled) return fieldError(compiled.issues.slice(0, MAX_ISSUES), NOTHING_APPLIED);
+  if ('issues' in compiled) return fieldError(compiled.issues.slice(0, MAX_ISSUES), repairNote);
   const { op, place, index } = compiled;
   const ops: EditOperation[] = place ? [op, place] : [op];
   // What the session checks every operation for (reserved names, the operation's own schema), named where it can be.
@@ -980,7 +981,7 @@ async function compileAndApply(raw: unknown, host: ToolHost, callId: string, mem
     const node = /^nodes\.(\d+)/.exec(v.message)?.[1];
     return fieldError(
       [{ field: o === place ? 'placeOnPage' : node !== undefined ? `nodes[${node}]` : 'arguments', message: v.message }],
-      NOTHING_APPLIED
+      repairNote
     );
   }
 
@@ -1001,7 +1002,7 @@ async function compileAndApply(raw: unknown, host: ToolHost, callId: string, mem
         : placing && owner !== 'component'
           ? 'placeOnPage'
           : index.locate((e as Error).message, details);
-    return fieldError([{ field, message: (e as Error).message }], NOTHING_APPLIED);
+    return fieldError([{ field, message: (e as Error).message }], repairNote);
   };
   try {
     applyOperations(state, ops);
@@ -1018,7 +1019,7 @@ async function compileAndApply(raw: unknown, host: ToolHost, callId: string, mem
   const label = `${op.definitionId ? 'Rebuild' : 'Build'} ${op.name}`;
   const before = host.diagnostics();
   const res = await host.apply(ops, host.revision(), label, callId);
-  if (!res.ok) return applyFailure(res, NOTHING_APPLIED);
+  if (!res.ok) return applyFailure(res, repairNote);
   drafts.delete(draftKey(held));
   const made = (res.results?.[0] ?? {}) as { definitionId?: string; rootNodeId?: string };
   const placed = place ? ((res.results?.[1] ?? {}) as { nodeId?: string }) : null;

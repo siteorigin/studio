@@ -1000,7 +1000,7 @@ export class Gateway {
       return refused(`${MAX_PROPOSALS} proposals are open. Apply or discard some first: ${[...this.proposals.keys()].join(', ')}.`);
 
     const base = a.proposal ? this.proposal(a.proposal, a.proposalVersion) : undefined;
-    let p = base ? base.extend() : new Proposal(session, opening, from!, at, checking ? newMacroMemory() : this.macros);
+    let p = base ? base.extend() : new Proposal(session, opening, from!, at, checking ? newMacroMemory('transient') : this.macros);
     if (a.changes.some((change) => change.fromCopy !== undefined)) {
       const sources = await writerSources(p.state, a.changes);
       if (typeof sources === 'string') return refused(sources, { changed: false });

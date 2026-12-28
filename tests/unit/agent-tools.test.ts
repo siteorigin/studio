@@ -2,6 +2,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vites
 import { ASK_HELP, type SiteOriginHelp } from '@agent/help-tools';
 import { manualSection } from './helpers/english-help';
 import { isIconName } from '@shared/icon-names';
+import { sha256Hex } from '@shared/sha256';
 import { mkdtempSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -711,6 +712,41 @@ describe('upsert_page_with_sections', () => {
       value: 'bookings@kloof.example',
       link: { type: 'email', target: 'bookings@kloof.example' }
     });
+  });
+
+  it('refuses section copy outside props and repairs just that section without losing the page', async () => {
+    const heading = 'How we work';
+    const body = 'A garden visit starts with an hour with the head gardener.';
+    const { session, adapter, run } = await setup([
+      () => [
+        call('first', 'upsert_page_with_sections', {
+          ...services,
+          sections: [services.sections[0], { componentId: 'content.text', heading, body }, services.sections[2]]
+        })
+      ],
+      (req) => {
+        const response = lastResult(req);
+        expect(response.error).toMatchObject({ code: 'VALIDATION_FAILED', message: expect.stringContaining('props') });
+        expect(response.error.details.fields.map((f: { field: string }) => f.field)).toEqual(['sections[1].heading', 'sections[1].body']);
+        expect(pageAt(session.state, '/services/')).toBeUndefined();
+        return [
+          call('retry', 'upsert_page_with_sections', {
+            slug: 'services',
+            repair: true,
+            sections: [{ index: 1, componentId: 'content.text', props: { heading, body } }]
+          })
+        ];
+      },
+      () => finish()
+    ]);
+    const { result } = await run('Create a services page');
+    expect(adapter.requests).toHaveLength(3);
+    expect(result?.status).toBe('completed');
+    const page = pageAt(session.state, '/services/')!;
+    expect(componentsOn(session.state, '/services/')).toEqual(['intro.page', 'content.text', 'cta.banner']);
+    expect((page.nodes[page.rootIds[1]] as InstanceNode).props.heading).toBe(heading);
+    expect(JSON.stringify((page.nodes[page.rootIds[1]] as InstanceNode).props.body)).toContain(body);
+    expect(shellLinks(session.state, 'header').some((l) => l.link.target === page.id)).toBe(true);
   });
 
   it('creates a whole page and wires navigation in one call, as one undo step', async () => {
@@ -8636,7 +8672,7 @@ describe('a run limited to one page (#513)', () => {
       // with nothing to change, as a call that sends some of the sections with nothing to change does.
       host.macros!.drafts.set('/draft/', {
         slug: 'draft',
-        pageId: page.id,
+        target: sha256Hex(JSON.stringify(pageAt(now(), '/draft/'))),
         sections: [slotted({ componentId: 'block.feature' }) as never]
       });
       host.macros!.replaced?.clear();

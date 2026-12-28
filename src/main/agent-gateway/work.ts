@@ -463,7 +463,7 @@ export async function runLive(
     const images = run.images?.() ?? null;
     const live: ToolHost = {
       ...host,
-      macros: newMacroMemory(),
+      macros: newMacroMemory('transient'),
       runStart: () => session.runStartState?.() ?? base,
       assetRemovals: new Map(),
       state: () => session.state,
