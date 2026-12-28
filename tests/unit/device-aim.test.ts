@@ -730,6 +730,88 @@ describe('building a new page on this computer', () => {
     expect(session.state).toEqual(before);
   });
 
+  const contactPage = (type: 'email' | 'tel', value: string, target: string) => {
+    const page = create('visits');
+    const section = {
+      componentId: 'contact.details',
+      props: { heading: 'Talk to the guides', items: [{ label: 'Tour desk', value, link: { type, target } }] }
+    };
+    return { ...page, args: { ...page.args, sections: [...page.args.sections, section] } };
+  };
+  const visitRequest = 'Create a Visits page with opening hours and contact details.';
+
+  it.each([
+    ['email', 'tours@woods.example', 'admin@woods.example'],
+    ['tel', '+1 202 555 0142', '+1 202 555 0189']
+  ] as const)('reports a new %s contact mismatch and leaves the choice of destination to the author', async (type, value, target) => {
+    const session = await deviceProject(start());
+    const before = session.state;
+    const run = await deviceRun(session, visitRequest, {}, [[contactPage(type, value, target)], { say: 'All links work.' }]);
+    expect(session.diagnostics()).toContainEqual(expect.objectContaining({ code: 'CONTACT_LINK_MISMATCH' }));
+    const targetPage = Object.values(session.state.pages).find((p) => p.route === '/visits/')!;
+    const details = targetPage.nodes[targetPage.rootIds.at(-1)!] as InstanceNode;
+    expect(details.props.items).toMatchObject([{ value, link: { type, target } }]);
+    expect(run.result.status).toBe('partial');
+    expect(run.result.summary).toContain('contact link');
+    expect(run.result.incomplete).toBeFalsy();
+    expect(run.result.summary).not.toContain('Press Continue');
+    expect(run.result.summary).not.toContain(value);
+    expect(run.result.summary).not.toContain(target);
+    expect(run.result.checks).toContainEqual(expect.objectContaining({ status: 'issue', text: expect.stringContaining('contact link') }));
+    expect(run.result.checks).not.toContainEqual({ status: 'pass', text: expect.stringContaining('links and references are valid') });
+    expect(run.message.text).not.toContain('All links work.');
+    const saved = structuredClone(session.state);
+    await run.undo();
+    expect(session.state).toEqual(before);
+
+    // In a separate session the existing issue does not prevent an unrelated page edit.
+    const reopened = await deviceProject(saved);
+    const workshop = create('workshop');
+    workshop.args.title = 'Workshop';
+    const next = await deviceRun(reopened, 'Create a Workshop page with its hours.', {}, [[workshop], { say: 'I added Workshop.' }]);
+    expect(next.result.status).toBe('completed');
+    expect(next.result.checks).not.toContainEqual({ status: 'pass', text: expect.stringContaining('links and references are valid') });
+    await next.undo();
+    expect(reopened.state).toEqual(saved);
+  });
+
+  it.each([
+    ['email', 'tours@woods.example', 'tours@woods.example', false],
+    ['tel', '+1 202 555 0142', '+12025550142', false],
+    ['email', 'tours@woods.example', 'admin@woods.example', true]
+  ] as const)(
+    'leaves the check to Project health when the %s contact matches or the rule is off (%s to %s)',
+    async (type, value, target, off) => {
+      const state = start();
+      if (off) state.manifest.healthRules = { CONTACT_LINK_MISMATCH: 'off' };
+      const session = await deviceProject(state);
+      const before = session.state;
+      const run = await deviceRun(session, visitRequest, {}, [[contactPage(type, value, target)], { say: 'Visits is ready.' }]);
+      expect(session.diagnostics().some((d) => d.code === 'CONTACT_LINK_MISMATCH')).toBe(off);
+      expect(run.result.status).toBe('completed');
+      expect(run.result.checks?.some((c) => c.text.includes('links and references are valid'))).toBe(!off);
+      await run.undo();
+      expect(session.state).toEqual(before);
+    }
+  );
+
+  it('still offers to finish the missing navigation when a contact also needs the author', async () => {
+    const session = await deviceProject(start());
+    const before = session.state;
+    const run = await deviceRun(session, 'Create a Visits page and put it in the footer.', {}, [
+      [contactPage('email', 'tours@woods.example', 'admin@woods.example')],
+      { say: 'Everything is ready.' }
+    ]);
+    expect(run.result.status).toBe('partial');
+    expect(run.result.summary).toContain('contact link');
+    expect(run.result.summary).toContain('footer');
+    expect(run.result.incomplete).toBe(true);
+    expect(run.result.summary).toContain('Press Continue');
+    expect(run.message.text).not.toContain('Everything is ready.');
+    await run.undo();
+    expect(session.state).toEqual(before);
+  });
+
   it('checks the requested menu before accepting a completion claim without adding a link itself', async () => {
     const session = await deviceProject(start());
     const before = session.state;

@@ -1,7 +1,7 @@
 /** A reply with no tool calls: whether the request really is finished, and the result it is given when it is. */
 import { emptyShopifyChoices } from '@engine/shopify-bindings';
 import { shellPageLinks } from '@generator/checks';
-import type { Diagnostic } from '@pipeline/validate';
+import { CONTACT_LINK_MISMATCH, type Diagnostic, introducedDiagnostics } from '@pipeline/validate';
 import { type ChatCheck, turnSteers } from '@shared/api';
 import { withoutCode } from '@shared/chat-mentions';
 import { introducedMissingAlt, missingAltNudge } from './alt-text';
@@ -553,6 +553,18 @@ async function keepChanges(attempt: RunAttempt, checked: CheckedChanges) {
   const { links, diags, unfinished, unchosen, canChoose, unresolved, rebuilt, motion } = checked;
   const { userMsg, msg, session, versionsQueued, macros, noteStage, endpointHost, shopifyHost, requestRaw, executedOps, opResults } =
     attempt;
+  // The author must decide whether the displayed number or address, or the link itself, is right.
+  // An unrelated edit can leave an existing mismatch in place without having to settle it.
+  const contactLinks = diags.filter((d) => d.code === CONTACT_LINK_MISMATCH);
+  const checkContact =
+    attempt.startRules[CONTACT_LINK_MISMATCH] !== 'off' &&
+    contactLinks.length > 0 &&
+    introducedDiagnostics(attempt.startDiagnostics, contactLinks, { byNode: true }).length > 0;
+  const needsAuthor = checkContact && !unfinished.length;
+  if (checkContact)
+    unfinished.push(
+      'A contact link opens a different email address or phone number from the one shown. Check the destination in Project health.'
+    );
   const checks: ChatCheck[] = [
     ...buildChecks(attempt, diags, unresolved),
     ...(canChoose ? [] : unchosen.map((e): ChatCheck => ({ status: 'issue', text: emptyShopifyIssue(e, !!session.state.site.shopify) }))),
@@ -597,7 +609,7 @@ async function keepChanges(attempt: RunAttempt, checked: CheckedChanges) {
   msg.text = attempt.finalText;
   // The model's own summary may call the request done; what is missing is the project's to say.
   // Links left on other pages say how to connect them: Continue would send the same limited request again.
-  const again = links.deferred.length ? '' : ' Press Continue, or reply "continue", to finish it.';
+  const again = needsAuthor || links.deferred.length ? '' : ' Press Continue, or reply "continue", to finish it.';
   // An unfinished request is never reported as a success: it is partial, its valid work kept as one step. One whose
   // changes came to nothing (a link put back as it was) kept nothing, so it is unfinished with no changes.
   const kept = unfinished.length
@@ -606,6 +618,8 @@ async function keepChanges(attempt: RunAttempt, checked: CheckedChanges) {
       : `Nothing was changed.${again ? ' Press Continue, or reply "continue", to try again.' : ''}`
     : '';
   const summary = unfinished.length ? `This request is not finished yet. ${unfinished.join(' ')} ${kept}` : attempt.finalText || 'Done.';
+  // A further automatic pass cannot choose who should receive an enquiry.
+  if (needsAuthor) msg.text = summary;
   const left = needs(attempt, attempt.finalText, !committed);
   // After a History step, a change the run tried and never made leaves the request partly done (#2012).
   const refusedAfterStep = !unfinished.length && attempt.followUpRefused;
@@ -627,7 +641,9 @@ async function keepChanges(attempt: RunAttempt, checked: CheckedChanges) {
     ...reviewFields(review, [...checks, ...notDone]),
     canUndo: committed,
     usage: attempt.usage,
-    ...(unfinished.length ? { incomplete: true, unfinished: unfinishedPages(attempt), pendingLinks: macros.pendingLinks } : {}),
+    ...(unfinished.length && !needsAuthor
+      ? { incomplete: true, unfinished: unfinishedPages(attempt), pendingLinks: macros.pendingLinks }
+      : {}),
     ...left
   });
 }

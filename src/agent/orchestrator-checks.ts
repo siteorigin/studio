@@ -1,7 +1,7 @@
 /** The application's own checks of what a run changed: its build, its pages in the preview, its motion, what it left undone. */
 import { contentModeOn } from '@pipeline/content-mode';
 import { SAYS_DEVELOPER_MODE } from '@pipeline/developer-mode';
-import type { Diagnostic } from '@pipeline/validate';
+import { CONTACT_LINK_MISMATCH, type Diagnostic } from '@pipeline/validate';
 import type { ChatCheck, ChatMessage } from '@shared/api';
 import type { PaletteScheme } from '@shared/color-scheme';
 import { MEASURE_AT_ONCE } from '@shared/measuring-frame';
@@ -192,6 +192,9 @@ export function buildChecks(attempt: RunAttempt, diags: Diagnostic[], unchecked:
   // Errors that were there before the run and still are: one the run fixed is not reported as remaining.
   const remaining = sortErrors(attempt, diags).known.length;
   const blocked = exportBlockers(diags);
+  const valid = diags.some((d) => d.code === CONTACT_LINK_MISMATCH)
+    ? 'Project structure and references are valid.'
+    : 'Project structure, links and references are valid.';
   // A component the run left showing the same fixed content everywhere still works, so it is said, not refused.
   const reuse = freshReusability(attempt, diags);
   // A picture the run placed without alt text is said, never refused (#3967): the author may set it later.
@@ -199,7 +202,7 @@ export function buildChecks(attempt: RunAttempt, diags: Diagnostic[], unchecked:
   return [
     ...attempt.inspections.checks(session.state),
     ...unchecked,
-    blocked ? { status: 'issue', text: blocked.message } : { status: 'pass', text: 'Project structure, links and references are valid.' },
+    blocked ? { status: 'issue', text: blocked.message } : { status: 'pass', text: valid },
     { status: 'pass', text: baseline.size ? 'No new build errors.' : 'All components build without errors.' },
     ...reuse.slice(0, REUSABILITY_CHECKS).map((d): ChatCheck => ({ status: 'issue', text: d.message })),
     ...(reuse.length > REUSABILITY_CHECKS
