@@ -23,6 +23,7 @@ const ENTRY = [
   "import { createRoot } from 'react-dom/client';",
   "import { flushSync } from 'react-dom';",
   `import { ExportModal } from ${renderer('panels/ExportModal')};`,
+  `import { ClientReviewDialog } from ${renderer('panels/ClientReview')};`,
   `import { CommandMenu } from ${renderer('panels/CommandMenu')};`,
   `import { SiteSettingsView } from ${renderer('panels/SiteSettings')};`,
   `import { ShareControl } from ${renderer('panels/SharePopover')};`,
@@ -41,9 +42,9 @@ const ENTRY = [
   'window.__history = (history) => flushSync(() => useStore.setState((s) => ({ snapshot: { ...s.snapshot, history } })));',
   // Site settings, built once the menu opens it, so where a row lands can be read.
   "function Centre() { const on = useStore((s) => s.workspace === 'site'); return on ? h('div', { style: { height: '600px', display: 'flex' } }, h(SiteSettingsView, { shown: true })) : null; }",
-  "function Modals() { const kind = useStore((s) => s.modal?.kind); return kind === 'export' ? h(ExportModal) : kind === 'cmdk' ? h(CommandMenu) : kind === 'help' ? h(HelpReader) : null; }",
-  // The toolbar's Share button, at its compact size, with the popover it opens.
-  "flushSync(() => createRoot(document.getElementById('root')).render(h('div', null, h(ShareControl, { compact: true }), h(Modals), h(Centre))));"
+  "function Modals() { const modal = useStore((s) => s.modal); const kind = modal?.kind; return kind === 'client-review' ? h(ClientReviewDialog, { opening: modal.opening, opener: modal.opener }) : kind === 'export' ? h(ExportModal) : kind === 'cmdk' ? h(CommandMenu) : kind === 'help' ? h(HelpReader) : null; }",
+  // The toolbar's Share button, at its compact size, with the popover it opens, and another control to open the menu from.
+  "flushSync(() => createRoot(document.getElementById('root')).render(h('div', null, h(ShareControl, { compact: true }), h('button', null, 'Elsewhere'), h(Modals), h(Centre))));"
 ].join('\n');
 
 /**
@@ -57,6 +58,7 @@ const BRIDGE = `
   });
   const project = new Proxy({}, { get: (_, key) =>
     key === 'gitRemoteStatus' ? async () => ({ ok: true, remote: null })
+    : key === 'reviewEditions' ? async () => []
     : key === 'gitPublicationAuthor' ? async () => ({ ok: true, saved: null, suggested: {} })
     : any('project.' + String(key)) });
   const help = { list: async () => ({ status: 'ok', sections: [{ ref: 'help:a.one', article: 'a.one', anchor: null, articleTitle: 'First topic', heading: 'First topic', locale: 'en' }] }) };
@@ -420,15 +422,24 @@ describe.skipIf(!browserInstalled)('Command menu search (#1809)', { timeout: 60_
     expect(errors).toEqual([]);
   });
 
-  it('Export opened as usual offers Client review as a row of its own', async () => {
+  it.each(['the command menu', 'Share'])('Client review opened from %s gives focus back to what opened it (#7074)', async (from) => {
     await page.evaluate('window.__reopen()');
-    await page.getByRole('combobox', { name: 'Search pages, sections, content and commands' }).fill('publish or export');
-    await expect
-      .poll(() => page.locator('[role="option"][aria-selected="true"]').textContent())
-      .toContain('Publish or export your website');
-    await page.keyboard.press('Enter');
-    await page.getByRole('tab', { name: 'Export files' }).click();
-    await expect.poll(() => page.locator('.export-client-review').getByRole('button', { name: 'Open Client review' }).count()).toBe(1);
+    await page.keyboard.press('Escape');
+    await page.getByRole('dialog').waitFor({ state: 'detached' });
+    const opener = page.getByRole('button', { name: from === 'Share' ? /Share/ : 'Elsewhere' });
+    if (from === 'Share') {
+      await opener.click();
+      await page.locator('.share-popover').getByRole('tab', { name: 'Client review' }).click();
+      await page.getByRole('button', { name: 'Choose review pages…' }).click();
+    } else {
+      await opener.focus();
+      await pick('Client review');
+    }
+    const dialog = page.getByRole('dialog', { name: 'Client review' });
+    await dialog.waitFor();
+    await page.keyboard.press('Escape');
+    await dialog.waitFor({ state: 'detached' });
+    await expect.poll(() => opener.and(page.locator(':focus')).count()).toBe(1);
     expect(errors).toEqual([]);
   });
 
