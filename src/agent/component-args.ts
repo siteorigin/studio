@@ -11,7 +11,7 @@ export const READ_COMPONENT_ARGS = z.object({
     .min(1)
     .max(MAX_BATCH_COMPONENTS)
     .optional()
-    .describe('Several components at once, up to 8: each contract in one result, unknown IDs reported. Alone: no structure.'),
+    .describe('Several components at once, up to 8: each contract in one result. Alone: no structure.'),
   packId: z
     .string()
     .min(1)
