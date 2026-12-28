@@ -28,6 +28,7 @@ import { RELAY_URL_ENV } from '@shared/live/relay-url';
 import { searchProjectDesigns } from '@catalogue/design-search';
 import { gitRuntime } from '../../git/process';
 import { agentAccess, allowAgents } from '../agent-gateway';
+import { followAgentAccess } from '../../agent-gateway/access';
 import { readTableFile, readFigmaFile, readTokenFile } from '../../text-file';
 import { figma } from '../../figma';
 import { nativeText, nativeLocale } from '../../i18n';
@@ -406,10 +407,10 @@ export function registerAppRequests() {
         rebuildMenu = true;
       }
       if (rebuildMenu) buildMenu();
-      // As the setting is by now, which a later change may have made: only one turned off and not saved stays off here.
+      // As the setting is by now, which a later change may have made.
       if (patch.agentAccess !== undefined || withdraw) {
-        const access = (saved || !withdraw) && aiFeaturesOn && (await loadSettings()).settings.agentAccess;
-        if (!withdraw || access) await allowAgents(access);
+        const wanted = aiFeaturesOn && (await loadSettings()).settings.agentAccess;
+        await followAgentAccess({ withdraw, saved }, wanted, allowAgents);
       }
       // Whether new images are described automatically follows any change to AI Settings (#4269).
       if (patch.ai) refreshAutoAlt();

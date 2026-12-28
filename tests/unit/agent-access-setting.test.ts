@@ -3,6 +3,7 @@ import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { followAgentAccess } from '../../src/main/agent-gateway/access';
 
 const userData = mkdtempSync(join(tmpdir(), 'so-agent-setting-'));
 vi.mock('electron', () => ({ app: { getPath: () => userData, isPackaged: false } }));
@@ -76,5 +77,38 @@ describe('the agent access setting', () => {
     expect(s).toMatchObject({ agentAccess: true, appearance: 'light' });
     const off = await freshSettings(null);
     expect(await off.updateSettings({ agentAccess: 'yes' as unknown as boolean })).toMatchObject({ agentAccess: false });
+  });
+});
+
+describe('the gateway once a change to Settings has ended', () => {
+  /** What the gateway was last told, and the setting as it is held. */
+  const app = (open: boolean, setting: boolean) => {
+    const now = { open, setting };
+    const allow = async (on: boolean) => void (now.open = on);
+    const end = (change: { withdraw: boolean; saved: boolean }) => followAgentAccess(change, now.setting, allow);
+    return { now, allow, end };
+  };
+
+  it('stays closed when turning access on ends after a later request began to withdraw it', async () => {
+    const { now, allow, end } = app(false, true);
+    // The withdrawal cuts agents off first. Its save is still waiting when the earlier request ends.
+    await allow(false);
+    await end({ withdraw: false, saved: true });
+    now.setting = false;
+    await end({ withdraw: true, saved: true });
+    expect(now).toEqual({ open: false, setting: false });
+  });
+
+  it('opens for a saved change and leaves a withdrawal that was not saved closed', async () => {
+    const on = app(false, true);
+    await on.end({ withdraw: false, saved: true });
+    expect(on.now.open).toBe(true);
+    const unsaved = app(false, true);
+    await unsaved.end({ withdraw: true, saved: false });
+    expect(unsaved.now.open).toBe(false);
+    // Access was turned on again while the withdrawal was being saved.
+    const later = app(false, true);
+    await later.end({ withdraw: true, saved: true });
+    expect(later.now.open).toBe(true);
   });
 });
