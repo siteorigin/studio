@@ -280,6 +280,35 @@ describe('the review capture window', () => {
     }
   });
 
+  it('uses the cleared spare promptly at later widths while the previous reset is still busy', async () => {
+    const { take, resets, release, close } = delayedReset((id, first) => id === first);
+    try {
+      const initial = take(390);
+      await vi.advanceTimersByTimeAsync(OPEN_MS / 2 + 250);
+      expect((await initial).ok).toBe(true);
+      const [normal, spare] = resets;
+      expect(spare).toBeDefined();
+      for (const width of [768, 1280, 1440]) {
+        const shot = take(width, true);
+        await vi.advanceTimersByTimeAsync(250);
+        expect(env.windows.at(-1)?.options.width).toBe(width);
+        expect((await shot).ok).toBe(true);
+        expect(env.windows.at(-1)?.options.webPreferences).toMatchObject({ session: { partition: spare } });
+      }
+      expect(resets).toEqual([normal, spare, spare, spare, spare]);
+      release();
+      await vi.advanceTimersByTimeAsync(250);
+      const next = take(960);
+      await vi.advanceTimersByTimeAsync(250);
+      expect((await next).ok).toBe(true);
+      expect(resets).toEqual([normal, spare, spare, spare, spare, normal]);
+      expect(env.windows.map((w) => w.options.width)).toEqual([390, 768, 1280, 1440, 960]);
+      expect(env.windows.every((w) => w.destroyed)).toBe(true);
+    } finally {
+      await close();
+    }
+  });
+
   it('opens no page when every reset stalls and starts no more after disposal', async () => {
     const { take, shooter, resets, release, close } = delayedReset(() => true);
     try {

@@ -42,10 +42,10 @@ export function createReviewShooter(): ReviewShooter {
         return undefined;
       }
     });
-    clearing.set(
-      ses,
-      Promise.all([prior, fresh]).then(() => undefined)
-    );
+    const done = Promise.all([prior, fresh]).then(() => {
+      if (clearing.get(ses) === done) clearing.delete(ses);
+    });
+    clearing.set(ses, done);
     return fresh;
   }
 
@@ -54,7 +54,11 @@ export function createReviewShooter(): ReviewShooter {
   // spare needs its own successful reset and never opens a second window.
   async function firstVisit(slot: number, stopped: () => boolean) {
     const name = PARTITION + '-' + slot;
-    const session = guardedSession(name);
+    const usual = guardedSession(name);
+    // If the previous picture already waited for this reset, start the
+    // next width on its spare. Every visit still needs a fresh reset.
+    const spareSession = () => guardedSession(name + '-spare');
+    const session = clearing.has(usual) ? spareSession() : usual;
     const primary = reset(session);
     let timer: ReturnType<typeof setTimeout> | undefined;
     const pending = new Promise<void>((resolve) => {
@@ -63,7 +67,7 @@ export function createReviewShooter(): ReviewShooter {
     const spare = pending
       .then(async () => {
         if (!stopped()) {
-          const other = guardedSession(name + '-spare');
+          const other = session === usual ? spareSession() : usual;
           if (other !== session) return (await reset(other)) ?? primary;
         }
         return primary;
