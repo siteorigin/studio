@@ -343,7 +343,10 @@ function scopeHost(attempt: RunAttempt) {
     selectionNarrow: () =>
       attempt.authority.kind === 'selection' && (!!attempt.authority.part || attempt.authority.owner.kind === 'component'),
     componentLimited: () => attempt.authority.kind === 'component',
-    pageLimit: () => (attempt.authority.kind === 'page' ? { pageId: attempt.authority.pageId, label: attempt.authority.label } : null),
+    pageLimit: () =>
+      attempt.authority.kind === 'page'
+        ? { pageId: attempt.authority.pageId, label: attempt.authority.label }
+        : (attempt.current?.buildingPage?.finish ?? null),
     entryLimit: () =>
       !ask && attempt.authority.kind === 'entry'
         ? { collectionId: attempt.authority.collectionId, entryId: attempt.authority.entryId, label: attempt.authority.label }

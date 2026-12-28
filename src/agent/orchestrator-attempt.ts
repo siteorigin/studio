@@ -329,6 +329,8 @@ export class RunAttempt {
   readonly requested = new Set<ToolGroup>();
   /** An excerpt-only request stays bound to the article read for this attempt. */
   localExcerpt?: import('./local-excerpt').ExcerptChoice;
+  /** Start a request for a new page with the page builder, even when the model reads an existing page. */
+  localNewPage?: { route?: string };
   /** One precise brand change the local editor may offer after the author grants site scope. */
   localBrand?: import('./local-brand').BrandOffer;
   /** The local editor's isolated check, valid for this component and this request only. */

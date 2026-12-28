@@ -27,7 +27,7 @@ import { updateBriefTool } from './brief-tools';
 import { definitionTarget } from './definition';
 import { recordedEditorContext } from './editor-message';
 import { retrieveExamples } from './examples';
-import { canEditContracts } from './scope';
+import { canEditContracts, pageLabel } from './scope';
 import { updateTasksTool } from './task-tools';
 import {
   COMPONENT_BUILD_GROUPS,
@@ -334,6 +334,45 @@ function withLibraryTools(attempt: RunAttempt, t: RunTools, open: (g: ToolGroup)
     : t;
 }
 
+/** A reference page is never the new page's destination. Use the same
+ * tools in group probes so that section details and page options stay reachable. */
+function newPageTools(attempt: RunAttempt, available: RunTools, open: (g: ToolGroup) => boolean): RunTools | undefined {
+  const { localNewPage, stubsNamed, startState, session } = attempt;
+  if (
+    !localNewPage ||
+    available.mode !== 'site' ||
+    turnSteers(attempt.msg).length ||
+    !available.tools.some((t) => t.name === 'upsert_page_with_sections')
+  )
+    return;
+  // Restore the usual menu after the first write. If the editor asks
+  // the model to finish a new stub, aim the retry at that page alone.
+  const [incomplete] = stubsNamed.size === 1 ? stubsNamed : [];
+  const finish = incomplete && !Object.hasOwn(startState.pages, incomplete) ? session.state.pages[incomplete] : undefined;
+  if (attempt.mutated && !finish) return;
+  const route = finish?.route ?? localNewPage.route;
+  // After one complete reference, let the model use that information.
+  // Page options still open the full reference material when needed.
+  const hasReference = !finish && route && !open('page_options') && latestSectionRead(attempt.items ?? [])?.wholePage;
+  const description = finish
+    ? 'Finish the new page at the given address. Send the missing sections with their text in props.'
+    : hasReference
+      ? 'Create the new page with all sections in order. Put each section’s text in props. For more references request page_options.'
+      : 'Create the new page in one call. Use a new slug and include all sections.';
+  const tools = available.tools
+    .filter(
+      (t) => t.name === 'upsert_page_with_sections' || (ASK_TOOLS.includes(t.name as ToolName) && !(hasReference && t.name === 'read_page'))
+    )
+    .map((t) => {
+      if (t.name !== 'upsert_page_with_sections') return t;
+      const properties = t.parameters.properties as Record<string, unknown>;
+      const parameters = route ? { ...t.parameters, properties: { ...properties, slug: { type: 'string', enum: [route] } } } : t.parameters;
+      return { ...t, brief: description, description, parameters };
+    });
+  const buildingPage = finish ? { route, finish: { pageId: finish.id, label: pageLabel(finish.title) } } : localNewPage;
+  return { ...available, buildingPage, tools };
+}
+
 /** The run's tools with each tool group open as `open` says. */
 function buildTools(attempt: RunAttempt, open: (g: ToolGroup) => boolean): RunTools {
   const {
@@ -462,6 +501,8 @@ function buildTools(attempt: RunAttempt, open: (g: ToolGroup) => boolean): RunTo
       session.state
     )
   );
+  const builder = newPageTools(attempt, available, open);
+  if (builder) return builder;
   // These actions come from read_page, not request_tools. Keep the hint
   // identical in the current menu and in each group probe so read_page stays
   // in the stable prefix when a group opens.
@@ -929,12 +970,11 @@ export function runTools(attempt: RunAttempt): RunTools {
     attempt.recentReadResults.size >= 2
   ) {
     const reads = projectReadWindow(attempt.items, new Map(attempt.recentReadResults), attempt.recentReadResults.size);
-    if (
-      repeatedProjectReads(reads) >= 2 ||
-      repeatsProjectReadCycle(reads, 2) ||
-      (attempt.ad.onDevice && !attempt.teacher && revisitedProjectReads(reads, 2))
-    )
-      actual.repeatedRead = true;
+    const repeated = repeatedProjectReads(reads) >= 2 || repeatsProjectReadCycle(reads, 2);
+    if (repeated || (attempt.ad.onDevice && !attempt.teacher && revisitedProjectReads(reads, 2))) actual.repeatedRead = true;
+    // Pause identical reference lookups for one step while creating a page.
+    // Keep the read available on a wider tour with a different order.
+    if (actual.buildingPage && repeated && last.name === 'read_page') actual.tools = actual.tools.filter((t) => t.name !== 'read_page');
   }
   if (
     attempt.toolCaps.pageEvidence &&
@@ -950,7 +990,11 @@ export function runTools(attempt: RunAttempt): RunTools {
     const { describer: _describer, ...kept } = actual;
     return { ...kept, tools: actual.tools.filter((t) => REBUILD_TOOLS.includes(t.name as ToolName)), rebuild: attempt.rebuild };
   }
-  if ((actual.mode === 'site' || actual.mode === 'page') && actual.tools.some((t) => t.name === 'upsert_page_with_sections')) {
+  if (
+    !actual.buildingPage &&
+    (actual.mode === 'site' || actual.mode === 'page') &&
+    actual.tools.some((t) => t.name === 'upsert_page_with_sections')
+  ) {
     const authority = sectionEditAuthority(attempt);
     if (authority?.kind === 'site') actual.sharedLinks = true;
     const read = sectionRead(attempt);

@@ -1681,12 +1681,13 @@ const PART_OF_PAGE =
 const WHOLE_PAGE =
   /^\s*(?:$|[,:"“”'’()]|(?:for|with|about|called|named|titled|to|that|where|which|and|in|at|on|using|like|so|please|under|inside|too|as well|\p{L}+ing)\b)/iu;
 
-/** Whether a request asks for a page that is not there yet: “Create a Visit page with opening hours”, “add a new page”. */
-export function asksForNewPage(text: string): boolean {
+/** A request for a page that is not there yet. Bind an address only when it follows the page being made. */
+export function requestedNewPage(text: string): { route?: string } | undefined {
   // Each instruction on its own: “Add a hero and keep the rest of the page unchanged” makes no page.
   const clauses = text.split(
     /[.;!?\n]|(?:,\s*(?:and\s+|then\s+)?|\b(?:and|then|but)\s+)(?=(?:(?:then|also|please)\s+)?(?:create|add|make|build|set|start|draft|keep|leave|change|move|remove|delete|update|put|link|write|use|do|don['’]t|hide|show|edit|fix|rename)\b)/iu
   );
+  let result: { route?: string } | undefined;
   for (const clause of clauses)
     for (const m of clause.matchAll(
       /(?<!\b(?:not|never|don['’]t|without)\s+(?:\w+\s+)?)\b(?:create|add|make|build|set\s+up|start|draft)\s+(?:me\s+|us\s+)?(?:an?|another|one)\b([^.;!?\n]{0,60}?)(?<![-\w])page(?![-\w])/giu
@@ -1696,9 +1697,15 @@ export function asksForNewPage(text: string): boolean {
         !/\b(?:the|this|that|its|our|my)\s+$|\b(?:of|with)\s+(?:the|this|our|my)\b/iu.test(m[1]) &&
         WHOLE_PAGE.test(clause.slice(m.index + m[0].length)) &&
         !PART_OF_PAGE.test(clause.slice(m.index + m[0].length))
-      )
-        return true;
-  return false;
+      ) {
+        // A second page in the brief needs a separate address. Look at the
+        // uncut text so a query or a file extension cannot become a slug.
+        if (result) return {};
+        const tail = text.slice(text.indexOf(clause) + m.index + m[0].length);
+        const address = /^\s+(?:at|for)\s+(\/(?!\/)[\p{L}\p{M}\p{N}_%/-]*)(?=$|\s|[,;!)]|\.(?:\s|$))/iu.exec(tail);
+        result = address ? { route: normalizeRoute(address[1]) } : {};
+      }
+  return result;
 }
 
 /**

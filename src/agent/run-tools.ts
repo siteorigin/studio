@@ -106,6 +106,8 @@ export interface RunTools {
   tools: ToolDefinition[];
   /** One local first read with no arguments left to choose. */
   initialPageRead?: { pageId: string; nodeId?: string };
+  /** A new on-device page. A completeness retry may finish just the page it created. */
+  buildingPage?: { route?: string; finish?: { pageId: string; label: string } };
   /** One complete, narrowly requested change to the selection. */
   selectionFocus?: SelectionFocus;
   /** A first draft solely from the author’s facts about this page. */

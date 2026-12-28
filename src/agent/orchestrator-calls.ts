@@ -4,6 +4,7 @@ import { contentModeOn } from '@pipeline/content-mode';
 import type { ChatActivity, EditorOpening } from '@shared/api';
 import { openingInSite } from '@shared/editor-opening';
 import { MEASURE_AT_ONCE } from '@shared/measuring-frame';
+import { newPageAddressProblem } from '@shared/translation-copy';
 import type { ProjectState } from '@shared/types';
 import { activityLabel } from './activity-label';
 import { savedBrand } from './local-brand';
@@ -420,6 +421,15 @@ function refusedByOffer(attempt: RunAttempt, batch: CallBatch, asked: AskedCall,
     return attempt.localExcerpt.intent === 'custom'
       ? 'Nothing was applied. Send only collectionId, entryId and excerpt.'
       : 'Nothing was applied. Send one call with just collectionId, entryId and an exact excerpt from the choices.';
+  if (offered && call.name === 'upsert_page_with_sections' && attempt.current.buildingPage && !attempt.current.buildingPage.finish) {
+    const { route } = attempt.current.buildingPage;
+    const state = readState(attempt);
+    const [page] = upsertCreatesIn(args, state);
+    if (!page?.route || (route && page.route !== route) || newPageAddressProblem(state, page.route))
+      return route
+        ? `Nothing was applied. Create a new page at ${route}. If that address is taken, ask the author which address to use.`
+        : 'Nothing was applied. Use a new slug for this page. If the requested address is taken, ask the author which address to use.';
+  }
   if (offered && call.name === 'update_site_brand') return brandOutside(attempt.current.localBrand, args);
   // A component the update tool does not offer this run is refused, even from a model that ignored its choices.
   const outside =

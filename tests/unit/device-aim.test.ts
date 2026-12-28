@@ -8,7 +8,7 @@ import { createStarterState } from '@catalogue/starters';
 import { manualRoute } from '@agent/device-recovery';
 import { localReviewDetails } from '@agent/local-review';
 import { repeatedStyleWrites } from '@agent/read-guard';
-import { asksForNewPage } from '@agent/scope';
+import { requestedNewPage } from '@agent/scope';
 import type { CanonicalItem } from '@agent/types';
 import { ownVisibility } from '@shared/layers';
 import type { EditOperation } from '@shared/ops';
@@ -192,8 +192,17 @@ describe('a new page asked for from one page', () => {
     'Please add a new page for events',
     'make me a landing page',
     'Add a button to the header and create a Visit page',
-    'Create an About the Studio page'
-  ])('is heard in: %s', (t) => expect(asksForNewPage(t)).toBe(true));
+    'Create an About the Studio page',
+    'Create a page at /events/ and add a page at /visits/.',
+    'Add a page at /assets/tour.jpg',
+    'Add a page at /events?when=now',
+    'Add a page at //print.example/tours/'
+  ])('leaves the destination open in: %s', (t) => expect(requestedNewPage(t)).toEqual({}));
+  it.each([
+    ['Build a Visits page at /garden/visits.', '/garden/visits/'],
+    ['Make a page for /bäckerei/ with a menu.', '/backerei/'],
+    ['Create a page at /授業/ and link to /contact/.', '/授業/']
+  ])('uses the new address in: %s', (text, route) => expect(requestedNewPage(text)).toEqual({ route }));
   it.each([
     'Add a button to the contact page',
     'Add a page title',
@@ -203,7 +212,7 @@ describe('a new page asked for from one page', () => {
     'Add a page banner above the introduction',
     'Add a hero and keep the rest of the page unchanged',
     'Add a photo, then update the page title'
-  ])('is not heard in: %s', (t) => expect(asksForNewPage(t)).toBe(false));
+  ])('is not heard in: %s', (t) => expect(requestedNewPage(t)).toBeUndefined());
 });
 
 describe('a run that only repeats itself', () => {
@@ -432,5 +441,237 @@ describe('an index open in Pages', () => {
     expect(told).toContain('currentCollectionPage');
     expect(told).toContain('update_archive_seo writes its search title');
     expect(session.state.collections.posts.settings.description).toBe(description);
+  });
+});
+
+describe('building a new page on this computer', () => {
+  const create = (slug: string) => ({
+    name: 'upsert_page_with_sections',
+    args: {
+      slug,
+      title: 'Visits',
+      sections: [
+        { componentId: 'hero.centered', props: { heading: 'Saturday visits' } },
+        { componentId: 'content.text', props: { heading: 'Times', body: 'Our garden opens at noon on Saturdays.' } }
+      ]
+    }
+  });
+
+  it('keeps the address the author gave, including after a reference lookup', async () => {
+    const session = await deviceProject(start());
+    const before = session.state;
+    const run = await deviceRun(session, 'Create a Visits page at /garden/visits/ with opening hours.', {}, [
+      [{ name: 'read_page', args: { pageId: before.site.homePageId } }],
+      [create('visits')],
+      [create('garden/visits')],
+      { say: 'Visits is ready.' }
+    ]);
+    const schema = (i: number) => run.inputs[i].tools.find((t) => t.function.name === 'upsert_page_with_sections')?.function.parameters;
+    for (const i of [0, 1, 2]) expect(schema(i)).toMatchObject({ properties: { slug: { enum: ['/garden/visits/'] } } });
+    expect(run.result.status).toBe('completed');
+    const added = Object.values(session.state.pages).filter((p) => !Object.hasOwn(before.pages, p.id));
+    expect(added.map((p) => p.route)).toEqual(['/garden/visits/']);
+    await run.undo();
+    expect(session.state).toEqual(before);
+  });
+
+  it.each(['/about/', '/', '/api/', '/events/bad_slug/'])(
+    'keeps a new page at an unavailable address %s for the author to resolve',
+    async (route) => {
+      const session = await deviceProject(start());
+      const before = session.state;
+      const run = await deviceRun(session, `Add a Visits page at ${route}.`, {}, [
+        [create('about')],
+        [create('visits')],
+        { say: 'I made a Visits page.' }
+      ]);
+      expect(run.result.status).toBe('no-changes');
+      expect(run.result.summary).toContain(route);
+      expect(run.inputs).toHaveLength(0);
+      expect(session.state).toEqual(before);
+    }
+  );
+
+  it.each([
+    'Create a Visits page with a link to the page at /contact/.',
+    'Create a page with the heading “Find the page at /news/”.',
+    'Add a Visits page using the image at /garden.jpg.',
+    'Create a Visits page. Link to the page at /garden/.',
+    'Add a page about the website at https://studio.example/visits/.'
+  ])('keeps the destination open when given a reference, %s', async (prompt) => {
+    const session = await deviceProject(start());
+    const run = await deviceRun(session, prompt, {}, [[create('visits')], { say: 'Visits is ready.' }]);
+    expect(run.result.status).toBe('completed');
+    expect(Object.values(session.state.pages).some((p) => p.route === '/visits/')).toBe(true);
+  });
+
+  it('keeps an old address working even when the model picks the slug', async () => {
+    const session = await deviceProject(applyOperations(start(), [{ type: 'redirect.add', from: '/garden/', to: '/about/' }]).state);
+    const before = session.state;
+    const run = await deviceRun(session, 'Create a page about garden visits.', {}, [[create('garden')], { say: 'Visits is ready.' }]);
+    expect(run.result.status).toBe('no-changes');
+    expect(session.state).toEqual(before);
+  });
+
+  it('can get more references from page options while building at an explicit address', async () => {
+    const session = await deviceProject(start());
+    const before = session.state;
+    const pageId = before.site.homePageId;
+    const run = await deviceRun(session, 'Create a page at /garden/visits/ styled like home.', {}, [
+      [{ name: 'read_page', args: { pageId } }],
+      [{ name: 'request_tools', args: { groups: ['page_options'] } }],
+      [{ name: 'read_page', args: { pageId, nodeId: before.pages[pageId].rootIds[1] } }],
+      [create('garden/visits')],
+      { say: 'The visits page is ready.' }
+    ]);
+    expect(names(run.inputs[0])).toContain('read_page');
+    expect(names(run.inputs[1])).not.toContain('read_page');
+    expect(names(run.inputs[1])).toContain('upsert_page_with_sections');
+    expect(names(run.inputs[1])).toContain('request_tools');
+    expect(names(run.inputs[2])).toContain('read_page');
+    expect(run.result.status).toBe('completed');
+    for (const [id, p] of Object.entries(before.pages)) expect(session.state.pages[id]).toEqual(p);
+  });
+
+  it('finishes the new page after an incomplete first pass without changing an existing one', async () => {
+    const session = await deviceProject(start());
+    const before = session.state;
+    const first = create('visits');
+    first.args.sections = first.args.sections.slice(0, 1);
+    const run = await deviceRun(session, 'Build a Visits page with opening hours.', {}, [
+      [first],
+      { say: 'The page is ready.' },
+      [{ name: 'read_page', args: { pageId: before.site.homePageId } }],
+      [create('about')],
+      [create('visits')],
+      { say: 'The page and the times are ready.' }
+    ]);
+    for (const [id, p] of Object.entries(before.pages)) expect(session.state.pages[id]).toEqual(p);
+    expect(names(run.inputs[3])).not.toContain('add_section');
+    expect(names(run.inputs[3])).toContain('upsert_page_with_sections');
+    expect(Object.values(session.state.pages).find((p) => p.route === '/visits/')?.rootIds).toHaveLength(2);
+    expect(run.result.status).toBe('completed');
+    await run.undo();
+    expect(session.state).toEqual(before);
+  });
+
+  it('reads an existing page as a reference without turning it into the destination', async () => {
+    const session = await deviceProject(start());
+    const before = session.state;
+    const pageId = before.site.homePageId;
+    const run = await deviceRun(session, 'Create a Visits page with our opening hours.', {}, [
+      [{ name: 'read_page', args: { pageId } }],
+      [create('visits')],
+      { say: 'Added Visits.' }
+    ]);
+    expect(names(run.inputs[1])).not.toContain('add_section');
+    expect(names(run.inputs[1])).not.toContain('edit_section');
+    expect(names(run.inputs[1])).toContain('upsert_page_with_sections');
+    expect(run.result.status).toBe('completed');
+    expect(Object.values(session.state.pages).find((p) => p.route === '/visits/')?.title).toBe('Visits');
+    for (const [id, page] of Object.entries(before.pages)) expect(session.state.pages[id]).toEqual(page);
+    await run.undo();
+    expect(session.state).toEqual(before);
+  });
+
+  it('keeps page options available after the author grants site access and can retry with a free address', async () => {
+    const session = await deviceProject(start());
+    const before = session.state;
+    const requested = create('visits');
+    const run = await deviceRun(
+      session,
+      'Add a Visits page and link it in the header.',
+      { scope: 'page' },
+      [
+        [{ name: 'request_tools', args: { groups: ['page_options'] } }],
+        [create('about')],
+        [{ ...requested, args: { ...requested.args, addToHeaderNav: true } }],
+        { say: 'Added Visits to the menu.' }
+      ],
+      { answer: (choices) => choices[0] }
+    );
+    expect(run.questions[0].text).toContain('Creating a page needs access beyond');
+    expect(run.result.status).toBe('completed');
+    const page = Object.values(session.state.pages).find((p) => p.route === '/visits/');
+    expect(page).toBeDefined();
+    const { header } = session.state.site.shell;
+    const links = (header.nodes[header.rootIds[0]] as InstanceNode).props.links;
+    expect(links).toEqual(
+      expect.arrayContaining([expect.objectContaining({ link: expect.objectContaining({ type: 'page', target: page!.id }) })])
+    );
+    for (const [id, p] of Object.entries(before.pages)) expect(session.state.pages[id]).toEqual(p);
+    await run.undo();
+    expect(session.state).toEqual(before);
+  });
+
+  it('does not announce a page the model never built', async () => {
+    const session = await deviceProject(start());
+    const before = session.state;
+    const run = await deviceRun(session, 'Create a Visits page.', {}, [{ say: 'I added a new Visits page.' }]);
+    expect(run.result.status).toBe('no-changes');
+    expect(run.message.text).not.toContain('I added a new Visits page');
+    expect(session.state).toEqual(before);
+  });
+
+  it('still offers insertion on an existing page when the author asks for a section', async () => {
+    const session = await deviceProject(start());
+    const pageId = session.state.site.homePageId;
+    const run = await deviceRun(session, 'Add an opening hours section to the home page.', {}, [
+      [{ name: 'read_page', args: { pageId } }],
+      { say: 'Which hours should I use?' }
+    ]);
+    expect(names(run.inputs[1])).toContain('add_section');
+  });
+
+  it('does not keep the new-page form after the author changes the request', async () => {
+    const session = await deviceProject(start());
+    const before = session.state;
+    const pageId = before.site.homePageId;
+    const run = await deviceRun(
+      session,
+      'Create a Visits page.',
+      {},
+      [[{ name: 'read_project', args: {} }], [{ name: 'read_page', args: { pageId } }], { say: 'Which hours should I use?' }],
+      {
+        onStep: (i, orch, id) => {
+          if (i === 0) expect(orch.steer(id, 'Add the opening hours to Home instead.').ok).toBe(true);
+        }
+      }
+    );
+    expect(names(run.inputs[2])).toContain('add_section');
+    expect(session.state).toEqual(before);
+  });
+
+  it.each([{ indices: [0, 0] }, { indices: [0, 1, 0, 1] }])(
+    'breaks a repeated reference lookup before creating a page, $indices',
+    async ({ indices }) => {
+      const session = await deviceProject(start());
+      const before = session.state;
+      const pageId = before.site.homePageId;
+      const lookup = (i: number) => [{ name: 'read_page', args: { pageId, nodeId: before.pages[pageId].rootIds[i] } }];
+      const run = await deviceRun(session, 'Build a Visits page.', {}, [
+        [{ name: 'read_page', args: { pageId } }],
+        ...indices.map(lookup),
+        [create('visits')],
+        { say: 'Visits is ready.' }
+      ]);
+      const turn = indices.length + 1;
+      expect(names(run.inputs[turn - 1])).toContain('read_page');
+      expect(names(run.inputs[turn])).not.toContain('read_page');
+      expect(names(run.inputs[turn])).toContain('upsert_page_with_sections');
+      expect(names(run.inputs[turn + 1])).toContain('read_page');
+      expect(run.result.status).toBe('completed');
+      expect(Object.values(session.state.pages).find((p) => p.route === '/visits/')?.rootIds).toHaveLength(2);
+      for (const [id, page] of Object.entries(before.pages)) expect(session.state.pages[id]).toEqual(page);
+    }
+  );
+
+  it.each(['home', '/', 'about', '/about/'])('will not turn a request for a new page into an update at %s', async (slug) => {
+    const session = await deviceProject(start());
+    const before = session.state;
+    const run = await deviceRun(session, 'Add a new Visits page.', {}, [[create(slug)], { say: 'Added Visits.' }]);
+    expect(session.state).toEqual(before);
+    expect(run.result.status).toBe('no-changes');
+    expect(run.result.summary).not.toContain('Added Visits');
   });
 });

@@ -8,12 +8,13 @@ import { type ArchiveTerm, linkableIndexes } from '@shared/archives';
 import { entryLabel, postEntryNoun } from '@shared/collections';
 import { refExists } from '@shared/model';
 import { rebuildRefusal } from '@engine/theme-rebuild';
+import { newPageAddressProblem } from '@shared/translation-copy';
 import { turnModelTexts } from '@shared/turn-model';
 import type { GraphNode, ProjectState } from '@shared/types';
 import { modelInfo } from './models';
 import {
   type Authority,
-  asksForNewPage,
+  requestedNewPage,
   liveEntry,
   liveLayout,
   pickedItemText,
@@ -31,6 +32,7 @@ import { localExcerpt } from './local-excerpt';
 import { localBrand } from './local-brand';
 import { quotedItem } from './local-items';
 import { selectedItemReply } from './selected-item';
+import { asksForPagePerItem } from './tool-requests';
 import { withoutQuotedText } from './quoted-text';
 import { setUpAttempt } from './orchestrator-setup';
 import { endBeforeWork, endUnusedRun, finish } from './orchestrator-ending';
@@ -407,14 +409,13 @@ async function prepareLocalScope(attempt: RunAttempt) {
     ) &&
     /\b(?:palette|brand|accent)\b/i.test(words) &&
     /\bcolou?rs?\b|#[\da-f]{6}\b/i.test(words);
-  const brand =
+  const standalone =
     !contentModeOn(session.state) &&
     !attempt.run.learn &&
     !turnSteers(attempt.msg).length &&
     !attempt.userMsg.context?.mentions?.length &&
-    !attempt.userMsg.images?.length
-      ? localBrand(gateText)
-      : undefined;
+    !attempt.userMsg.images?.length;
+  const brand = standalone ? localBrand(gateText) : undefined;
   const details = brand && brand !== 'general' ? brand : undefined;
   // Whether the author has already let this run reach the whole site.
   let allowed = false;
@@ -458,7 +459,8 @@ async function prepareLocalScope(attempt: RunAttempt) {
     } else if (details) attempt.localBrand = { values: details.values };
   } else if (authority.kind === 'site' && brand) attempt.requested.add('brand');
   // No tool of a page's own makes another page: without this the model looks for one until it is stopped.
-  if (authority.kind === 'page' && !allowed && !contentModeOn(session.state) && asksForNewPage(words)) {
+  const newPage = !contentModeOn(session.state) && requestedNewPage(words);
+  if (authority.kind === 'page' && !allowed && newPage) {
     const here = Object.hasOwn(session.state.pages, authority.pageId) ? session.state.pages[authority.pageId].title : '';
     await askUser(attempt, `Creating a page needs access beyond ${here ? `the “${here}” page` : 'this page'}. Allow it?`, [], true);
     if (attempt.work.aborted) return true;
@@ -466,6 +468,27 @@ async function prepareLocalScope(attempt: RunAttempt) {
       await endUnusedRun(attempt, 'no-changes', 'No page was created. Add one yourself in Pages, or choose Whole site and ask again.');
       return false;
     }
+  }
+  if (
+    newPage &&
+    standalone &&
+    attempt.authority.kind === 'site' &&
+    !attempt.howToAsked &&
+    !brand &&
+    !palette &&
+    !attempt.removalTarget &&
+    !asksForPagePerItem(words)
+  ) {
+    const { route } = newPage;
+    if (route) {
+      const problem = newPageAddressProblem(session.state, route);
+      if (problem) {
+        const lead = problem.includes(route) ? 'No page was created.' : `No page was created at ${route}.`;
+        await endUnusedRun(attempt, 'no-changes', `${lead} ${problem}`);
+        return false;
+      }
+    }
+    attempt.localNewPage = newPage;
   }
   if (
     authority.kind === 'selection' &&
