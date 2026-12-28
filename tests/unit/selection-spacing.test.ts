@@ -3,7 +3,8 @@ import { createStarterState } from '@catalogue/starters';
 import { runSelectionTool, type SelectionTarget } from '@agent/selection';
 import { savedSelection } from '@agent/selection-focus';
 import type { ToolHost } from '@agent/tool-host';
-import { selectionSpacing, spacingStep, spacingQuestion, spacingAnswer } from '@agent/selection-spacing';
+import type { EditOperation } from '@shared/ops';
+import { selectionSpacing, spacingStep, spacingQuestion, spacingAnswer, spacingProblem } from '@agent/selection-spacing';
 import type { InstanceNode, ResponsiveStyles } from '@shared/types';
 
 function site(styles?: ResponsiveStyles) {
@@ -24,12 +25,17 @@ describe('questions about section spacing', () => {
     ['How much padding does this section have on both sides on a tablet?', 'horizontal', 834],
     ['How much top and bottom padding is there on desktop?', 'vertical', 1280],
     ['Why is there so much whitespace on the sides of this section on desktop?', 'horizontal', 1280],
+    ['On mobile, how much vertical padding is this section using right now? No changes please.', 'vertical', 390],
+    ['On tablets, what is the horizontal padding? No edits.', 'horizontal', 834],
     ['How much vertical padding does this section have on mobile? Leave it unchanged.', 'vertical', 390]
   ] as const)('identifies a single axis and width for %s', (text, axis, width) => {
     expect(spacingQuestion(text)).toEqual({ axis, width });
   });
   it.each([
     'How much space does this section have on phones?',
+    'On phones, how much space is there above and below this section on tablets?',
+    'On a phone, how much space is above this section? No changes please.',
+    'On mobile, what is the horizontal padding? Can you remove it?',
     'What is causing all the space above and below this section on mobile? Also change the title.',
     'How much vertical padding does this button have on mobile?',
     'What is the horizontal padding on tablets and desktop?',
@@ -79,6 +85,24 @@ describe('questions about section spacing', () => {
 describe('one responsive spacing edit', () => {
   it.each([
     ['Tighten the vertical padding on phones.', 'phone', 'paddingBlock', 'smaller'],
+    ['For the phone version of this section I need 20px of padding at the top and bottom.', 'phone', 'paddingBlock', '20px'],
+    ['Give this section a top margin of 2rem on tablets only.', 'tablet', 'marginBlockStart', '2rem'],
+    [
+      'Could we tighten up the horizontal padding on phones? Please keep the other screens as they are.',
+      'phone',
+      'paddingInline',
+      'smaller'
+    ],
+    ['Mobile only, decrease this section’s vertical padding a little.', 'phone', 'paddingBlock', 'smaller'],
+    ['The side padding feels cramped. Please increase it on tablets.', 'tablet', 'paddingInline', 'larger'],
+    ['On phones, use 1.125rem for the horizontal padding of the entire section.', 'phone', 'paddingInline', '1.125rem'],
+    ['No bottom margin on mobile please.', 'phone', 'marginBlockEnd', '0px'],
+    ['Phone view: this whole section should have 14px padding on the left and right.', 'phone', 'paddingInline', '14px'],
+    ['Can you add some more vertical padding to this section on every screen?', 'base', 'paddingBlock', 'larger'],
+    ['On a tablet, 38px of vertical padding would be perfect.', 'tablet', 'paddingBlock', '38px'],
+    ['Tablet only, change the bottom margin of this section to 14px.', 'tablet', 'marginBlockEnd', '14px'],
+    ['I want this section to have 16px side padding on phones.', 'phone', 'paddingInline', '16px'],
+    ['On mobile, reduce the top and bottom padding slightly.', 'phone', 'paddingBlock', 'smaller'],
     ['Please give this section a little more breathing room above and below on tablets.', 'tablet', 'paddingBlock', 'larger'],
     ['Put a 13px margin above this section on phones.', 'phone', 'marginBlockStart', '13px'],
     ['Put a 1rem margin below the section on tablets.', 'tablet', 'marginBlockEnd', '1rem'],
@@ -153,6 +177,19 @@ describe('one responsive spacing edit', () => {
     'Trim the vertical padding at all sizes. Keep desktop unchanged.',
     'On tablets reduce horizontal padding. Keep larger screens and the cards the same.',
     'Increase the inside gap on phones, please.',
+    'For the phone version of this section I need 20px of padding at the top and bottom of the title.',
+    'The top and bottom padding feels cramped. Check it on tablets.',
+    'No bottom margin on mobile unless this section has an image.',
+    'Phone view: this whole section should have 14px of padding on the left and right of the list.',
+    'Could we tighten the horizontal padding on phones or add a border?',
+    'I want this section to have 16px more side padding on phones.',
+    'Add 4px to the vertical padding on every screen.',
+    'On mobile, reduce the top and bottom padding slightly, to 1rem.',
+    'No horizontal padding on phones. Please preserve the bottom margin.',
+    'No bottom margin on mobile. Use 20px on tablets.',
+    'The margin is 1rem. No bottom margin on desktop.',
+    'Phone view: this whole section should have 14px RAM.',
+    'On every screen use 2rem of side padding. Keep other screens unchanged.',
     'Reduce side padding on phones without changing phones.',
     'Reduce side padding on every screen size without changing desktop.',
     'Phones only: give the top margin of the photo 12px.',
@@ -259,8 +296,84 @@ function editor(text = 'Reduce vertical padding on phones.') {
   } as unknown as ToolHost;
   const run = (patch: Record<string, unknown> = {}) =>
     runSelectionTool('set_selected_style', { scope: focus.scope, property: focus.property, value: focus.value, ...patch }, host, 'one');
-  return { node, control, inspectLayout, apply, report, run };
+  return { host, target, node, control, inspectLayout, apply, report, run };
 }
+describe('the operation proposed from the general menu', () => {
+  function proposal() {
+    const { host, target, control, report, inspectLayout } = editor();
+    const main = {
+      type: 'node.setStyle',
+      owner: target.owner,
+      nodeId: target.nodeId,
+      scope: 'phone',
+      property: 'paddingBlock',
+      value: '24px'
+    } as const;
+    const issue = (text: string, ops: EditOperation[]) => spacingProblem(host, target, text, ops, 7);
+    return { main, control, report, inspectLayout, issue };
+  }
+  const exact = "I'd like the vertical padding of this section to be 24px on phones.";
+  const less = "I'd prefer less vertical padding for this section on mobile.";
+  it('permits a matching pair of side edits but rejects omissions, mismatched values and extra edits', async () => {
+    const { main, issue } = proposal();
+    const start = { ...main, property: 'paddingBlockStart' };
+    const end = { ...main, property: 'paddingBlockEnd' };
+    for (const ops of [
+      [start],
+      [end],
+      [start, start],
+      [start, { ...end, value: '21px' }],
+      [main, { ...main, property: 'color', value: 'red' }],
+      [{ ...main, itemId: 'other' }],
+      [{ ...main, nodeId: 'other' }],
+      [{ ...main, state: 'hover' as const }]
+    ])
+      expect(await issue(exact, ops)).toContain('paddingBlock');
+    for (const ops of [[main], [start, end], [end, start]]) expect(await issue(exact, ops)).toBeUndefined();
+  });
+  it('uses a theme token for both sides and rejects non-positive values, mixed directions and unknown units', async () => {
+    const { main, issue, inspectLayout, report } = proposal();
+    inspectLayout.mockImplementation(async (_, width) => {
+      const r = report(width);
+      if (width === 767) {
+        const sides = r.targets[0].elements[0].computed;
+        sides.paddingBlockStart = sides.paddingBlockEnd = '30px';
+      }
+      return r;
+    });
+    expect(await issue(less, [{ ...main, value: { token: 'space.lg' } }])).toBeUndefined();
+    for (const amount of ['0', '0px', '-1px', '1em', '30px', '44px', '50%', { token: 'space.2xl' }, null])
+      expect(await issue(less, [{ ...main, value: amount }])).toContain('stay positive');
+  });
+  it.each(['stale', 'changed', 'missing', 'asymmetry'] as const)('checks the measurement before accepting the edit, %s', async (why) => {
+    const { main, control, issue, inspectLayout, report } = proposal();
+    inspectLayout.mockImplementation(async (_, width) => {
+      if (why === 'stale') control.revision++;
+      if (why === 'changed') control.target = { ...control.target, partId: 'heading' };
+      if (why === 'missing') return { error: 'Missing preview' };
+      const r = report(width);
+      if (why === 'asymmetry') r.targets[0].elements[0].computed.paddingBlockEnd = '48px';
+      return r;
+    });
+    expect(await issue(less, [main])).toContain('stay positive');
+  });
+  it.each([
+    "I'd like 12px more vertical padding on this section on phones.",
+    "I'd like more vertical padding on this section and a dark background on phones.",
+    'Change the top margin of the button in this section to 1rem on phones.',
+    'Set the label to “No horizontal padding on phones”.',
+    'Increase vertical padding on phones and reduce horizontal padding on desktop.',
+    'Increase vertical padding on tablets. Leave tablets the same.',
+    "I'd like to reduce the side padding of this section by 12px on phones.",
+    'Leave the vertical padding of this section at 18px on phones.',
+    'Remove the 12px top margin from the caption in this section on phones.'
+  ])('does not assume the general menu request is for a single section style, %s', async (text) => {
+    const { main, issue, inspectLayout } = proposal();
+    expect(await issue(text, [{ ...main, property: 'fontSize' }])).toBeUndefined();
+    expect(inspectLayout).not.toHaveBeenCalled();
+  });
+});
+
 describe('verified section spacing', () => {
   it.each([
     { partId: 'root' },

@@ -685,6 +685,88 @@ describe('SiteOrigin Studio’s own model loader', () => {
     return { session, id, send };
   }
 
+  it.each([
+    { partId: 'heading', value: '26px' },
+    { scope: 'tablet', value: '26px' },
+    { property: 'paddingInline', value: '26px' },
+    { value: '16px' },
+    { value: '2rem' }
+  ])('checks a section spacing edit from the ordinary menu before saving, %o', async (patch) => {
+    const { session, id, send } = await offlineEditor('local-2b', false, false, true, true);
+    const before = structuredClone(session.state);
+    const nodeId = before.pages[id].rootIds[0];
+    const owner = { kind: 'page' as const, id };
+    const selection = { owner, nodeId, instancePath: [] };
+    const valid = { property: 'paddingBlock', scope: 'phone', value: '26px' };
+    const turn = await send(
+      "For phones, I'd like the vertical padding of this section at 26px.",
+      { scope: 'selection', selection, selectionLabel: 'Hero' },
+      [
+        { id: 'no', name: 'set_selected_style', args: { ...valid, ...patch } },
+        { id: 'right', name: 'set_selected_style', args: valid }
+      ]
+    );
+    try {
+      const tool = turn.bodies[0].tools.find((t) => t.function.name === 'set_selected_style')!;
+      expect(tool.function.description).toContain('paddingInline');
+      expect(tool.function.description).toContain('marginBlockEnd');
+      expect(tool.function.parameters).toMatchObject({ properties: { partId: { enum: expect.arrayContaining(['heading']) } } });
+      expect(JSON.stringify(turn.bodies[1].messages)).toContain('Nothing was saved');
+      expect(session.revision).toBe(1);
+      expect(session.state).toEqual(
+        applyOperations(before, [
+          { type: 'node.setStyle', owner, nodeId, partId: 'root', scope: 'phone', property: 'paddingBlock', value: '26px' }
+        ]).state
+      );
+      await turn.undo();
+      expect(session.state).toEqual(before);
+    } finally {
+      await turn.close();
+    }
+  });
+
+  it.each([
+    ['a little more', '20px', '80px'],
+    ['a little less', '0px', '18px'],
+    ['more', '70px', '86px']
+  ])('checks the direction of an unassisted %s request against all readings', async (direction, wrong, right) => {
+    const inspectLayout = vi.fn(async (_pageId: string, width: number) => {
+      const px = width === 767 ? '79px' : '63px';
+      return {
+        viewportWidth: width,
+        targets: [{ elements: [{ visible: true, computed: { paddingBlockStart: px, paddingBlockEnd: px, writingMode: 'horizontal-tb' } }] }]
+      };
+    });
+    const { session, id, send } = await offlineEditor('local-2b', false, false, true, true, { inspectLayout });
+    const before = structuredClone(session.state);
+    const nodeId = before.pages[id].rootIds[0];
+    const owner = { kind: 'page' as const, id };
+    const selection = { owner, nodeId, instancePath: [] };
+    const change = (id: string, value: string) => ({
+      id,
+      name: 'set_selected_style',
+      args: { scope: 'phone', property: 'paddingBlock', value }
+    });
+    const turn = await send(
+      "For phones, I'd like " + direction + ' vertical padding on this section.',
+      { scope: 'selection', selection, selectionLabel: 'Hero' },
+      [change('no', wrong), change('right', right)]
+    );
+    try {
+      expect(JSON.stringify(turn.bodies[1].messages)).toContain('Nothing was saved');
+      expect(session.revision).toBe(1);
+      expect(session.state).toEqual(
+        applyOperations(before, [
+          { type: 'node.setStyle', owner, nodeId, partId: 'root', scope: 'phone', property: 'paddingBlock', value: right }
+        ]).state
+      );
+      await turn.undo();
+      expect(session.state).toEqual(before);
+    } finally {
+      await turn.close();
+    }
+  });
+
   it.each(['local-2b', 'local-4b'] as const)('measures the selected section before stepping its phone padding with %s', async (student) => {
     const inspectLayout = vi.fn(async (_pageId: string, width: number, _opts?: InspectLayoutOptions) => ({
       viewportWidth: width,

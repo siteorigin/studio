@@ -2,6 +2,8 @@
  * model would remove, even when it rewrites a list or page instead of calling
  * edit_section. Also check unexpected link destinations, moves, number-only
  * replacements and quoted paragraphs that would be split into a heading and body. */
+import { turnSteers } from '@shared/api';
+import { spacingProblem } from './selection-spacing';
 import { applyOperations } from '@pipeline/apply';
 import { linkableIndexes } from '@shared/archives';
 import { maskCode } from '@shared/chat-mentions';
@@ -601,6 +603,19 @@ export async function approveLocalChanges(attempt: RunAttempt, operations: EditO
   let review;
   try {
     const request = maskCode(attempt.userMsg.text);
+    if (
+      attempt.ad.onDevice &&
+      !attempt.teacher &&
+      !attempt.delegation &&
+      attempt.authority.kind === 'selection' &&
+      !attempt.authority.others?.length &&
+      attempt.selected &&
+      !turnSteers(attempt.msg).length &&
+      attempt.current?.selectionFocus?.name !== 'set_selected_style'
+    ) {
+      const issue = await spacingProblem(attempt.host, attempt.selected, attempt.userMsg.text, operations, revision);
+      if (issue) return refused(attempt, 'INVALID_ARGUMENT', 'Nothing was saved. ' + issue, true);
+    }
     if (incompletePrices(operations, request))
       return refused(
         attempt,

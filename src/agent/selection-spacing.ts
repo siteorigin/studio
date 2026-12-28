@@ -12,9 +12,10 @@ import { cascadeStyles, followToken, SPACING_PAIRS, VIEWPORT_PRESETS } from '@sh
 import { placementLayers } from '@shared/variants';
 import { SCREEN_BREAKPOINTS, scopeForWidth } from '@shared/responsive-scopes';
 import type { ProjectState, StyleValue } from '@shared/types';
+import { answerOnly } from './quoted-text';
 import type { SelectionTarget } from './selection';
-
-type Scope = 'phone' | 'tablet' | 'base';
+import type { EditOperation } from '@shared/ops';
+import { requestFor, sectionConstraint, type Scope } from './spacing-request';
 type Property = 'paddingBlock' | 'paddingInline' | 'marginBlockStart' | 'marginBlockEnd';
 export type SpacingFocus = {
   name: 'set_selected_style';
@@ -26,96 +27,6 @@ export type SpacingFocus = {
   /** "Space above and below" can come from a gap or a margin instead. */
   checkGaps?: true;
 };
-
-// Keep a promise to leave other screens alone only if it names screens
-// outside the requested scope. Never drop a second edit or a contradiction.
-function preserves(scope: Scope, phrase: string) {
-  if (scope === 'base') return false;
-  if (phrase === 'larger screens') return true;
-  return phrase.split(' and ').every((s) => s === 'desktop' || (scope === 'tablet' ? /^(?:mobile|phones?)$/ : /^tablets?$/).test(s));
-}
-
-function scopedRequest(text: string) {
-  if (text.length > 320 || !/^[a-z\d.,:?’' \t-]+$/i.test(text)) return;
-  const original = text.trim().toLowerCase().replace(/\s+/g, ' ').replace(/\.$/, '');
-  const keep = /[?.] (?:leave|keep) (.+) (?:alone|unchanged|the same|as is)$/.exec(original);
-  const except = / without changing (.+)$/.exec(original);
-  const scopes = new Set<Scope>();
-  const command = original
-    .slice(0, keep ? keep.index + 1 : except?.index)
-    .replace(/\.$/, '')
-    .replace(/^when (?:i read|someone reads|people read|viewed) (?=on )/, '')
-    .replace(/^(phones?|mobile|tablets?) (?=[a-z ]+: )/, 'on $1 ')
-    .replace(/\b(?:every|each|all) screen sizes?\b/g, 'all sizes')
-    .replace(/\b(mobile|tablet|phone) size\b/g, '$1')
-    .replace(
-      /\b(?:on|for|at|across) (?:(?:a|my|the) )?(phones?|mobile|tablets?|all (?:sizes|screens|widths))(?: only)?\b[,:]?/g,
-      (_, which: string) => {
-        scopes.add(which.startsWith('all') ? 'base' : which.startsWith('tablet') ? 'tablet' : 'phone');
-        return ' ';
-      }
-    )
-    .replace(/,? please$/, '')
-    .replace(/\b(?:please|the|this section['’]s)\b/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-  if (scopes.size !== 1) return;
-  const [scope] = scopes;
-  if ((keep && !preserves(scope, keep[1])) || (except && !preserves(scope, except[1]))) return;
-  const polite = /^(?:can|could|would) you /;
-  if (command.endsWith('?') && !polite.test(command)) return;
-  const request = command
-    .replace(polite, '')
-    .replace(/ ?\?$/, '')
-    .replace(/^cut down (?:on )?/, 'reduce ')
-    .replace(/^get rid of /, 'remove ')
-    .replace(/^remove all\b/, 'remove')
-    .replace(/^padding: (\S+) (above and below(?: content)?|left and right)$/, 'padding $2: $1')
-    .replace(
-      /\b(?:white ?space|space|(?:breathing )?room) inside (top and bottom|left and right)(?: edges?)?(?: of (?:this )?section)?\b/g,
-      '$1 padding'
-    );
-  return { scope, request };
-}
-
-// Only precise requests for one axis or one edge. Leave adjustments to child
-// parts, questions, multiple actions and exact changes by an amount to the wider menu.
-function requestFor(text: string) {
-  const scoped = scopedRequest(text);
-  if (!scoped) return;
-  const { scope, request } = scoped;
-  const phrase = request
-    .replace(
-      /\b(?:vertical padding|top and bottom padding|padding (?:on )?top and bottom|(?:padding|space|(?:breathing )?room) above and below(?: (?:it|content|this section))?)\b/g,
-      '@block'
-    )
-    .replace(/\b(?:horizontal padding|side padding|left and right padding|padding (?:on )?(?:both sides|left and right))\b/g, '@inline')
-    .replace(
-      /^put (?:a )?(\S+) margin (above|below) (?:this )?section$/,
-      (_, size, edge) => 'set @' + (edge === 'above' ? 'top' : 'bottom') + ' ' + size
-    )
-    .replace(/\b(top|bottom) margin\b/g, '@$1')
-    .replace(/^(@\w+): /, 'set $1 ')
-    .replace(/\s+\./g, '.');
-  const explicit = /^(?:set|make|change|give) @(block|inline|top|bottom) (?:to )?(\d{1,3}(?:\.\d{1,3})?(?:px|rem))$/.exec(phrase);
-  const put = /^put (\d{1,3}(?:\.\d{1,3})?(?:px|rem)) of @(block|inline)$/.exec(phrase);
-  const adjust =
-    /^(reduce|tighten|trim|decrease|increase|remove) @(block|inline)$/.exec(phrase) ??
-    /^(?:give (?:this )?section|i want) (?:a (?:little|bit) )?(more|less) @(block|inline)$/.exec(phrase);
-  const relative =
-    /^(?:this section has|there is) (?:a little )?too much @(block|inline)\. (reduce|tighten) it(?: up)?$/.exec(phrase) ??
-    /^make @(block|inline) (smaller|larger)$/.exec(phrase);
-  const axis = explicit?.[1] ?? put?.[2] ?? adjust?.[2] ?? relative?.[1];
-  if (!axis) return;
-  const direction = adjust?.[1] ?? relative?.[2] ?? '';
-  const value =
-    explicit?.[2] ?? put?.[1] ?? (direction === 'remove' ? '0px' : /^(?:increase|more|larger)$/.test(direction) ? 'larger' : 'smaller');
-  const property: Property =
-    axis === 'block' ? 'paddingBlock' : axis === 'inline' ? 'paddingInline' : axis === 'top' ? 'marginBlockStart' : 'marginBlockEnd';
-  const checkGaps = /\b(?:space|room)\b/.test(request);
-  if (checkGaps && value !== 'smaller' && value !== 'larger') return;
-  return { scope, property, value, ...(checkGaps ? { checkGaps: true as const } : {}) };
-}
 
 function rootLayers(state: ProjectState, target: SelectionTarget) {
   if (target.owner.kind !== 'page' || target.partId || target.nested || target.itemId !== undefined) return;
@@ -132,19 +43,22 @@ function rootLayers(state: ProjectState, target: SelectionTarget) {
 export function selectionSpacing(state: ProjectState, target: SelectionTarget, text: string, revision: number): SpacingFocus | undefined {
   const request = requestFor(text);
   if (!request) return;
-  const { property, scope } = request;
   const layers = rootLayers(state, target);
-  if (!layers) return;
+  if (!layers || !appliesToSection(layers, request)) return;
+  return { name: 'set_selected_style', target, revision, ...request };
+}
+
+function appliesToSection(layers: ReturnType<typeof placementLayers>, { property, scope }: Pick<SpacingFocus, 'scope' | 'property'>) {
   const keys = [property, ...(SPACING_PAIRS[property] ?? [])];
   for (const { styles } of layers)
     for (const [size, style] of Object.entries(styles ?? {})) {
       if (!style) continue;
-      if (style.customCss) return;
+      if (style.customCss) return false;
       const applies = size === 'base' || size === scope;
       if (!applies && scope !== 'base' && SCREEN_BREAKPOINTS.some((s) => s.scope === size)) continue;
-      if (keys.some((key) => style[key] !== undefined && (!applies || key !== property))) return;
+      if (keys.some((key) => style[key] !== undefined && (!applies || key !== property))) return false;
     }
-  return { name: 'set_selected_style', target, revision, ...request };
+  return true;
 }
 
 // The preset and both ends of each bounded range. Include both desktop presets
@@ -155,6 +69,16 @@ function widths(scope: Scope) {
   );
 }
 
+function lengthsFor(state: ProjectState) {
+  const tokens = effectiveTokens(state);
+  return (raw: StyleValue | undefined, width: number) => {
+    const css = raw && typeof raw === 'object' && typeof raw.token === 'string' ? followToken(tokens, raw.token) : raw;
+    if (typeof css !== 'string' || css.includes('%') || css.length > 160) return;
+    const px = cssPx(css, width, width);
+    if (px !== null && Number.isFinite(px) && px >= 0) return px;
+  };
+}
+
 // The neighbouring value on this site's scale, including token overrides.
 // Refuse a direction that only holds at some of the sampled sizes.
 export function spacingStep(state: ProjectState, focus: SpacingFocus, measured?: number[]) {
@@ -162,13 +86,7 @@ export function spacingStep(state: ProjectState, focus: SpacingFocus, measured?:
   if (value !== 'larger' && value !== 'smaller') return;
   const layers = rootLayers(state, focus.target);
   if (!layers) return;
-  const tokens = effectiveTokens(state);
-  const lengths = (raw: StyleValue | undefined, width: number) => {
-    const css = raw && typeof raw === 'object' && typeof raw.token === 'string' ? followToken(tokens, raw.token) : raw;
-    if (typeof css !== 'string' || css.includes('%') || css.length > 160) return;
-    const px = cssPx(css, width, width);
-    if (px !== null && Number.isFinite(px) && px >= 0) return px;
-  };
+  const lengths = lengthsFor(state);
   const current: number[] = measured ?? [];
   if (!measured) {
     if (focus.checkGaps) return;
@@ -210,12 +128,13 @@ function inspect(host: ToolHost, target: SelectionTarget, axis: SpacingAxis, wid
 // combined question for the assistant, even after a question mark.
 export function spacingQuestion(text: string) {
   if (text.length > 260) return;
-  const [first, ...rest] = text
+  const [question, ...rest] = text
     .trim()
     .toLowerCase()
     .replace(/\s+/g, ' ')
     .split(/[?.!] */);
-  if (rest.some((s) => s && !/^(?:only explain|explain only|do not edit(?: the site)?|leave (?:the site|it) unchanged)$/.test(s))) return;
+  if (rest.some((s) => s && !answerOnly(s) && !/^leave (?:the site|it) unchanged$/.test(s))) return;
+  const first = question.replace(/^((?:on|at|for) (?:(?:a|my|the) )?(?:mobile|phones?|tablets?|desktop)),? (.+)$/, '$2 $1');
   const device = / (?:on|at|for) (?:(?:a|my|the) )?(mobile|phones?|tablets?|desktop)$/.exec(first);
   if (!device) return;
   const lead = /^(?:what(?: is|’s|'s) (?:(?:causing|creating) (?:all |so much )?)?(?:the )?|why is there (?:so much )?|how much )/;
@@ -223,6 +142,7 @@ export function spacingQuestion(text: string) {
   const subject = first
     .slice(0, device.index)
     .replace(lead, '')
+    .replace(/ is this section using(?: right now)?$/, '')
     .replace(/ (?:does this section have|is there)\b/, '')
     .replace(/ (?:(?:in|on|around|of) )?this section$/, '')
     .replace(/\b(?:is )?(?:at|on) (?:the )?(top and bottom|left and right|both sides)$/, '$1')
@@ -283,7 +203,7 @@ export function sameSection(focus: SpacingFocus, target: SelectionTarget | null 
 
 // The preview has the final word on a code component's own CSS.
 // Only accept two equal sides in the expected writing mode at the requested widths.
-export async function measuredStep(host: ToolHost, focus: SpacingFocus) {
+async function measuredPadding(host: ToolHost, focus: SpacingFocus) {
   const { scope, target, property, checkGaps } = focus;
   if (property !== 'paddingBlock' && property !== 'paddingInline') return;
   const axis = property === 'paddingBlock' ? 'vertical' : 'horizontal';
@@ -294,8 +214,7 @@ export async function measuredStep(host: ToolHost, focus: SpacingFocus) {
   });
   // A host without a preview may still have an explicit padding value. Never
   // combine measured and inferred values or infer margins from absent CSS.
-  if (reports.every((r) => r && typeof r === 'object' && 'error' in r && typeof r.error === 'string' && !('targets' in r)))
-    return spacingStep(host.state(), focus);
+  if (reports.every((r) => r && typeof r === 'object' && 'error' in r && typeof r.error === 'string' && !('targets' in r))) return null;
   const measured: number[] = [];
   for (const [i, report] of reports.entries()) {
     const seen = readSample(report, axis, sizes[i], focus.revision);
@@ -303,5 +222,57 @@ export async function measuredStep(host: ToolHost, focus: SpacingFocus) {
     if (checkGaps && (!seen.separation || seen.separation.some(Boolean) || seen.margin.some((m) => m !== 0))) return;
     measured.push(seen.padding[0]);
   }
-  return spacingStep(host.state(), focus, measured);
+  return measured;
+}
+
+export async function measuredStep(host: ToolHost, focus: SpacingFocus) {
+  const measured = await measuredPadding(host, focus);
+  if (measured === undefined) return;
+  return spacingStep(host.state(), focus, measured ?? undefined);
+}
+
+// Check the operation itself when a free-form instruction kept the wider
+// menu available. The single-purpose tool already checks its own arguments,
+// measures the preview and chooses the value before it calls apply.
+export async function spacingProblem(host: ToolHost, target: SelectionTarget, text: string, operations: EditOperation[], revision: number) {
+  if (target.partId || target.nested || target.itemId !== undefined || target.owner.kind !== 'page') return;
+  const request = requestFor(text) ?? sectionConstraint(text);
+  if (!request) return;
+  const layers = rootLayers(host.state(), target);
+  if (!layers) return;
+  const { property, scope, value } = request;
+  const required = 'Use ' + property + ' on the selected section itself at scope ' + scope + '.';
+  const pair = SPACING_PAIRS[property];
+  const keys = new Set<string>();
+  let amount: StyleValue | null | undefined;
+  for (const op of operations) {
+    if (
+      op.type !== 'node.setStyle' ||
+      op.owner.kind !== 'page' ||
+      op.owner.id !== target.owner.id ||
+      op.nodeId !== target.nodeId ||
+      (op.partId !== undefined && op.partId !== 'root') ||
+      op.itemId !== undefined ||
+      op.state ||
+      op.scope !== scope ||
+      keys.has(op.property)
+    )
+      return required;
+    if (amount !== undefined && op.value !== amount) return required;
+    amount = op.value;
+    keys.add(op.property);
+  }
+  if (!(keys.size === 1 && keys.has(property)) && !(pair && keys.size === pair.length && pair.every((k) => keys.has(k)))) return required;
+  if (value !== 'larger' && value !== 'smaller')
+    return amount === value || (amount === '0' && value === '0px') ? undefined : required + ' Keep the requested value ' + value + '.';
+  const focus: SpacingFocus = { ...request, name: 'set_selected_style', revision, target };
+  const failure = required + ' Check that both sides become ' + value + ' and stay positive at every width.';
+  if (!amount || !appliesToSection(layers, request)) return failure;
+  const measured = await measuredPadding(host, focus);
+  if (!measured || host.revision() !== revision || host.signal?.aborted || !sameSection(focus, host.selection?.())) return failure;
+  const next = lengthsFor(host.state());
+  for (const [index, w] of widths(scope).entries()) {
+    const px = next(amount, w);
+    if (px === undefined || px <= 0 || (value === 'larger' ? px <= measured[index] : px >= measured[index])) return failure;
+  }
 }

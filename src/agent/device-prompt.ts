@@ -65,7 +65,7 @@ const descriptions = new Map<string, string>([
   ['set_selected_text', 'Replace this entire field. Keep literal wording.'],
   [
     'set_selected_style',
-    'One CSS value with unit if needed. Use scope phone for phones only. paddingBlock is inner space above and below.'
+    'CSS value with unit. Omit partId for the whole section. Phone scope for phones only. paddingBlock above and below, paddingInline left and right. marginBlockStart top, marginBlockEnd bottom.'
   ],
   ['style_selected_element', 'Use scope for one screen size. Base affects all sizes.'],
   ['request_wider_scope', 'Ask permission to edit outside the selection.'],

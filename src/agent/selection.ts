@@ -153,7 +153,7 @@ const SIMPLE_STYLES = [
   'hidden'
 ] as const;
 const SIMPLE_STYLE_HELP =
-  'Change one property. Use a CSS color name or a length with a unit. Use scope phone for phones only. paddingBlock is inner space above and below. Set hidden to true to hide without a gap. Request advanced_styles for more properties.';
+  'Change one property. Use a CSS color name or a length with a unit. Omit partId for the whole selection. Use scope phone for phones only. paddingBlock above and below, paddingInline left and right. marginBlockStart top, marginBlockEnd bottom. Set hidden to true to hide without a gap. Request advanced_styles for more properties.';
 
 export const SELECTION_ARGS = {
   set_selected_style: z
