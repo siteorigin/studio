@@ -15,7 +15,7 @@
  */
 import type { CdpPage } from './review-shot';
 import { acceptMessage, MAX_MESSAGE_CHARS, PROTOCOL, viewAfter, type FrameView } from '@shared/bridge';
-import { measuringFrame, setMeasurementScale } from './measuring-host';
+import { measuringFrame, measurementHost } from './measuring-host';
 import { withMeasuredScheme } from '@shared/measuring-frame';
 import type { PaletteScheme } from '@shared/color-scheme';
 
@@ -25,18 +25,6 @@ export const MEASURE_MS = 8000;
 /** The binding the frame's messages are passed on through, and the world on the window's page that alone has it. */
 const RELAY = '__siteoriginMeasured';
 const WORLD = 'siteorigin-measure';
-/** Every frame in a process of its own is held at its start until it is told what the page is to read of the device. */
-const FOLLOW = { autoAttach: true, waitForDebuggerOnStart: true, flatten: true };
-/** How long a frame held at its start waits to be told, before it is let go regardless (as the editor's frames are). */
-const TELL_MS = 2000;
-
-/** What the page reads of the device: the palette asked for, and reduced motion when asked. */
-function mediaOf(load: LayoutPageLoad): Array<{ name: string; value: string }> {
-  return [
-    ...(load.scheme ? [{ name: 'prefers-color-scheme', value: load.scheme }] : []),
-    ...(load.reduceMotion ? [{ name: 'prefers-reduced-motion', value: 'reduce' }] : [])
-  ];
-}
 
 export interface LayoutPageLoad {
   /** The empty page on the editor's origin that holds the frame. */
@@ -97,20 +85,6 @@ function hostScript(load: LayoutPageLoad, url: string, origin: string): string {
 })()`;
 }
 
-/** Whether `p` settled within `ms`. */
-const within = (p: Promise<unknown>, ms: number): Promise<boolean> =>
-  new Promise((resolve) => {
-    const timer = setTimeout(() => resolve(false), ms);
-    const end = (ok: boolean) => {
-      clearTimeout(timer);
-      resolve(ok);
-    };
-    p.then(
-      () => end(true),
-      () => end(true)
-    );
-  });
-
 /**
  * Load `load.url` (or where `admit` says the page is) in a measuring frame of the window `page` is the DevTools session
  * of, and measure it as the editor did: once its bridge says the page is ready, it is shown as visitors see it and asked
@@ -123,11 +97,11 @@ export async function measureLayoutPage(page: CdpPage, load: LayoutPageLoad, sig
   /** Where the page is, as said once the window is ready for it (`admit`). */
   let url = load.url;
   let origin = new URL(url).origin;
-  const media = { features: mediaOf(load) };
   let view: FrameView | null = null;
   /** The world the frame's messages come from, once made: nothing from anywhere else is taken. */
   let world: number | null = null;
   let finished = false;
+  const host = measurementHost(page, load, () => finished);
   let timer: ReturnType<typeof setTimeout> | undefined;
   let hostLoaded: (() => void) | null = null;
   let settle: (r: LayoutPageResult) => void = () => undefined;
@@ -164,25 +138,7 @@ export async function measureLayoutPage(page: CdpPage, load: LayoutPageLoad, sig
   };
   const onEvent = (method: string, params: Record<string, unknown>, sessionId?: string) => {
     if (finished) return;
-    if (method === 'Target.attachedToTarget') {
-      const child = params.sessionId;
-      if (typeof child !== 'string') return;
-      const type = (params.targetInfo as { type?: unknown } | undefined)?.type;
-      // Each frame of another process is told before it runs anything, and followed into the frames it holds; then it
-      // is let go, told or not, answered or not, once TELL_MS pass at the most: a frame left waiting would never load.
-      const told =
-        type === 'iframe'
-          ? within(
-              Promise.all([
-                page.send('Emulation.setEmulatedMedia', media, child).catch(() => undefined),
-                page.send('Target.setAutoAttach', FOLLOW, child).catch(() => undefined)
-              ]),
-              TELL_MS
-            )
-          : Promise.resolve();
-      void told.then(() => (finished ? undefined : page.send('Runtime.runIfWaitingForDebugger', {}, child))).catch(() => undefined);
-      return;
-    }
+    if (method === 'Target.attachedToTarget') return host.attached(params);
     if (sessionId) return;
     if (method === 'Page.loadEventFired') return void hostLoaded?.();
     if (method !== 'Runtime.bindingCalled' || params.name !== RELAY || typeof params.payload !== 'string') return;
@@ -228,16 +184,8 @@ export async function measureLayoutPage(page: CdpPage, load: LayoutPageLoad, sig
       throw new Error(`its window could not open its page (${nav.errorText ?? 'no frame'})`);
     await opened;
     if (finished) return;
-    // The empty host can run in a different process from the initial blank page. Tell the host once it has
-    // loaded, and start following its child frames before we create the one that will show the preview.
-    await setMeasurementScale(page);
+    await host.configure();
     if (finished) return;
-    if (media.features.length) {
-      await page.send('Emulation.setEmulatedMedia', media);
-      if (finished) return;
-      await page.send('Target.setAutoAttach', FOLLOW);
-      if (finished) return;
-    }
     // A world of this process's own on the window's page, made once it has loaded: only it has the binding, so no
     // script of a page can pass anything on as the frame's.
     await page.send('Runtime.addBinding', { name: RELAY, executionContextName: WORLD });

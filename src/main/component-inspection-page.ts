@@ -13,7 +13,7 @@
  */
 import type { CdpPage } from './review-shot';
 import { MAX_MESSAGE_CHARS } from '@shared/bridge';
-import { measuringFrame, setMeasurementScale } from './measuring-host';
+import { measuringFrame, measurementHost } from './measuring-host';
 import type { PaletteScheme } from '@shared/color-scheme';
 
 /** How long the window gets to show its empty page and make the frame. */
@@ -21,10 +21,6 @@ export const SURFACE_MS = 12000;
 /** The binding the frame's messages are passed on through, and the world on the window's page that alone has it. */
 const RELAY = '__siteoriginComponentMeasured';
 const WORLD = 'siteorigin-component-measure';
-/** Every frame in a process of its own is held at its start until it is told what the page is to read of the device. */
-const FOLLOW = { autoAttach: true, waitForDebuggerOnStart: true, flatten: true };
-/** How long a frame held at its start waits to be told, before it is let go regardless. */
-const TELL_MS = 2000;
 /** The longest origin passed on with a message. */
 const MAX_ORIGIN_CHARS = 2048;
 /**
@@ -58,14 +54,6 @@ export interface ComponentSurface {
   post(message: unknown, origin: string): Promise<void>;
 }
 
-/** What the page reads of the device: the palette asked for, and reduced motion when asked. */
-function mediaOf(opts: ComponentSurfaceOptions): Array<{ name: string; value: string }> {
-  return [
-    ...(opts.scheme ? [{ name: 'prefers-color-scheme', value: opts.scheme }] : []),
-    ...(opts.reduceMotion ? [{ name: 'prefers-reduced-motion', value: 'reduce' }] : [])
-  ];
-}
-
 /** What runs in WORLD on the window's page to make the frame, with no page in it yet, and pass on its messages. */
 function hostScript(opts: ComponentSurfaceOptions): string {
   return `(() => {
@@ -92,17 +80,6 @@ function hostScript(opts: ComponentSurfaceOptions): string {
 })()`;
 }
 
-/** Whether `p` settled within `ms`. */
-const within = (p: Promise<unknown>, ms: number): Promise<boolean> =>
-  new Promise((resolve) => {
-    const timer = setTimeout(() => resolve(false), ms);
-    const end = () => {
-      clearTimeout(timer);
-      resolve(true);
-    };
-    p.then(end, end);
-  });
-
 /**
  * Show the editor's empty page in the window `page` is the DevTools session of and make the measuring frame in it.
  * Rejects once that takes longer than SURFACE_MS, or `signal` ends, whatever DevTools command is still unanswered then
@@ -110,32 +87,16 @@ const within = (p: Promise<unknown>, ms: number): Promise<boolean> =>
  * followed until `signal` ends.
  */
 export async function openComponentSurface(page: CdpPage, opts: ComponentSurfaceOptions, signal: AbortSignal): Promise<ComponentSurface> {
-  const media = { features: mediaOf(opts) };
+  let failed = false;
+  const stopped = () => failed || signal.aborted;
+  const host = measurementHost(page, opts, stopped);
   const listeners = new Set<(origin: string, data: unknown) => void>();
   /** The world the frame's messages come from, once made: nothing from anywhere else is taken. */
   let world: number | null = null;
   let hostLoaded: (() => void) | null = null;
   const onEvent = (method: string, params: Record<string, unknown>, sessionId?: string) => {
     if (signal.aborted) return;
-    if (method === 'Target.attachedToTarget') {
-      const child = params.sessionId;
-      if (typeof child !== 'string') return;
-      const type = (params.targetInfo as { type?: unknown } | undefined)?.type;
-      // Each frame of another process is told before it runs anything, and followed into the frames it holds; then it
-      // is let go, told or not, once TELL_MS pass at the most: a frame left waiting would never load.
-      const told =
-        type === 'iframe'
-          ? within(
-              Promise.all([
-                page.send('Emulation.setEmulatedMedia', media, child).catch(() => undefined),
-                page.send('Target.setAutoAttach', FOLLOW, child).catch(() => undefined)
-              ]),
-              TELL_MS
-            )
-          : Promise.resolve();
-      void told.then(() => (signal.aborted ? undefined : page.send('Runtime.runIfWaitingForDebugger', {}, child))).catch(() => undefined);
-      return;
-    }
+    if (method === 'Target.attachedToTarget') return host.attached(params);
     if (sessionId) return;
     if (method === 'Page.loadEventFired') return void hostLoaded?.();
     if (method !== 'Runtime.bindingCalled' || params.name !== RELAY || typeof params.payload !== 'string') return;
@@ -157,25 +118,27 @@ export async function openComponentSurface(page: CdpPage, opts: ComponentSurface
   signal.addEventListener('abort', stopListening, { once: true });
 
   const setup = async () => {
+    if (signal.aborted) throw new Error('it was closed');
     await page.send('Page.enable');
+    if (stopped()) return;
     await page.send('Runtime.enable');
-    if (media.features.length) {
-      // The window's own page too, for a frame that shares its process.
-      await page.send('Emulation.setEmulatedMedia', media);
-      await page.send('Target.setAutoAttach', FOLLOW);
-    }
+    if (stopped()) return;
     const opened = new Promise<void>((resolve) => (hostLoaded = resolve));
     const nav = (await page.send('Page.navigate', { url: opts.host })) as { frameId?: unknown; errorText?: string };
+    if (stopped()) return;
     if (nav.errorText || typeof nav.frameId !== 'string')
       throw new Error(`its window could not open its page (${nav.errorText ?? 'no frame'})`);
     await opened;
-    await setMeasurementScale(page);
+    await host.configure();
+    if (stopped()) return;
     // A world of this process's own on the window's page, made once it has loaded: only it has the binding, so no
     // script of a page can pass anything on as the frame's.
     await page.send('Runtime.addBinding', { name: RELAY, executionContextName: WORLD });
+    if (stopped()) return;
     const made = (await page.send('Page.createIsolatedWorld', { frameId: nav.frameId, worldName: WORLD })) as {
       executionContextId?: unknown;
     };
+    if (stopped()) return;
     if (typeof made.executionContextId !== 'number') throw new Error('its window could not show the component');
     world = made.executionContextId;
     const r = (await page.send('Runtime.evaluate', { expression: hostScript(opts), contextId: world, returnByValue: true })) as {
@@ -199,6 +162,8 @@ export async function openComponentSurface(page: CdpPage, opts: ComponentSurface
       })
     ]);
   } catch (e) {
+    failed = true;
+    signal.removeEventListener('abort', stopListening);
     stopListening();
     throw e;
   } finally {
