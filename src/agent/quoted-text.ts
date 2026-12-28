@@ -30,8 +30,26 @@ export function quotedLabels(text: string) {
 }
 
 /** Quoted text is copy supplied by the author, not another instruction. */
-export function withoutQuotedText(text: string) {
-  return text.replace(passagePattern, ' ').replace(/`[^`]+`|‘[^’\n]+’|(?<!\p{L})'[^'\n]+'(?!\p{L})/gu, ' ');
+export function withoutQuotedText(text: string, placeholder = ' ') {
+  return text.replace(passagePattern, placeholder).replace(/`[^`]+`|‘[^’\n]+’|(?<!\p{L})'[^'\n]+'(?!\p{L})/gu, placeholder);
+}
+
+/** An independent instruction from the author to answer only. Retain a
+ * placeholder for each quotation so "Do not edit <label>" still has an object. */
+export function answerOnly(text: string) {
+  const request = withoutQuotedText(maskCode(text), ' @ ').toLowerCase().replaceAll('’', "'");
+  return request.split(/[.!?;\n]+/).some((sentence) => {
+    const clause = sentence
+      .trim()
+      .replace(/\s+/g, ' ')
+      .replace(/^please[ ,]+/, '')
+      .replace(/,? please$/, '');
+    return (
+      /^(?:(?:only|just) (?:explain|answer|review|inspect)|(?:explain|answer|review|inspect) only|read[ -]only)$/.test(clause) ||
+      /^(?:do not|don't) (?:edit|modify|change)(?: (?:anything|the (?:site|page|project)))?$/.test(clause) ||
+      /^(?:(?:do not|don't) make (?:any )?|(?:make )?no )(?:edits|changes)$/.test(clause)
+    );
+  });
 }
 
 /** In an explicit instruction, also accept a pair of single quotation

@@ -210,7 +210,8 @@ try {
   await eventually(async () => assert.deepEqual(await snapshot(), renamed));
   step('answer a spacing question from actual theme measurements without asking the model to guess');
   await install('local-2b', 'set_selected_style', { property: 'paddingBlock', value: '0px' });
-  const dimensions = await send('How much vertical padding does this section have on phones?');
+  const dimensions = await send('How much vertical padding does this section have on phones? Explain only.');
+  assert.equal((await messages()).at(-2).context.mode, 'ask');
   assert.equal(dimensions.status, 'no-changes', dimensions.summary);
   assert.equal(dimensions.canUndo, false);
   assert.deepEqual(await app.evaluate(() => globalThis.studentRequests), []);

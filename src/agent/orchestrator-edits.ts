@@ -411,7 +411,7 @@ export async function applyChange(
   const { runId, signal, session, ask, applyKey, perf, delegation, codeEnabled, described, assetRemovals, owner } = attempt;
   // A question is offered no tool that changes the site; anything that tries anyway is refused here.
   // Nothing in this run can get past these: no corrected call would be applied.
-  if (ask) return refused(attempt, 'SCOPE_MISMATCH', READ_ONLY_REFUSAL, false);
+  if (ask || attempt.componentReviewOnly) return refused(attempt, 'SCOPE_MISMATCH', READ_ONLY_REFUSAL, false);
   if (signal.aborted) return refused(attempt, 'CANCELLED', 'Canceled', false);
   // Asked to stop and keep what is finished (#6943): nothing new is begun. A call whose first change has landed makes the
   // rest of it, so nothing is kept half made.

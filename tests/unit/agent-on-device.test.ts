@@ -768,6 +768,29 @@ describe('SiteOrigin Studio’s own model loader', () => {
       await turn.close();
     }
   });
+  it('keeps an explicit read-only request in Ask even if the device returns an edit', async () => {
+    const { session, id, send } = await offlineEditor('local-2b');
+    const before = structuredClone(session.state);
+    const selection = { owner: { kind: 'page' as const, id }, nodeId: before.pages[id].rootIds[0], instancePath: [] };
+    const turn = await send(
+      'What gives the banner so much height? Explain only.',
+      { mode: 'edit', scope: 'selection', selection, selectionLabel: 'Hero' },
+      [
+        { id: 'edit', name: 'set_selected_style', args: { scope: 'phone', property: 'paddingBlock', value: '24px' } },
+        { response: 'The padding controls the space inside the banner.' }
+      ],
+      'no-changes'
+    );
+    try {
+      expect(turn.bodies.length).toBeGreaterThan(0);
+      for (const body of turn.bodies) expect(body.tools.map((t) => t.function.name)).not.toContain('set_selected_style');
+      expect(turn.message?.result?.canUndo).toBe(false);
+      expect(session.state).toEqual(before);
+    } finally {
+      await turn.close();
+    }
+  });
+
   it('gives no invented measurements when the selected section has no preview', async () => {
     const { session, id, send } = await offlineEditor('local-4b');
     const before = structuredClone(session.state);
@@ -1293,6 +1316,29 @@ describe('SiteOrigin Studio’s own model loader', () => {
         await turn.close();
       }
     });
+    it('retains the component inspector but allows no style change on an explicit review', async () => {
+      const { session, context, send, call, width, before } = await studioCard();
+      const turn = await send(
+        'Explain the width of the panel. Do not edit.',
+        context,
+        [call(width), { response: 'The panel width is part of the design.' }],
+        'no-changes'
+      );
+      try {
+        expect(turn.bodies.length).toBeGreaterThan(0);
+        for (const body of turn.bodies) {
+          const names = body.tools.map((t) => t.function.name);
+          expect(names).not.toContain('style_definition_element');
+          expect(names).not.toContain('edit_definition_node');
+          expect(names).not.toContain('apply_operations');
+        }
+        expect(turn.message?.result?.canUndo).toBe(false);
+        expect(session.state).toEqual(before);
+      } finally {
+        await turn.close();
+      }
+    });
+
     it.each([
       'Fix both phone issues, then check the design again.',
       'Check desktop and phone. Correct anything that does not fit or is not readable on mobile.'

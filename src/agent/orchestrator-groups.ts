@@ -824,6 +824,15 @@ export function runTools(attempt: RunAttempt): RunTools {
   const actual = buildTools(attempt, (g) => groupOpen(attempt, g));
   // The first menu is assembled before writeRequest populates attempt.ctx.
   const context = attempt.userMsg.context;
+  // Component Studio's isolated preview is not available in Ask. Keep
+  // only reads the current design already offers for an explicit review.
+  if (attempt.componentReviewOnly) {
+    const tools = actual.tools.filter(
+      (t) => t.name === 'inspect_component' || t.name === 'read_source' || ASK_TOOLS.includes(t.name as ToolName)
+    );
+    const read = { ...actual, tools };
+    return phoneMenu(attempt, read) ?? read;
+  }
   if (
     attempt.ask &&
     attempt.ad?.onDevice &&

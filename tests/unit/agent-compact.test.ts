@@ -470,6 +470,42 @@ describe('Small model selection tools', () => {
     expect(env.session.state).toEqual(expected);
   });
 
+  it.each([
+    'How is this section set up? Explain only.',
+    'Please do not edit the site. Is the title too small?',
+    'Why does the image overflow? Don’t change anything.'
+  ])('opens an explicitly read-only request without editing tools even when sent in Edit, %s', async (text) => {
+    const env = await setup(
+      [
+        () => [call('n', 'set_selected_style', { property: 'paddingBlock', value: '24px', scope: 'phone' })],
+        () => finish('I can explain this setting.')
+      ],
+      compact
+    );
+    const before = structuredClone(env.session.state);
+    const { result } = await env.run(text, { ...hero(before), mode: 'edit', scope: 'selection' });
+    expect(env.adapter.requests.length).toBeGreaterThan(0);
+    for (const request of env.adapter.requests) {
+      expect(tools(request)).not.toContain('set_selected_style');
+      expect(tools(request)).not.toContain('style_selected_element');
+      expect(tools(request)).not.toContain('set_selected_text');
+      expect(JSON.stringify(schema(request, 'request_tools')) ?? '').not.toContain('advanced_styles');
+    }
+    expect(result?.canUndo).toBe(false);
+    expect(env.session.revision).toBe(0);
+    expect(env.session.state).toEqual(before);
+  });
+  it.each([
+    'Set the heading to “Explain only.”',
+    'Change the heading. Do not edit the picture.',
+    'Set “Explain only.” on the heading. Do not change “the old price”.'
+  ])('retains editing for supplied copy or instructions to protect a different part, %s', async (text) => {
+    const env = await setup([() => [write('title', 'heading', 'Explain only.')], () => finish('Set the heading.')], compact);
+    await env.run(text, { ...hero(env.session.state), mode: 'edit', scope: 'selection' });
+    expect(tools(env.adapter.requests[0])).toContain('set_selected_text');
+    expect(props(env.session.state).heading).toBe('Explain only.');
+  });
+
   it('does not offer a text mutation in Ask mode', async () => {
     const env = await setup([() => finish('It is a heading.')], compact);
     await env.run('What is that?', { ...hero(env.session.state, 'heading'), mode: 'ask' });

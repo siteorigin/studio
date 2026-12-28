@@ -1,4 +1,5 @@
 /** The state of one attempt at a request, which every part of the run reads and changes (orchestrator-loop.ts). */
+import { answerOnly } from './quoted-text';
 import type { PhoneReview } from './local-component-repairs';
 import type { FrontierLevel } from './frontier-consult';
 import type { Diagnostic } from '@pipeline/validate';
@@ -174,6 +175,8 @@ export class RunAttempt {
   readonly activities: ChatActivity[];
   /** A read-only question: it never takes the project's write lock, changes nothing and leaves nothing to undo. */
   readonly ask: boolean;
+  /** Explicit review in Component Studio keeps its isolated preview, with no changes. */
+  readonly componentReviewOnly: boolean;
   /** Fields located for the answer, one per field, the latest finding kept. */
   readonly locations = new Map<string, FieldLocation>();
   /** The design directions the reply carries as cards (#5179): the last set the run proposed. */
@@ -711,6 +714,7 @@ export class RunAttempt {
     this.session = run.host.session;
     this.activities = msg.activities!;
     this.ask = run.mode === 'ask';
+    this.componentReviewOnly = !this.ask && !!userMsg.context?.component && answerOnly(userMsg.text);
     this.drafts = {
       rejected: [...(ctl.carried?.sourceDrafts ?? [])],
       applied: [],
