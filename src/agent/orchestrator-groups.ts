@@ -353,7 +353,8 @@ function newPageTools(attempt: RunAttempt, available: RunTools, open: (g: ToolGr
   const route = finish?.route ?? localNewPage.route;
   // After one complete reference, let the model use that information.
   // Page options still open the full reference material when needed.
-  const hasReference = !finish && route && !open('page_options') && latestSectionRead(attempt.items ?? [])?.wholePage;
+  const hasReference =
+    !finish && (route || localNewPage.menu) && !open('page_options') && latestSectionRead(attempt.items ?? [])?.wholePage;
   const description = finish
     ? 'Finish the new page at the given address. Send the missing sections with their text in props.'
     : hasReference
@@ -425,6 +426,7 @@ function buildTools(attempt: RunAttempt, open: (g: ToolGroup) => boolean): RunTo
             capabilities: attempt.toolCaps,
             openGroup: open,
             firstSections: firstSections(attempt),
+            pageMenu: !attempt.mutated && !turnSteers(attempt.msg).length ? attempt.localNewPage?.menu : undefined,
             codeEnabled,
             // Contract edits are visual changes to managed components: offered whenever the run may change a component's
             // design (the whole site, a component edited everywhere, or a selection inside one), with or without

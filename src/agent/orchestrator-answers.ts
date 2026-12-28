@@ -1,5 +1,6 @@
 /** A reply with no tool calls: whether the request really is finished, and the result it is given when it is. */
 import { emptyShopifyChoices } from '@engine/shopify-bindings';
+import { shellPageLinks } from '@generator/checks';
 import type { Diagnostic } from '@pipeline/validate';
 import { type ChatCheck, turnSteers } from '@shared/api';
 import { withoutCode } from '@shared/chat-mentions';
@@ -342,6 +343,12 @@ async function checkChanges(attempt: RunAttempt): Promise<Round> {
     ...rejected.map((r) => `The page ${r} was not built.`),
     ...absent.map(notCreated)
   ];
+  const menu = attempt.localNewPage?.menu;
+  if (menu && !turnSteers(msg).length) {
+    const added = Object.keys(session.state.pages).filter((id) => !Object.hasOwn(attempt.startState.pages, id));
+    if (added.length === 1 && !shellPageLinks(session.state, added).some((l) => l.part === menu))
+      unfinished.push(`The new page still needs a link from the ${menu}.`);
+  }
   if (limitedTo && attempt.ad.onDevice && !attempt.teacher && !attempt.delegation && attempt.toolCaps.sectionEdits && !attempt.rebuild) {
     const before = attempt.startState.pages[limitedTo];
     const page = session.state.pages[limitedTo];

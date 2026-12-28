@@ -1679,15 +1679,32 @@ const PART_OF_PAGE =
 
 /** What follows “page” when it is the thing made: nothing, or words saying what it is for. “Add a page banner” makes a banner. */
 const WHOLE_PAGE =
-  /^\s*(?:$|[,:"“”'’()]|(?:for|with|about|called|named|titled|to|that|where|which|and|in|at|on|using|like|so|please|under|inside|too|as well|\p{L}+ing)\b)/iu;
+  /^\s*(?:$|[,:"“”'’()]|(?:for|with|without|about|called|named|titled|to|that|where|which|and|but|in|at|on|using|like|so|please|under|inside|too|as well|\p{L}+ing)\b)/iu;
+
+export interface NewPageRequest {
+  route?: string;
+  menu?: 'header' | 'footer';
+}
+
+// Show a menu field for an explicit link to this new page. Keep a mention of
+// the menu, a negative instruction or a choice for later out of the shortcut.
+function newPageMenu(tail: string): NewPageRequest['menu'] {
+  if (/\b(?:never|not|without|don['’]t|unless|if|later|instead)\b/iu.test(tail)) return;
+  const match =
+    /(?:\b(?:and|then)|[,.;!])\s+(?:(?:also|please)\s+)?(?:link (?:to )?(?:it|the new page) (?:from|in|on)|(?:add|include|put) (?:it|the new page) (?:to|in)) (?:the |our )?(header|footer)(?: (?:menu|navigation|nav))?[.!]?\s*$/iu.exec(
+      tail
+    );
+  const name = match?.[1].toLowerCase();
+  return name === 'header' || name === 'footer' ? name : undefined;
+}
 
 /** A request for a page that is not there yet. Bind an address only when it follows the page being made. */
-export function requestedNewPage(text: string): { route?: string } | undefined {
+export function requestedNewPage(text: string): NewPageRequest | undefined {
   // Each instruction on its own: “Add a hero and keep the rest of the page unchanged” makes no page.
   const clauses = text.split(
     /[.;!?\n]|(?:,\s*(?:and\s+|then\s+)?|\b(?:and|then|but)\s+)(?=(?:(?:then|also|please)\s+)?(?:create|add|make|build|set|start|draft|keep|leave|change|move|remove|delete|update|put|link|write|use|do|don['’]t|hide|show|edit|fix|rename)\b)/iu
   );
-  let result: { route?: string } | undefined;
+  let result: NewPageRequest | undefined;
   for (const clause of clauses)
     for (const m of clause.matchAll(
       /(?<!\b(?:not|never|don['’]t|without)\s+(?:\w+\s+)?)\b(?:create|add|make|build|set\s+up|start|draft)\s+(?:me\s+|us\s+)?(?:an?|another|one)\b([^.;!?\n]{0,60}?)(?<![-\w])page(?![-\w])/giu
@@ -1704,6 +1721,8 @@ export function requestedNewPage(text: string): { route?: string } | undefined {
         const tail = text.slice(text.indexOf(clause) + m.index + m[0].length);
         const address = /^\s+(?:at|for)\s+(\/(?!\/)[\p{L}\p{M}\p{N}_%/-]*)(?=$|\s|[,;!)]|\.(?:\s|$))/iu.exec(tail);
         result = address ? { route: normalizeRoute(address[1]) } : {};
+        const menu = newPageMenu(tail);
+        if (menu) result.menu = menu;
       }
   return result;
 }

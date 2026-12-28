@@ -574,6 +574,101 @@ describe('building a new page on this computer', () => {
     expect(session.state).toEqual(before);
   });
 
+  it.each([
+    ['link to it from the header', 'header', 'addToHeaderNav'],
+    ['link it from the header menu', 'header', 'addToHeaderNav'],
+    ['put it in the footer menu', 'footer', 'addToFooterNav']
+  ] as const)('offers just the requested menu on the page call for “%s”', async (request, shell, field) => {
+    const session = await deviceProject(start());
+    const before = session.state;
+    const page = create('visits');
+    const run = await deviceRun(session, 'Create a Visits page with the opening hours, and ' + request + '.', {}, [
+      [{ name: 'read_page', args: { pageId: before.site.homePageId } }],
+      [{ ...page, args: { ...page.args, [field]: true } }],
+      { say: 'Visits is ready.' }
+    ]);
+    expect(names(run.inputs[0])).toContain('read_page');
+    expect(names(run.inputs[1])).not.toContain('read_page');
+    expect(names(run.inputs[1])).toContain('request_tools');
+    for (const input of run.inputs.slice(0, 2)) {
+      const schema = input.tools.find((t) => t.function.name === 'upsert_page_with_sections')?.function.parameters;
+      expect(schema).toMatchObject({ properties: { [field]: { type: 'boolean' } } });
+      expect(schema).not.toHaveProperty('properties.' + (shell === 'header' ? 'addToFooterNav' : 'addToHeaderNav'));
+      expect(schema).not.toHaveProperty('properties.translationOf');
+    }
+    expect(run.result.status).toBe('completed');
+    const target = Object.values(session.state.pages).find((p) => p.route === '/visits/');
+    expect(target).toBeDefined();
+    const part = session.state.site.shell[shell];
+    const links = (part.nodes[part.rootIds[0]] as InstanceNode).props.links;
+    expect(links).toEqual(
+      expect.arrayContaining([expect.objectContaining({ link: expect.objectContaining({ type: 'page', target: target!.id }) })])
+    );
+    for (const [id, p] of Object.entries(before.pages)) expect(session.state.pages[id]).toEqual(p);
+    await run.undo();
+    expect(session.state).toEqual(before);
+  });
+
+  it('recognises the page suggestion in the editor', () => {
+    expect(
+      requestedNewPage('Create a new FAQ page with the questions people ask most, with short answers, and link it from the header menu')
+    ).toEqual({ menu: 'header' });
+    expect(requestedNewPage('Add a page at /books/ and link it from the footer.')).toEqual({ route: '/books/', menu: 'footer' });
+  });
+
+  it('leaves a cancelled link out of the page tool and the final check', async () => {
+    const session = await deviceProject(start());
+    const before = session.state;
+    const run = await deviceRun(
+      session,
+      'Make a Visits page and put it in the footer.',
+      {},
+      [[{ name: 'read_page', args: { pageId: before.site.homePageId } }], [create('visits')], { say: 'Visits is ready.' }],
+      {
+        onStep: (step, orch, id) => {
+          if (step === 0) expect(orch.steer(id, 'Leave the footer alone. Just create the page.').ok).toBe(true);
+        }
+      }
+    );
+    const fields = (i: number) => run.inputs[i].tools.find((t) => t.function.name === 'upsert_page_with_sections')?.function.parameters;
+    expect(fields(0)).toHaveProperty('properties.addToFooterNav');
+    expect(fields(1)).toHaveProperty('properties.sections');
+    expect(fields(1)).not.toHaveProperty('properties.addToFooterNav');
+    expect(run.result.status).toBe('completed');
+    expect(session.state.site.shell).toEqual(before.site.shell);
+    await run.undo();
+    expect(session.state).toEqual(before);
+  });
+
+  it('checks the requested menu before accepting a completion claim without adding a link itself', async () => {
+    const session = await deviceProject(start());
+    const before = session.state;
+    const run = await deviceRun(session, 'Add a Visits page and link it in the header.', {}, [
+      [create('visits')],
+      { say: 'Visits is in the menu.' }
+    ]);
+    expect(run.result.status).toBe('partial');
+    expect(run.result.summary).toContain('header');
+    expect(run.result.summary).not.toContain('Visits is in the menu.');
+    expect(session.state.site.shell).toEqual(before.site.shell);
+    expect(Object.values(session.state.pages).find((p) => p.route === '/visits/')).toBeDefined();
+    await run.undo();
+    expect(session.state).toEqual(before);
+  });
+
+  it.each([
+    'Create a Visits page and do not link it in the header.',
+    'Create a Visits page but never add it to the footer.',
+    'Add a Visits page and link to the header.',
+    'Create a Visits page with a restaurant menu.',
+    'Create a Visits page with the text “Join the club and link it in the header.”',
+    'Create a Visits page. I will put it in the footer.',
+    'Create a Visits page and add a Tours page and put it in the footer.',
+    'Create a Visits page and link it in the header if the owner approves.'
+  ])('leaves the menu choice to the normal page settings for “%s”', (text) => {
+    expect(requestedNewPage(text)).toEqual({});
+  });
+
   it('keeps page options available after the author grants site access and can retry with a free address', async () => {
     const session = await deviceProject(start());
     const before = session.state;

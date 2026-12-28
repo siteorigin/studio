@@ -12,6 +12,7 @@ import type { RebuildBrief } from './theme-rebuild';
 import type { ModelCapabilities, ToolDefinition } from './types';
 import { pageIdFor, hasMorePages, selectionAbridged } from './context';
 import { upsertToolSchema } from './macros';
+import type { NewPageRequest } from './scope';
 import { BRAND_FOCUSED_DESCRIPTION, brandToolSchema } from './brand';
 import { archiveSeoToolSchema, pageSeoToolSchema, SITE_SEO_FOCUSED_DESCRIPTION, siteSeoToolSchema } from './seo-tools';
 import { hasSources } from './source-tools';
@@ -107,7 +108,7 @@ export interface RunTools {
   /** One local first read with no arguments left to choose. */
   initialPageRead?: { pageId: string; nodeId?: string };
   /** A new on-device page. A completeness retry may finish just the page it created. */
-  buildingPage?: { route?: string; finish?: { pageId: string; label: string } };
+  buildingPage?: NewPageRequest & { finish?: { pageId: string; label: string } };
   /** One complete, narrowly requested change to the selection. */
   selectionFocus?: SelectionFocus;
   /** A first draft solely from the author’s facts about this page. */
@@ -533,6 +534,8 @@ function runTools(opts: {
   openGroup?: (g: ToolGroup) => boolean;
   /** A grammar's first sections, chosen from the request and the page. */
   firstSections?: readonly string[];
+  /** One requested link without opening unrelated page settings. */
+  pageMenu?: NewPageRequest['menu'];
   codeEnabled: boolean;
   definitionOps: boolean;
   /** The run is about a component's own design (edited everywhere): the general tools for a larger model, and for any
@@ -652,7 +655,8 @@ function runTools(opts: {
     const name = 'upsert_page_with_sections';
     if (capabilities.toolSelection !== 'compact' || !opts.openGroup || opts.openGroup('page_options'))
       return { name, ...describeUpsert(!!opts.blockRequest), parameters };
-    const { slug, title, sections } = parameters.properties as Record<string, unknown>;
+    const { slug, title, sections, addToHeaderNav, addToFooterNav } = parameters.properties as Record<string, unknown>;
+    const link = opts.pageMenu === 'header' ? { addToHeaderNav } : opts.pageMenu === 'footer' ? { addToFooterNav } : {};
     const description = route
       ? `Add sections only to the page at ${route}. Use its slug.`
       : 'Create or update one page. Use its path as slug. For menu links, request page_options first.';
@@ -662,7 +666,7 @@ function runTools(opts: {
       brief: description,
       parameters: {
         ...parameters,
-        properties: { slug, title, sections }
+        properties: { slug, title, ...link, sections }
       }
     };
   };

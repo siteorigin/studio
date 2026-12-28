@@ -1433,11 +1433,13 @@ function minimalSplit(
       : []),
     ...(!ask && offered('upsert_page_with_sections')
       ? [
-          offeredGroups(run.tools.find((t) => t.name === 'request_tools')).includes('page_options')
-            ? run.sharedLinks
-              ? SHARED_LINKS_HINT
-              : PAGE_OPTIONS_HINT
-            : SAMPLE_PRICES_SHORT
+          run.buildingPage?.menu
+            ? `Set ${run.buildingPage.menu === 'header' ? 'addToHeaderNav' : 'addToFooterNav'} to true in the new page call to link it from the ${run.buildingPage.menu}. For other settings request page_options.`
+            : offeredGroups(run.tools.find((t) => t.name === 'request_tools')).includes('page_options')
+              ? run.sharedLinks
+                ? SHARED_LINKS_HINT
+                : PAGE_OPTIONS_HINT
+              : SAMPLE_PRICES_SHORT
         ]
       : []),
     ...(!ask && describerOf(run) ? [describeShort(describerOf(run)!).trim()] : []),

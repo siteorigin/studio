@@ -44,7 +44,7 @@ import { NoteStage, type notesAsked } from './note-tools';
 import type { PreviewCheck } from './preview-check';
 import { InspectionLog } from './report';
 import type { RouteTarget } from './routing';
-import type { Authority, CodePartTexts } from './scope';
+import type { Authority, CodePartTexts, NewPageRequest } from './scope';
 import type { screenshotImages } from './screenshots';
 import type { SelectionTarget } from './selection';
 import type { ShopifyToolHost } from './shopify-tools';
@@ -330,7 +330,7 @@ export class RunAttempt {
   /** An excerpt-only request stays bound to the article read for this attempt. */
   localExcerpt?: import('./local-excerpt').ExcerptChoice;
   /** Start a request for a new page with the page builder, even when the model reads an existing page. */
-  localNewPage?: { route?: string };
+  localNewPage?: NewPageRequest;
   /** One precise brand change the local editor may offer after the author grants site scope. */
   localBrand?: import('./local-brand').BrandOffer;
   /** The local editor's isolated check, valid for this component and this request only. */
