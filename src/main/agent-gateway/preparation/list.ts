@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { PageWrites } from '../page-writes';
 import type { Reply } from '../gateway';
 import { bindGuide, checkPlan, type Read } from './bind';
-import { slotName, type changeList, type guide, type prepare } from './args';
+import { usesSelection, slotName, type changeList, type guide, type prepare } from './args';
 import type { InputSource } from './sources';
 
 type Guide = z.infer<typeof guide>;
@@ -59,7 +59,7 @@ function supported(g: Guide) {
     g.steps.some(
       (s) =>
         s.tool === 'studio_look' ||
-        s.input.target === '$selection' ||
+        usesSelection(s) ||
         'proposal' in s ||
         (s.tool === 'studio_read' && !['read_page', 'inspect_element', 'inspect_styles'].includes(s.operation))
     )

@@ -22,7 +22,7 @@ import { JOURNEY_ARGS } from '../journey-args';
 import { RESPONSIVE_ARGS, SITE_LAYOUT_ARGS } from '../responsive-args';
 import { lookProblem, SURFACE } from '../surface';
 import { inputSources, type InputSource, resolved } from './sources';
-import { guideContext, useDevice, slotName, automatic, type expected, type prepare, type guide } from './args';
+import { guideContext, usesSelection, useDevice, slotName, automatic, type expected, type prepare, type guide } from './args';
 import { prepareBatch } from './batch';
 import { isFeedback, prepareFeedback } from './feedback';
 
@@ -243,7 +243,7 @@ export async function bindGuide(
   }
   // Keep answers separate from addresses. In particular "$heading" can
   // name the text being supplied and the target of a write in the same step.
-  const selectedSteps = steps.filter((s) => s.input.target === '$selection');
+  const selectedSteps = steps.filter(usesSelection);
   const reserved = [
     'page',
     ...(selectedSteps.length ? [] : ['selection']),
@@ -357,6 +357,12 @@ export async function bindGuide(
       return unavailable('The selection changed. Read studio_context again.');
     pageId = target.owner.id;
     bindings.set('selection', target);
+    for (const step of selectedSteps) {
+      if (step.tool !== 'studio_read' || step.operation !== 'compare_layout') continue;
+      if (step.input.pageId !== '$page' && step.input.pageId !== pageId)
+        return unavailable('Use the selected page for the layout comparison.');
+      bindings.set('page', pageId);
+    }
   }
   const fields = new Set<string>();
   // Substitute complete values once. A literal "$price" in user copy is data.

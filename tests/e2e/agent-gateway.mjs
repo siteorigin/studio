@@ -1378,6 +1378,44 @@ try {
   assert.deepEqual(text, { heading: before.props.heading });
   const [field] = Object.keys(text);
   assert.deepEqual(target.owner, { kind: 'page', id: home.id });
+  step('use the current selection for a saved layout check without a remote lookup');
+  const measurementTask = 'Check the selected heading at the phone breakpoint';
+  const layoutPlan = (
+    await ok('studio_read', {
+      operation: 'prepare_guide',
+      input: {
+        task: measurementTask,
+        template: {
+          status: 'guide',
+          goal: measurementTask,
+          verify: 'Check the selected text at both widths.',
+          steps: [
+            {
+              tool: 'studio_read',
+              operation: 'compare_layout',
+              input: { pageId: '$page', refs: ['$selection'], widths: [767, 768], text: true }
+            }
+          ]
+        },
+        prepare: { projectId: selection.projectId, revision: selection.revision, reuse: true }
+      }
+    })
+  ).body;
+  assert.equal(layoutPlan.status, 'ready', JSON.stringify(layoutPlan));
+  assert.equal(layoutPlan.steps.length, 1);
+  assert.equal(layoutPlan.preview, undefined);
+  assert.equal(layoutPlan.prepared, undefined);
+  const [{ tool, ...argumentsForRead }] = layoutPlan.steps;
+  assert.equal(tool, 'studio_read');
+  assert.deepEqual(argumentsForRead.input.refs, [target]);
+  assert.equal(argumentsForRead.input.pageId, home.id);
+  const headingFlow = (await ok(tool, argumentsForRead)).body;
+  assert.deepEqual(
+    headingFlow.views.map((v) => v.width),
+    [767, 768]
+  );
+  for (const v of headingFlow.views) assert.ok(v.targets[0].text[0].widths.length > 0);
+  assert.equal((await ok('studio_context')).body.revision, selection.revision);
   step('inspect the open phone menu without leaving the page changed');
   const controls = async (openDisclosure) =>
     (

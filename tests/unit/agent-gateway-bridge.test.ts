@@ -3685,6 +3685,63 @@ describe('preparing guidance on the open project', () => {
     expect(r.session.state).toBe(before);
   });
 
+  it('binds the selected part and page for a layout read, including changes of selection during lookup', async () => {
+    const { r, a, fetch, context } = await prepare();
+    const { state } = r.session;
+    const page = state.pages[state.site.homePageId];
+    const hero = page.nodes[page.rootIds[0]];
+    if (hero.kind !== 'instance') throw Error('Expected a hero');
+    const owner = { kind: 'page' as const, id: page.id };
+    const selection = {
+      owner,
+      instancePath: [hero.id],
+      nodeId: state.components[hero.definitionId].parts.heading.nodeId,
+      partId: 'heading'
+    };
+    const ref = { owner, nodeId: hero.id, partId: 'heading' };
+    const initial = await r.studio.editor({ report: true });
+    if (!('now' in initial)) throw Error('Expected an editor');
+    let active = true;
+    r.studio.editor = async () => ({ ...initial, now: { ...initial.now, selection: active ? selection : null } });
+    const task = 'Check the selected item on phone and desktop';
+    const inputs = { pageId: '$page', refs: ['$selection'], widths: [390, 1280], spacing: 'vertical' };
+    const reply = (input: unknown = inputs) =>
+      Response.json({
+        status: 'guide',
+        goal: task,
+        verify: 'Check both adjacent boxes.',
+        steps: [{ tool: 'studio_read', operation: 'compare_layout', input }]
+      });
+    fetch.mockImplementation(async () => reply());
+    const ask = async (options: Record<string, unknown> = {}) =>
+      (await a.call('studio_runbook', { task, prepare: { ...context, page: undefined, reuse: true, ...options } })).body;
+    const result = await ask();
+    expect(result).toMatchObject({
+      status: 'ready',
+      steps: [{ operation: 'compare_layout', input: { ...inputs, pageId: page.id, refs: [ref] } }]
+    });
+    expect(result).not.toHaveProperty('prepared');
+    expect(result).not.toHaveProperty('preview');
+    expect(await ask({ page: '/', values: { selection: ref } })).toMatchObject({ status: 'ready' });
+    expect(await ask({ page: '/about/' })).toMatchObject({ status: 'unavailable' });
+    expect(await ask({ values: { selection: { ...ref, partId: 'lead' } } })).toMatchObject({ status: 'unavailable' });
+    fetch.mockImplementationOnce(async () => reply({ ...inputs, widths: '$widths' }));
+    const needed = await ask();
+    expect(needed).toMatchObject({ status: 'needs_input', fields: ['widths'] });
+    expect(needed).not.toHaveProperty('prepared');
+    fetch.mockImplementationOnce(async () => reply({ ...inputs, pageId: '/about/' }));
+    expect(await ask()).toMatchObject({ status: 'unavailable' });
+    fetch.mockImplementationOnce(async () => {
+      active = false;
+      return reply();
+    });
+    expect(await ask()).toMatchObject({ status: 'unavailable' });
+    expect(await ask()).toMatchObject({ status: 'unavailable' });
+    for (const [, init] of fetch.mock.calls) expect(JSON.parse(String(init.body))).toEqual({ task, local: false });
+    expect(r.session.state).toBe(state);
+    expect((await a.call('studio_context')).body.proposals).toEqual([]);
+  });
+
   it('keeps a selection on its page and rechecks it if the author clicks elsewhere without editing', async () => {
     const { r, a, fetch, context } = await prepare();
     const { state } = r.session;

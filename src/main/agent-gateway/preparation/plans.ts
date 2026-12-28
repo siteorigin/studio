@@ -12,7 +12,7 @@ import { textRevisions } from '../text-revision-args';
 import { directEdit as edit, preparedId } from '../surface';
 import { briefRows } from './feedback';
 import type { Read } from './bind';
-import { pick, type expected, type fillList, type guide, type prepare, type changeList } from './args';
+import { usesSelection, pick, type expected, type fillList, type guide, type prepare, type changeList } from './args';
 
 type Options = z.infer<typeof prepare>;
 type Guide = z.infer<typeof guide>;
@@ -204,8 +204,7 @@ export class PreparedEdits {
       (plan.guide.status === 'guide' &&
         plan.guide.steps.some(
           (s) =>
-            s.input.target === '$selection' ||
-            (s.tool !== 'studio_look' && (s.operation === 'draft_site_copy' || s.operation === 'ask_local_assistant'))
+            usesSelection(s) || (s.tool !== 'studio_look' && (s.operation === 'draft_site_copy' || s.operation === 'ask_local_assistant'))
         ))
     )
       return result;

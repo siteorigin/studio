@@ -35,6 +35,15 @@ const step = z.union([
     .strictObject({ tool: z.enum(['studio_read', 'studio_edit']), operation: name, input })
     .refine(({ operation, input }) => operation !== 'draft_site_copy' || (input.task !== 'quotes' && !('picks' in input)))
 ]);
+// Live editor selections are always resolved locally, including a reference
+// in the list that compare_layout measures. They cannot be reused later.
+export function usesSelection(s: z.infer<typeof step>) {
+  return (
+    s.input.target === '$selection' ||
+    (s.tool === 'studio_read' && s.operation === 'compare_layout' && Array.isArray(s.input.refs) && s.input.refs.includes('$selection'))
+  );
+}
+
 export const guide = z
   .strictObject({
     status: z.literal('guide'),
