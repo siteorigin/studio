@@ -804,6 +804,7 @@ describe('optional runbook guidance', () => {
       additionalProperties: false,
       properties: {
         task: { description: expect.stringContaining('private data') },
+        browse: { type: 'boolean', description: expect.stringContaining('topic') },
         prepare: {
           description: expect.stringMatching(/local/i),
           required: ['projectId', 'revision'],
@@ -834,6 +835,77 @@ describe('optional runbook guidance', () => {
     fetch.mockResolvedValueOnce(Response.json(guide));
     expect((await call('studio_runbook', { task: guide.goal })).body).toEqual({ ...guide, guidanceSource });
     expect(JSON.parse(fetch.mock.calls[1][1].body)).toEqual({ task: guide.goal, local: false });
+  });
+
+  it('browses public topics a level at a time without an open project or an implicit follow-up', async () => {
+    configure();
+    const fetch = vi.fn();
+    vi.stubGlobal('fetch', fetch);
+    const { call } = await agent();
+    const groups = { status: 'topics', topics: ['Layout and design', 'Photo library'] };
+    const page = { status: 'topics', topics: ['Image descriptions'] };
+    const answers = {
+      status: 'choices',
+      choices: Array.from({ length: 5 }, (_, i) => ({ effect: i ? 'inspect' : 'edit', goal: 'Image check ' + i }))
+    };
+    for (const [task, reply] of [
+      [undefined, groups],
+      ['Photo library', page],
+      ['Image descriptions', answers]
+    ] as const) {
+      fetch.mockResolvedValueOnce(Response.json(reply));
+      const request = { browse: true, ...(task ? { task } : {}) };
+      const result = await call('studio_runbook', request);
+      expect(result.body).toEqual({
+        ...reply,
+        guidanceSource,
+        next: expect.stringContaining(reply.status === 'topics' ? 'browse' : 'studio_find')
+      });
+      expect(JSON.parse(fetch.mock.calls.at(-1)![1].body)).toEqual({ ...request, local: false });
+    }
+    expect(fetch).toHaveBeenCalledTimes(3);
+    fetch.mockResolvedValueOnce(Response.json(guide));
+    expect((await call('studio_runbook', { task: answers.choices[0].goal })).body).toEqual({ ...guide, guidanceSource });
+    expect(JSON.parse(fetch.mock.calls.at(-1)![1].body)).toEqual({ task: answers.choices[0].goal, local: false });
+  });
+
+  it('keeps browsing distinct from search, editing and local preparation', async () => {
+    configure();
+    const fetch = vi.fn();
+    vi.stubGlobal('fetch', fetch);
+    const { call } = await agent();
+    const browse = (input = {}) => call('studio_runbook', { browse: true, ...input });
+    for (const other of [
+      { local: true },
+      { prepare: { projectId: 'site', revision: 1 } },
+      { fill: { prepared: 'r_' + 'a'.repeat(22), inspect: true } },
+      { search: true },
+      { task: ['First', 'Second'] },
+      { task: '/client/' },
+      { task: 'Help\nReview' },
+      { task: 'a'.repeat(57) }
+    ])
+      expect(await browse(other)).toMatchObject({ isError: true, body: { status: 'invalid' } });
+    expect(fetch).not.toHaveBeenCalled();
+    const topic = { status: 'topics', topics: ['Images'] };
+    for (const reply of [
+      guide,
+      { ...topic, steps: [] },
+      { ...topic, topics: [] },
+      { ...topic, topics: ['Images', 'images'] },
+      { ...topic, topics: [token] },
+      { ...topic, topics: ['Text\nimages'] },
+      { ...topic, topics: ['a'.repeat(57)] },
+      { ...topic, topics: Array.from({ length: 17 }, (_, i) => 'Group ' + i) },
+      { status: 'choices', choices: Array.from({ length: 17 }, (_, i) => ({ effect: 'inspect', goal: 'Review ' + i })) }
+    ]) {
+      fetch.mockResolvedValueOnce(Response.json(reply));
+      expect((await browse({ task: 'Review' })).body).toEqual(decline.body);
+    }
+    for (const args of [{ task: 'Reports' }, { task: 'Reports', search: true }]) {
+      fetch.mockResolvedValueOnce(Response.json(topic));
+      expect((await call('studio_runbook', args)).body).toEqual(decline.body);
+    }
   });
 
   it('keeps search replies separate from steps and rejects duplicates, credentials or extra instructions', async () => {
