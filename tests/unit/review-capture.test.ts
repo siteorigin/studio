@@ -14,6 +14,7 @@ const env = vi.hoisted(() => ({
   clearing: 0,
   overlapped: false,
   clearMs: 5,
+  reset: undefined as undefined | ((partition: string) => Promise<void>),
   requests: [] as Array<(details: { resourceType: string; url: string }, done: (r: { cancel: boolean }) => void) => void>
 }));
 
@@ -123,9 +124,20 @@ vi.mock('electron', () => {
       return new Promise<void>((r) => setTimeout(() => (env.clearing--, env.cleared++, r()), env.clearMs));
     }
   };
-  return { BrowserWindow, session: { fromPartition: () => ses } };
+  const sessions = new Map<string, typeof ses & { partition: string }>();
+  return {
+    BrowserWindow,
+    session: {
+      fromPartition: (id: string) => {
+        if (!env.reset) return ses;
+        if (!sessions.has(id)) sessions.set(id, { ...ses, partition: id, clearStorageData: () => env.reset!(id) });
+        return sessions.get(id);
+      }
+    }
+  };
 });
 
+const { OPEN_MS } = await import('../../src/main/hidden-page');
 const { createReviewShooter } = await import('../../src/main/review-capture');
 
 beforeEach(() => {
@@ -134,6 +146,7 @@ beforeEach(() => {
   env.cleared = 0;
   env.clearing = 0;
   env.overlapped = false;
+  env.reset = undefined;
   env.clearMs = 5;
 });
 
@@ -200,6 +213,150 @@ describe('the review capture window', () => {
     expect((await take()).ok).toBe(true);
   });
 
+  // Stand in for the separate in-memory sessions in Electron. A delayed
+  // reset is released explicitly, even if an assertion stops a test.
+  function delayedReset(block: (id: string, first: string) => boolean) {
+    vi.useFakeTimers();
+    const shooter = createReviewShooter();
+    let release!: () => void;
+    const waiting = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const resets: string[] = [];
+    env.reset = (id) => {
+      resets.push(id);
+      return block(id, resets[0]) ? waiting : Promise.resolve();
+    };
+    const take = (width: number, agent = false) =>
+      shooter.shoot('http://127.0.0.1:1/', width, undefined, agent ? { mounts: true } : undefined);
+    const close = async () => {
+      release();
+      shooter.dispose();
+      await vi.advanceTimersByTimeAsync(OPEN_MS);
+      vi.useRealTimers();
+    };
+    return { take, shooter, resets, release, close };
+  }
+
+  it('does not make an independent first visit wait for another partition to clear', async () => {
+    const { take, resets, release, close } = delayedReset((id, first) => id === first);
+    try {
+      const a = take(390, true);
+      const b = take(1280);
+      await vi.advanceTimersByTimeAsync(250);
+      expect(new Set(resets).size).toBe(2);
+      expect(env.windows.map((w) => w.options.width)).toEqual([1280]);
+      expect(env.windows[0].options.webPreferences).toMatchObject({ session: { partition: resets[1] } });
+      release();
+      await vi.advanceTimersByTimeAsync(250);
+      expect((await Promise.all([a, b])).map((r) => r.ok)).toEqual([true, true]);
+      expect(env.windows.map((w) => w.options.width)).toEqual([1280, 390]);
+      expect(env.windows.every((w) => w.destroyed)).toBe(true);
+    } finally {
+      await close();
+    }
+  });
+
+  it('keeps the original deadline and uses only a cleared partition when the usual one stalls', async () => {
+    const { take, resets, release, close } = delayedReset((id, first) => id === first);
+    try {
+      const picture = take(390);
+      await vi.advanceTimersByTimeAsync(OPEN_MS - 1);
+      expect(new Set(resets).size).toBe(2);
+      expect(env.windows).toHaveLength(1);
+      expect(env.windows[0].options.webPreferences).toMatchObject({ session: { partition: resets[1] } });
+      expect((await picture).ok).toBe(true);
+      expect(env.windows[0].destroyed).toBe(true);
+      release();
+      await vi.advanceTimersByTimeAsync(OPEN_MS);
+      expect(env.windows).toHaveLength(1);
+      const next = take(1280);
+      await vi.advanceTimersByTimeAsync(OPEN_MS);
+      expect((await next).ok).toBe(true);
+      expect(resets).toHaveLength(3);
+      expect(env.windows).toHaveLength(2);
+    } finally {
+      await close();
+    }
+  });
+
+  it('opens no page when every reset stalls and starts no more after disposal', async () => {
+    const { take, shooter, resets, release, close } = delayedReset(() => true);
+    try {
+      const picture = take(390);
+      await vi.advanceTimersByTimeAsync(OPEN_MS);
+      expect(await picture).toMatchObject({ ok: false, detail: expect.stringContaining('first visit') });
+      expect(new Set(resets).size).toBe(2);
+      expect(env.windows).toHaveLength(0);
+      const next = take(1280);
+      shooter.dispose();
+      await vi.advanceTimersByTimeAsync(OPEN_MS);
+      expect(await next).toMatchObject({ ok: false, detail: 'The capture was stopped.' });
+      expect(resets).toHaveLength(2);
+      release();
+      await vi.advanceTimersByTimeAsync(OPEN_MS);
+      expect(env.windows).toHaveLength(0);
+    } finally {
+      await close();
+    }
+  });
+
+  it('still uses the original clean session when the spare fails', async () => {
+    vi.useFakeTimers();
+    const shooter = createReviewShooter();
+    const url = 'http://127.0.0.1:1/';
+    const resets: string[] = [];
+    env.reset = async (id) => {
+      resets.push(id);
+      if (resets.length === 1) await new Promise<void>((r) => setTimeout(r, OPEN_MS * 0.75));
+      else throw Error('spare unavailable');
+    };
+    try {
+      const picture = shooter.shoot(url, 390);
+      await vi.advanceTimersByTimeAsync(OPEN_MS - 1);
+      expect(new Set(resets).size).toBe(2);
+      expect((await picture).ok).toBe(true);
+      expect(env.windows).toHaveLength(1);
+      expect(env.windows[0].options.webPreferences).toMatchObject({ session: { partition: resets[0] } });
+      expect(env.windows[0].destroyed).toBe(true);
+    } finally {
+      shooter.dispose();
+      vi.useRealTimers();
+    }
+  });
+
+  it('still takes a fresh picture after a synchronous reset failure', async () => {
+    const shooter = createReviewShooter();
+    const url = 'http://127.0.0.1:1/';
+    let attempts = 0;
+    env.reset = () => {
+      if (!attempts++) throw Error('reset failed');
+      return Promise.resolve();
+    };
+    expect(await shooter.shoot(url, 390)).toMatchObject({ ok: false, reason: 'failed', detail: expect.stringContaining('first visit') });
+    expect(env.windows).toHaveLength(0);
+    expect((await shooter.shoot(url, 834)).ok).toBe(true);
+    expect(env.windows).toHaveLength(1);
+    expect(env.windows[0].destroyed).toBe(true);
+    expect(attempts).toBe(2);
+  });
+
+  it('opens no late window if the caller stops while two resets are running', async () => {
+    const { resets, release, close, shooter } = delayedReset(() => true);
+    const controller = new AbortController();
+    try {
+      const picture = shooter.shoot('http://127.0.0.1:1/', 390, controller.signal, { mounts: true });
+      await vi.advanceTimersByTimeAsync(OPEN_MS - 1);
+      expect(new Set(resets).size).toBe(2);
+      controller.abort();
+      release();
+      await vi.advanceTimersByTimeAsync(OPEN_MS);
+      expect(await picture).toMatchObject({ ok: false, detail: 'The capture was stopped.' });
+      expect(env.windows).toHaveLength(0);
+    } finally {
+      await close();
+    }
+  });
   it('takes no picture once the capture is called off', async () => {
     const stop = new AbortController();
     stop.abort();

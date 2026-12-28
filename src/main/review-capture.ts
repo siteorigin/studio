@@ -4,8 +4,8 @@
  * are main/review-shot's, spoken through the window's DevTools session.
  */
 import { CaptureQueue, CaptureUnavailable } from './capture-queue';
-import type { BrowserWindow } from 'electron';
-import { guardedSession, inHiddenPage, within } from './hidden-page';
+import type { BrowserWindow, Session } from 'electron';
+import { guardedSession, inHiddenPage, OPEN_MS, within } from './hidden-page';
 import { shootReviewPage, type CdpPage, type ReviewFailure, type ReviewOutline, type ReviewShot, type ShotOptions } from './review-shot';
 import type { OutlineRequest } from './review-outline';
 
@@ -25,8 +25,56 @@ export function createReviewShooter(): ReviewShooter {
   const open = new Set<BrowserWindow>();
   /** How many times the windows were disposed of: a picture that began before the last one opens none. */
   let disposals = 0;
-  /** The last clear of the windows' stored state, finished or not. */
-  let lastClear: Promise<unknown> = Promise.resolve();
+  // A slow reset may outlive its picture. Never give that session to
+  // another picture until all earlier resets have finished.
+  const clearing = new WeakMap<Session, Promise<void>>();
+  function reset(ses: Session) {
+    const prior = clearing.get(ses) ?? Promise.resolve();
+    const fresh = within(
+      prior.then(() => true),
+      false
+    ).then(async (free) => {
+      if (!free) return;
+      try {
+        await ses.clearStorageData();
+        return ses;
+      } catch {
+        return undefined;
+      }
+    });
+    clearing.set(
+      ses,
+      Promise.all([prior, fresh]).then(() => undefined)
+    );
+    return fresh;
+  }
+
+  // Each slot has its own in-memory session. If its reset stalls,
+  // use the second half of the same deadline to try one spare. The
+  // spare needs its own successful reset and never opens a second window.
+  async function firstVisit(slot: number, stopped: () => boolean) {
+    const name = PARTITION + '-' + slot;
+    const session = guardedSession(name);
+    const primary = reset(session);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const pending = new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, OPEN_MS / 2);
+    });
+    const spare = pending
+      .then(async () => {
+        if (!stopped()) {
+          const other = guardedSession(name + '-spare');
+          if (other !== session) return (await reset(other)) ?? primary;
+        }
+        return primary;
+      })
+      .catch(() => primary);
+    try {
+      return await within(Promise.race([primary, spare]), undefined);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
 
   const capture = async <T extends ReviewShot | ReviewOutline>(
     source: 'agent' | 'author',
@@ -38,29 +86,10 @@ export function createReviewShooter(): ReviewShooter {
     try {
       return await queue.run<T | ReviewFailure>(source, signal, async (slot) => {
         if (generation !== disposals) throw new CaptureUnavailable('The capture was stopped.');
-        // Concurrent pages must not clear each other's first visit.
-        const ses = guardedSession(PARTITION + '-' + slot);
-        // Each picture starts as a first visit: nothing a page stored, and no worker it registered, at another width.
-        // One clear at a time, each after the last (chained before anything is awaited): an earlier one still running,
-        // its picture called off, would wipe this one's page.
-        const prior = lastClear;
-        const clear = within(
-          prior.then(() => true),
-          false
-        ).then((free) =>
-          free
-            ? ses.clearStorageData().then(
-                () => true,
-                () => false
-              )
-            : false
-        );
-        // The next waits for this clear and for every earlier one still running, even one this picture gave up waiting for.
-        lastClear = Promise.all([prior, clear]).then(() => undefined);
-        const cleared = await within(clear, false);
-        // Called off, or the windows disposed of, meanwhile: no window is made for it.
-        if (signal?.aborted || generation !== disposals) return { ok: false, reason: 'failed', detail: 'The capture was stopped.' };
-        if (!cleared)
+        const stopped = () => !!signal?.aborted || generation !== disposals;
+        const ses = await firstVisit(slot, stopped);
+        if (stopped()) return { ok: false, reason: 'failed', detail: 'The capture was stopped.' };
+        if (!ses)
           return {
             ok: false,
             reason: 'failed',
