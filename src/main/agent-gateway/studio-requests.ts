@@ -1773,6 +1773,7 @@ export const CHANNELS_LEFT_OUT: Readonly<Record<string, string>> = {
   'project:gitPublicationAuthor': APP,
   'project:gitSetPublicationAuthor': APP,
   'project:stopReviewCapture': CANCEL,
+  'project:reviewPicture': 'export_review_sheet saves a round with all its pictures.',
   'project:deleteReviewEdition': 'What a client reviewed is deleted by the user.',
   'project:prepareComponentPreview': UI,
   'project:releaseComponentPreview': UI,
