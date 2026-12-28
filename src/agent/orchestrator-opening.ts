@@ -3,7 +3,7 @@ import { themeDefinition } from '@engine/install';
 import { getTree } from '@engine/tree';
 import { contentModeOn } from '@pipeline/content-mode';
 import { localStudentName } from '@shared/ai-students';
-import { type ChatContext, codeModeOff } from '@shared/api';
+import { type ChatContext, codeModeOff, turnSteers } from '@shared/api';
 import { type ArchiveTerm, linkableIndexes } from '@shared/archives';
 import { entryLabel, postEntryNoun } from '@shared/collections';
 import { refExists } from '@shared/model';
@@ -332,6 +332,24 @@ function preservedPaletteBrand(words: string) {
   return change[1];
 }
 
+// A small model may still carry out an earlier imperative after the author
+// retracts it. Only act on a final, standalone withdrawal, never on supplied
+// copy, "leave everything else alone" or a request followed by a new edit.
+function withdrawnEdit(request: string) {
+  const last = withoutQuotedText(request, ' @ ')
+    .trim()
+    .replace(/[.!…]+$/, '')
+    .replace(/(?:,\s*|\s+)(?:please|thanks|thank you)$/i, '')
+    .split(/[.!?;,\n—–]|\s-\s/)
+    .at(-1)!
+    .trim()
+    .replace(/\s+/g, ' ')
+    .replace(/^(?:actually|please|on second thought|no) /i, '');
+  return /^(?:never ?mind|i changed my mind|cancel (?:that|this)|forget that|ignore my (?:last|previous) request|(?:leave|keep) (?:it|this|everything) (?:alone|untouched|unchanged|as it (?:is|was)))$/i.test(
+    last
+  );
+}
+
 // The compact editor can spend many turns looking for a tool its scope
 // cannot offer. Ask through the same grant as request_clarification before
 // inference. The author can keep the existing boundary or grant one page.
@@ -339,7 +357,6 @@ async function prepareLocalScope(attempt: RunAttempt) {
   const { authority, selected, current, session, gateText } = attempt;
   if (
     !attempt.ad.onDevice ||
-    !attempt.toolCaps.sectionEdits ||
     attempt.teacher ||
     attempt.delegation ||
     attempt.ask ||
@@ -348,6 +365,12 @@ async function prepareLocalScope(attempt: RunAttempt) {
     attempt.ctl.carried
   )
     return true;
+  // A component review already has a read-only inspection path.
+  if (attempt.phoneReview?.request !== 'review' && !turnSteers(attempt.msg).length && withdrawnEdit(gateText)) {
+    await endUnusedRun(attempt, 'no-changes', UNCHANGED);
+    return false;
+  }
+  if (!attempt.toolCaps.sectionEdits) return true;
   if (authority.kind === 'selection' && selected?.texts?.pickedItem) {
     const reply = selectedItemReply(session.state, selected, attempt.userMsg.text);
     if (reply) {

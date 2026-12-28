@@ -2129,6 +2129,54 @@ describe('SiteOrigin Studio’s own model loader', () => {
     expect(session.state).toEqual(before);
   });
 
+  it.each([
+    'Change the site name to Gingham House. Actually, never mind. Keep everything as it was.',
+    'Change the site name to Gingham House — on second thought, leave it alone.',
+    'Rename the site to Gingham House.\nCancel that!',
+    'Rename the site to Gingham House. Actually never mind, thanks.',
+    'Rename the site to Gingham House; forget that please!',
+    'Change the site-wide brand colour to #012345. I changed my mind.'
+  ])('stops a withdrawn local instruction before inference or a scope question: %s', async (text) => {
+    const { session, send } = await offlineEditor('local-2b', false, false, true, true);
+    const before = structuredClone(session.state);
+    const revision = session.revision;
+    const { bodies, message } = await send(
+      text,
+      { scope: text.includes('colour') ? 'page' : 'site' },
+      [
+        { id: 'tools', name: 'request_tools', args: { groups: ['brand'] } },
+        { id: 'name', name: 'update_site_brand', args: { siteName: 'Gingham House' } }
+      ],
+      'no-changes',
+      'Renamed the site.',
+      (choices) => choices[0]
+    );
+    expect(bodies).toHaveLength(0);
+    expect(message?.questions ?? []).toHaveLength(0);
+    expect(message?.result).toMatchObject({ canUndo: false, summary: 'Nothing in the site was changed.' });
+    expect(session.revision).toBe(revision);
+    expect(session.state).toEqual(before);
+  });
+
+  it.each([
+    'Change the site name to “Stop. Never mind.”',
+    'Cancel that. Rename the site to “Stop. Never mind.” Leave everything else as it was.'
+  ])('keeps quoted copy and a later instruction actionable: %s', async (text) => {
+    const { session, send } = await offlineEditor('local-2b', false, false, true, true);
+    const before = structuredClone(session.state);
+    const siteName = 'Stop. Never mind.';
+    const cancelled = await send('Rename the site to Lost Lake. Never mind.', { scope: 'site' }, [], 'no-changes');
+    expect(cancelled.bodies).toHaveLength(0);
+    expect(session.state).toEqual(before);
+    const { undo } = await send(text, { scope: 'site' }, [
+      { id: 'tools', name: 'request_tools', args: { groups: ['brand'] } },
+      { id: 'name', name: 'update_site_brand', args: { siteName } }
+    ]);
+    expect(session.state.site.name).toBe(siteName);
+    expect((await undo()).ok).toBe(true);
+    expect(session.state).toEqual(before);
+  });
+
   it.each([true, false])('asks before leaving page scope for a site-wide palette and respects approval %s', async (allow) => {
     const { session, send } = await offlineEditor('local-4b', false, false, true, true);
     const before = structuredClone(session.state);
