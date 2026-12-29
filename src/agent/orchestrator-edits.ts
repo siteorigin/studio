@@ -27,6 +27,7 @@ import { spacingAnswer, spacingQuestion } from './selection-spacing';
 import { addActivity, readRevision, refused, restoredNothingMore } from './orchestrator-project';
 import { READ_ONLY_REFUSAL, batchChecks } from './orchestrator-prompts';
 import { approveRouting, askUser } from './orchestrator-questions';
+import { localCopyChange } from './local-copy-change';
 import { componentLineChoices, misplacedComponentText } from './local-component-text';
 import { groupedChoices } from './item-choice';
 import { listDescription, listTitleEdit } from './local-list-edit';
@@ -224,6 +225,15 @@ function directLocalRequest(attempt: RunAttempt) {
 
 function directLocalText(attempt: RunAttempt) {
   return !attempt.ask && !attempt.session.readOnly && directLocalRequest(attempt);
+}
+
+export async function chooseLocalCopy(attempt: RunAttempt) {
+  if (!directLocalText(attempt) || !attempt.toolCaps.sectionEdits || attempt.userMsg.context?.selectionText) return;
+  const { session, authority, userMsg } = attempt;
+  const plan = localCopyChange(session.state, authority, userMsg.text);
+  if (!plan) return;
+  if (!plan.operation) return { status: 'no-changes' as const, summary: plan.summary };
+  return applyChosenText(attempt, plan.operation, session.revision, 'Edit text', plan.summary);
 }
 
 // An explicit measurement question in Edit is still read-only. Do not make the
