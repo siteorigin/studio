@@ -182,6 +182,12 @@ export type GitRemoteRelation = 'absent' | 'current' | 'behind' | 'ahead' | 'div
 export type GitRemoteCheckResult = { ok: true; relation: GitRemoteRelation; tip: string | null; local: string | null } | GitRemoteFailure;
 
 export interface GitRemotePublishRequest {
+  /** A caller can stop this push by its own ID without stopping a different publisher. */
+  id?: string;
+  /** When publishing after review, only the checked project revision may be staged. */
+  checked?: number;
+  /** The branch the author reviewed, absent at the host when null. A change requires a fresh decision. */
+  expectedTip?: string | null;
   /** The snapshot's designPuts as it was asked for (#5406): another design landed since stops it. */
   designSeen?: number;
   /** The connection the author was shown (GitRemote.bindingId): one changed since publishes nothing. */

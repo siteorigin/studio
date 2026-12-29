@@ -8,7 +8,7 @@
 // stood in for: the main process's review handlers are replaced (as export-dialog.mjs replaces the website export), so
 // a capture holds at a known picture for its progress, and the two rounds the author makes (three pages at three
 // widths, then two pages at two widths, the second with a picture that could not be taken) are kept as editions the
-// editor reads through its own IPC. Writes `{state}--{theme}.png`, cropped to the dialog. Every capture checks its
+// editor reads through its own IPC. Writes `{state}--{theme}.png`, cropped to the dialog. The rounds' pictures are drawn by the stand-in. Every capture checks its
 // state on screen after it settles and throws rather than writing a wrong image.
 import { mkdirSync, readdirSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -71,7 +71,7 @@ async function apply(operations, label) {
 }
 
 // ---- The main process's review handlers, replaced: editions kept in memory, a capture held at a known picture ----
-await app.evaluate(({ ipcMain }) => {
+await app.evaluate(({ ipcMain, nativeImage }) => {
   const review = { editions: [], titles: {}, hold: null, release: null, missing: null, minutesAgo: 0 };
   globalThis.__review = review;
   const stamp = (d) =>
@@ -80,8 +80,45 @@ await app.evaluate(({ ipcMain }) => {
       .replace(/\.\d+Z$/, 'Z')
       .replace(/:/g, '-');
   const hex = () => Math.random().toString(16).slice(2, 10).padEnd(8, '0');
-  for (const ch of ['project:reviewEditions', 'project:captureReviewEdition', 'project:stopReviewCapture', 'project:exportReviewSheet'])
+  for (const ch of [
+    'project:reviewEditions',
+    'project:captureReviewEdition',
+    'project:stopReviewCapture',
+    'project:exportReviewSheet',
+    'project:reviewPicture'
+  ])
     ipcMain.removeHandler(ch);
+  // A made-up picture of a page at a width (#7077): a header, a coloured first screen of the page's own and lines of text,
+  // drawn at `scale` pixels to the page's, `height` of the page tall.
+  const draw = (page, width, height, scale) => {
+    const [w, h] = [Math.round(width * scale), Math.round(height * scale)];
+    const bitmap = Buffer.alloc(w * h * 4, 255);
+    const fill = (x, y, wide, tall, [r, g, b]) => {
+      for (let j = Math.round(y * scale); j < Math.min(h, Math.round((y + tall) * scale)); j++)
+        for (let i = Math.round(x * scale); i < Math.min(w, Math.round((x + wide) * scale)); i++) bitmap.set([b, g, r], (j * w + i) * 4);
+    };
+    const edge = Math.round(width * 0.06);
+    const tint = [
+      [196, 164, 132],
+      [120, 150, 134],
+      [128, 140, 176]
+    ][page % 3];
+    fill(edge, 28, 180, 24, [40, 44, 52]);
+    fill(0, 80, width, 420, tint);
+    fill(edge, 180, width * 0.5, 48, [255, 255, 255]);
+    fill(edge, 250, width * 0.34, 48, [255, 255, 255]);
+    for (let y = 560; y < height - 60; y += 44) fill(edge, y, (width - edge * 2) * (0.6 + ((y / 44) % 4) / 10), 16, [206, 209, 214]);
+    return nativeImage.createFromBitmap(bitmap, { width: w, height: h });
+  };
+  ipcMain.handle('project:reviewPicture', (_e, id, at, size) => {
+    const m = review.editions.find((x) => x.editionId === id);
+    const c = m?.captures[at];
+    if (c?.status !== 'captured') return { ok: false, message: 'This picture was not taken.' };
+    const page = Math.floor(at / m.widths.length);
+    return size === 'full'
+      ? { ok: true, size, png: draw(page, c.width, c.height, 1).toPNG() }
+      : { ok: true, size, url: `data:image/jpeg;base64,${draw(page, c.width, 900, 0.2).toJPEG(82).toString('base64')}` };
+  });
   ipcMain.handle('project:reviewEditions', () => review.editions);
   ipcMain.handle('project:stopReviewCapture', () => {
     review.stopped = true;
@@ -327,7 +364,12 @@ await openReview();
 await choosePages(ROUND_1);
 await chooseWidths(['Desktop', 'Tablet', 'Phone']);
 await nameRound('Round 1, winter feature', NOTE_1);
-await shot('compose-round', '.modal .client-review-table tbody tr');
+await shot('compose-round', '.modal .client-review-words textarea');
+// A search that hides chosen pages, then only the chosen.
+await dialog().getByLabel('Find a page').fill('colour');
+await dialog().getByRole('button', { name: 'Show chosen' }).click();
+await shot('compose-chosen', '.modal .client-review-only-chosen[aria-pressed="true"]');
+await dialog().getByRole('button', { name: 'Show chosen' }).click();
 // A capture held part way through: four of nine pictures taken.
 await nextCapture({ hold: 4, minutesAgo: 3 });
 await captureButton().click();
@@ -336,8 +378,22 @@ await pause(600);
 await shot('capturing', '.modal .client-review-progress-block');
 await releaseCapture();
 await dialog().locator('.client-review-detail .client-review-outcome').waitFor({ timeout: 30000 });
+/** All `count` pictures of the round shown have loaded and drawn. */
+const picturesIn = (count) =>
+  win.waitForFunction(
+    (count) =>
+      [...document.querySelectorAll('.client-review-detail .client-review-shot > img')].filter((i) => i.naturalWidth > 0).length === count,
+    count
+  );
+await picturesIn(9);
 await pause(400);
 await shot('captured', '.modal .client-review-detail .client-review-outcome');
+// One picture opened large, and back.
+await dialog().locator('[data-capture="0"]').click();
+await win.waitForFunction(() => document.querySelector('.client-review-viewer img')?.naturalWidth > 0);
+await shot('picture', '.modal .client-review-viewer img');
+await win.keyboard.press('Escape');
+await dialog().locator('.client-review-viewer').waitFor({ state: 'detached' });
 
 // ---- The second round: two pages at two widths, a name like the first's, and a picture that could not be taken ----
 await newRound();
@@ -350,6 +406,7 @@ await nameRound(
 await nextCapture({ missing: { route: '/', width: 390 } });
 await captureButton().click();
 await dialog().locator('.client-review-detail .client-review-outcome').waitFor({ timeout: 30000 });
+await picturesIn(3);
 await pause(600);
 await shot('second-captured', '.modal .client-review-detail .client-review-outcome');
 await closeReview();
@@ -357,6 +414,7 @@ await closeReview();
 // ---- Coming back later: the dialog opened again, to send the first round once more ----
 await openReview();
 await dialog().locator('.client-review-rail li').last().getByRole('button').click();
+await picturesIn(9);
 await shot('revisit', '.modal .client-review-detail .client-review-table');
 await dialog().locator('.modal-foot').getByRole('button', { name: 'Save as one file' }).click();
 await dialog().locator('.client-review-outcome .export-path').waitFor({ timeout: 30000 });
@@ -373,11 +431,11 @@ await choosePages(ROUND_1);
 await chooseWidths(['Desktop', 'Tablet', 'Phone']);
 await nameRound('Round 3, after the cover change', NOTE_1);
 await pause(300);
-await shot('small-window', '.modal .client-review-table tbody tr');
-// Every published page at once: the table scrolls under its headings, and the name and note stay in view.
+await shot('small-window', '.modal .client-review-words textarea');
+// Every published page at once: Add all published has nothing left to do, and is grey.
 await dialog().locator('.client-review-pages').getByRole('button', { name: 'Add all published', exact: true }).click();
 await pause(300);
-await shot('small-window-all', '.modal .client-review-table tbody tr', LIGHT);
+await shot('small-window-all', '.modal .client-review-bulk .link-btn:first-child[aria-disabled="true"]');
 await closeReview();
 
 await app.close();

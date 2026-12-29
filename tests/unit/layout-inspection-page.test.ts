@@ -90,6 +90,21 @@ describe('a layout check’s load of a page', () => {
     // Once the window's page has loaded: a world of the session's own on it, which alone has the binding, and the frame
     // made from there.
     const order = f.sent.map((c) => c.method);
+    // Page zoom belongs to the editor. Measurements must hold CSS pixels
+    // steady even in a reused hidden window on that same origin.
+    expect(f.sent.find((c) => c.method === 'Emulation.setDeviceMetricsOverride')?.params).toMatchObject({
+      width: 0,
+      height: 0,
+      mobile: false,
+      deviceScaleFactor: 1
+    });
+    expect(order.indexOf('Emulation.setDeviceMetricsOverride')).toBeGreaterThan(order.indexOf('Page.navigate'));
+    expect(order.indexOf('Emulation.setDeviceMetricsOverride')).toBeLessThan(order.indexOf('Runtime.evaluate'));
+    // Telling the initial about:blank renderer can miss the host that actually creates the frame.
+    expect(order.indexOf('Emulation.setEmulatedMedia')).toBeGreaterThan(order.indexOf('Page.navigate'));
+    expect(order.indexOf('Target.setAutoAttach')).toBeGreaterThan(order.indexOf('Page.navigate'));
+    expect(order.indexOf('Runtime.evaluate')).toBeGreaterThan(order.indexOf('Target.setAutoAttach'));
+    expect(order.indexOf('Runtime.evaluate')).toBeGreaterThan(order.indexOf('Emulation.setEmulatedMedia'));
     expect(order.indexOf('Runtime.addBinding')).toBeGreaterThan(order.indexOf('Page.navigate'));
     expect(order.indexOf('Page.createIsolatedWorld')).toBeGreaterThan(order.indexOf('Runtime.addBinding'));
     expect(f.sent.find((c) => c.method === 'Runtime.addBinding')?.params).toEqual({
@@ -100,6 +115,7 @@ describe('a layout check’s load of a page', () => {
     const made = f.sent.find((c) => String(c.params?.expression).includes("createElement('iframe')"));
     expect(made?.params?.contextId).toBe(WORLD);
     const script = String(made?.params?.expression);
+    expect(script).toContain('frame.style.zoom = (1 + 2 ** -23) / scale;');
     expect(script).toContain('frame.name = "so-measure-a"');
     expect(script).toContain("'allow-scripts allow-same-origin'");
     expect(script).toContain('"width":"390px","height":"900px"');

@@ -5433,12 +5433,11 @@ export const INTERACTIONS: Interaction[] = [
       'Show a client chosen pages as pictures at desktop and phone widths, in one file they can open from Downloads without SiteOrigin Studio, a server or the internet',
     start: 'Business site open, the Client review dialog opened',
     routes: [
-      'menu:File > Export…',
       'command:client-review',
       'dialog:Share › Client review › Choose review pages…',
-      'dialog:Export › Open Client review',
       'dialog:Client review › Add all published',
       'dialog:Client review › Clear selection',
+      'dialog:Client review › Show chosen',
       'dialog:Client review › Capture pictures',
       'dialog:Client review › Save as one file',
       'dialog:Client review › Use for a new round',
@@ -5446,7 +5445,7 @@ export const INTERACTIONS: Interaction[] = [
       'dialog:Client review › Show in folder'
     ],
     outcome:
-      'Every published page can be chosen or cleared at once; the widths are ticked (Desktop, Tablet, Phone) or typed, and a round name and note to the reviewer are kept with the edition, named in its row, on the sheet and in the file name offered; an edition is deleted only once confirmed; capturing pictures each chosen page at each width and lists the new edition; saving an edition writes one HTML file holding every picture, the pages’ titles, the widths’ names and the edition ID, with a note that links, menus and forms need a live preview, and the file opens from disk with no network and asks for nothing; a changed or missing picture, a link in the edition, or a place inside the project writes nothing',
+      'Every published page can be chosen or cleared at once; on a site of more than eight pages the chosen ones can be listed alone, whatever was searched for, and let go of there; the widths are ticked (Desktop, Tablet, Phone) or typed, and a round name and note to the reviewer are kept with the edition, named in its row, on the sheet and in the file name offered; an edition is deleted only once confirmed; capturing pictures each chosen page at each width and lists the new edition; saving an edition writes one HTML file holding every picture, the pages’ titles, the widths’ names and the edition ID, with a note that links, menus and forms need a live preview, and the file opens from disk with no network and asks for nothing; a changed or missing picture, a link in the edition, or a place inside the project writes nothing',
     scenario: 'Business starter · none',
     proof: [
       {
@@ -5468,6 +5467,11 @@ export const INTERACTIONS: Interaction[] = [
         test: 'tests/unit/client-review-browser.test.ts',
         kind: 'unit',
         step: 'uses a round for a new round, choosing a draft it showed again only when it is the same draft (#5931)'
+      },
+      {
+        test: 'tests/unit/client-review-browser.test.ts',
+        kind: 'unit',
+        step: 'lists only the chosen pages, one a search hides included, to let go of there (#7079)'
       },
       {
         test: 'tests/unit/review-edition.test.ts',
@@ -8335,6 +8339,33 @@ export const INTERACTIONS: Interaction[] = [
       { test: 'tests/e2e/packaged.mjs', kind: 'packaged' },
       { test: 'tests/unit/headless-desktop.test.ts', kind: 'unit' },
       { test: 'tests/unit/driver-desktop.test.ts', kind: 'unit' }
+    ]
+  },
+  {
+    id: 'desktop.agent-access',
+    area: 'desktop',
+    intent: 'Let an agent on this computer work in my open project and hand the edit back to me',
+    start: 'The editor is open and agent access is off',
+    routes: ['dialog:Settings › General › Let AI agents on this computer connect', 'canvas:Select an item', 'chat:Selected heading'],
+    outcome:
+      'The named client connects after access is enabled. It sees the selected row, previews changes at phone size, hands off a selection without sending a message and loses access when the setting is turned off.',
+    scenario: 'An editor profile and a local MCP client',
+    proof: [
+      { test: 'tests/e2e/agent-gateway.mjs', kind: 'e2e', step: 'Settings lets agents connect, and gives the setup' },
+      { test: 'tests/e2e/agent-gateway.mjs', kind: 'e2e', step: 'the same agent connects without being restarted, and Settings names it' },
+      {
+        test: 'tests/e2e/agent-gateway.mjs',
+        kind: 'e2e',
+        step: 'select the middle of three identical prices and edit only the clicked item'
+      },
+      { test: 'tests/e2e/agent-gateway.mjs', kind: 'e2e', step: 'stack the cards on phones, shown before it is decided' },
+      {
+        test: 'tests/e2e/agent-gateway.mjs',
+        kind: 'e2e',
+        step: 'hand the same selection to the built-in assistant without sending a message'
+      },
+      { test: 'tests/e2e/agent-gateway.mjs', kind: 'e2e', step: 'turned off, agents are disconnected at once' },
+      { test: 'tests/unit/agent-gateway-bridge.test.ts', kind: 'unit' }
     ]
   },
   {

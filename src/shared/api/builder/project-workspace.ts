@@ -15,7 +15,14 @@ import type { PreparedComponentPreview } from '../../component-preview';
 import type { ComponentThumb } from '../../component-thumbs';
 import type { DraftCopy } from '../../draft-copies';
 import type { ResponsiveCheckResult } from '../../responsive-check';
-import type { ReviewDeleteResult, ReviewEditionManifest, ReviewEditionResult, ReviewSheetResult } from '../../review-edition';
+import type {
+  ReviewDeleteResult,
+  ReviewEditionManifest,
+  ReviewEditionResult,
+  ReviewPictureResult,
+  ReviewPictureSize,
+  ReviewSheetResult
+} from '../../review-edition';
 import type { MissingThemeInstallResult, MissingThemeOffer } from '../outside';
 import type {
   PackageAdvisoriesCheck,
@@ -58,6 +65,11 @@ export type BuilderProjectWorkspaceApi = {
   stopReviewCapture(id: string): Promise<void>;
   /** Save review edition `editionId` as one HTML file that opens from disk with no SiteOrigin Studio, server or network (#1134); the chooser says where. */
   exportReviewSheet(editionId: string): Promise<ReviewSheetResult>;
+  /**
+   * The picture at place `capture` in the captures of review edition `editionId` (#7077): its top, small, or the whole of
+   * it. Only while it is still the picture that was captured; a project open read-only shows its pictures too.
+   */
+  reviewPicture(editionId: string, capture: number, size: ReviewPictureSize): Promise<ReviewPictureResult>;
   /** Delete review edition `editionId` from the project for good, if the project open is still the opening the author was asked in (`opening`, the snapshot's workspaceKey). */
   deleteReviewEdition(editionId: string, opening: string): Promise<ReviewDeleteResult>;
   /**

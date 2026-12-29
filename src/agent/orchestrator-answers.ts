@@ -1,6 +1,7 @@
 /** A reply with no tool calls: whether the request really is finished, and the result it is given when it is. */
 import { emptyShopifyChoices } from '@engine/shopify-bindings';
-import type { Diagnostic } from '@pipeline/validate';
+import { shellPageLinks } from '@generator/checks';
+import { CONTACT_LINK_MISMATCH, type Diagnostic, introducedDiagnostics } from '@pipeline/validate';
 import { type ChatCheck, turnSteers } from '@shared/api';
 import { withoutCode } from '@shared/chat-mentions';
 import { introducedMissingAlt, missingAltNudge } from './alt-text';
@@ -11,6 +12,7 @@ import { completenessNudge, findStubPages } from './completeness';
 import { changedText, requestedWords, wordsShort, wrongWordCount } from './entry-text';
 import { noteChangeLabels } from './note-tools';
 import { describeOps } from './report';
+import { phoneSummary } from './local-component-repairs';
 import { latestSectionRead, missingButtonLabel } from './section-edit';
 import { reusabilityNudge } from './reusability';
 import { emptyShopifyIssue, emptyShopifyNudge } from './shopify-tools';
@@ -42,6 +44,7 @@ import {
   type Round,
   captureReview,
   completeRun,
+  endAfterDecline,
   endKeptAsAsked,
   ended,
   finish,
@@ -194,6 +197,8 @@ function resumeForNudge(attempt: RunAttempt, text: string) {
  */
 export async function judgeEdit(attempt: RunAttempt): Promise<Round> {
   const { signal, macros } = attempt;
+  if (attempt.keepAsked) return ended(stopAsAsked(attempt));
+  if (attempt.declinedLocalChange) return ended(endAfterDecline(attempt));
   // Links a "continue" brought back connect as soon as their page exists, even when nothing else changed.
   const carried = !changedHere(attempt) && macros.pendingLinks.length ? await connectLinks(attempt) : null;
   const waiting = carried?.missing ?? [];
@@ -338,6 +343,12 @@ async function checkChanges(attempt: RunAttempt): Promise<Round> {
     ...rejected.map((r) => `The page ${r} was not built.`),
     ...absent.map(notCreated)
   ];
+  const menu = attempt.localNewPage?.menu;
+  if (menu && !turnSteers(msg).length) {
+    const added = Object.keys(session.state.pages).filter((id) => !Object.hasOwn(attempt.startState.pages, id));
+    if (added.length === 1 && !shellPageLinks(session.state, added).some((l) => l.part === menu))
+      unfinished.push(`The new page still needs a link from the ${menu}.`);
+  }
   if (limitedTo && attempt.ad.onDevice && !attempt.teacher && !attempt.delegation && attempt.toolCaps.sectionEdits && !attempt.rebuild) {
     const before = attempt.startState.pages[limitedTo];
     const page = session.state.pages[limitedTo];
@@ -542,6 +553,18 @@ async function keepChanges(attempt: RunAttempt, checked: CheckedChanges) {
   const { links, diags, unfinished, unchosen, canChoose, unresolved, rebuilt, motion } = checked;
   const { userMsg, msg, session, versionsQueued, macros, noteStage, endpointHost, shopifyHost, requestRaw, executedOps, opResults } =
     attempt;
+  // The author must decide whether the displayed number or address, or the link itself, is right.
+  // An unrelated edit can leave an existing mismatch in place without having to settle it.
+  const contactLinks = diags.filter((d) => d.code === CONTACT_LINK_MISMATCH);
+  const checkContact =
+    attempt.startRules[CONTACT_LINK_MISMATCH] !== 'off' &&
+    contactLinks.length > 0 &&
+    introducedDiagnostics(attempt.startDiagnostics, contactLinks, { byNode: true }).length > 0;
+  const needsAuthor = checkContact && !unfinished.length;
+  if (checkContact)
+    unfinished.push(
+      'A contact link opens a different email address or phone number from the one shown. Check the destination in Project health.'
+    );
   const checks: ChatCheck[] = [
     ...buildChecks(attempt, diags, unresolved),
     ...(canChoose ? [] : unchosen.map((e): ChatCheck => ({ status: 'issue', text: emptyShopifyIssue(e, !!session.state.site.shopify) }))),
@@ -556,6 +579,8 @@ async function keepChanges(attempt: RunAttempt, checked: CheckedChanges) {
     ...(shopifyHost?.changes() ?? []).map((label) => ({ label })),
     ...noteChangeLabels(noteStage.changes()).map((label) => ({ label }))
   ];
+  if (attempt.phoneReview && !unfinished.length && !attempt.editRefused && !versionsQueued.size && !needs(attempt, attempt.finalText).needs)
+    attempt.finalText = phoneSummary(attempt) ?? attempt.finalText;
   const label = turnName(attempt.finalText, withoutCode(userMsg.text));
   // The versions asked for as the changes leave the site (#1947) are saved only from a finished request whose last
   // change was made: never one that left pages unbuilt or a change refused.
@@ -584,7 +609,7 @@ async function keepChanges(attempt: RunAttempt, checked: CheckedChanges) {
   msg.text = attempt.finalText;
   // The model's own summary may call the request done; what is missing is the project's to say.
   // Links left on other pages say how to connect them: Continue would send the same limited request again.
-  const again = links.deferred.length ? '' : ' Press Continue, or reply "continue", to finish it.';
+  const again = needsAuthor || links.deferred.length ? '' : ' Press Continue, or reply "continue", to finish it.';
   // An unfinished request is never reported as a success: it is partial, its valid work kept as one step. One whose
   // changes came to nothing (a link put back as it was) kept nothing, so it is unfinished with no changes.
   const kept = unfinished.length
@@ -593,6 +618,8 @@ async function keepChanges(attempt: RunAttempt, checked: CheckedChanges) {
       : `Nothing was changed.${again ? ' Press Continue, or reply "continue", to try again.' : ''}`
     : '';
   const summary = unfinished.length ? `This request is not finished yet. ${unfinished.join(' ')} ${kept}` : attempt.finalText || 'Done.';
+  // A further automatic pass cannot choose who should receive an enquiry.
+  if (needsAuthor) msg.text = summary;
   const left = needs(attempt, attempt.finalText, !committed);
   // After a History step, a change the run tried and never made leaves the request partly done (#2012).
   const refusedAfterStep = !unfinished.length && attempt.followUpRefused;
@@ -614,7 +641,9 @@ async function keepChanges(attempt: RunAttempt, checked: CheckedChanges) {
     ...reviewFields(review, [...checks, ...notDone]),
     canUndo: committed,
     usage: attempt.usage,
-    ...(unfinished.length ? { incomplete: true, unfinished: unfinishedPages(attempt), pendingLinks: macros.pendingLinks } : {}),
+    ...(unfinished.length && !needsAuthor
+      ? { incomplete: true, unfinished: unfinishedPages(attempt), pendingLinks: macros.pendingLinks }
+      : {}),
     ...left
   });
 }
@@ -690,11 +719,24 @@ async function finishUnchanged(
   // Sent back, a reply that says nothing more ("Done.") leaves the change it described unmade.
   // A small model can report success after only reading the section or page.
   // Keep checking on the retry even after the nudge supersedes the read.
+  // Component tools can be offered to local models without the page section tools.
+  const localComponent = !!attempt.ad.onDevice && !attempt.teacher && !attempt.delegation && attempt.authority.kind === 'component';
+  const declined = (localComponent || attempt.toolCaps.sectionEdits) && attempt.editRefused;
+  // Only the verified sentence can speak for the model. A rejected write
+  // during a request for suggestions still leaves its source available.
+  const suggestion =
+    !unfinished.length && !noted && attempt.localExcerpt?.intent === 'suggest'
+      ? attempt.localExcerpt.suggestion(attempt.finalText)
+      : undefined;
+  if (suggestion) attempt.finalText = suggestion;
+  if (!unfinished.length && !noted && !declined && attempt.phoneReview) attempt.finalText = phoneSummary(attempt) ?? attempt.finalText;
   const localEditContext =
+    localComponent ||
     (!!attempt.ad.onDevice && !attempt.teacher && (attempt.authority.kind === 'selection' || !!attempt.toolCaps.sectionEdits)) ||
     (!!attempt.toolCaps.sectionEdits &&
       (attempt.triedSiteWrite || attempt.deviceReplyRetried || attempt.claimNudged || !!latestSectionRead(items)));
   const unapplied =
+    !suggestion &&
     !noted &&
     !unfinished.length &&
     (claimsEdit(attempt.finalText, localEditContext) || (attempt.claimNudged && /^(?:done\.?)?$/i.test(attempt.finalText)));
@@ -786,18 +828,20 @@ async function finishUnchanged(
     );
   // An on-device model can claim success in any language. If a site edit failed, a later
   // read or an unchanged value cannot establish success. A real correction clears editRefused.
-  else if (unapplied || (attempt.toolCaps.sectionEdits && attempt.editRefused && !noted)) {
-    msg.text = existingLink
-      ? `${existingLink} Nothing on the site changed.`
-      : attempt.ad.onDevice
-        ? 'The requested edit was not made, and nothing on the site changed. Select one item in Layers and try one change, or edit its fields in Inspector.'
-        : UNAPPLIED_EDIT;
+  else if (unapplied || (declined && !noted)) {
+    msg.text =
+      suggestion ??
+      (existingLink
+        ? `${existingLink} Nothing on the site changed.`
+        : attempt.ad.onDevice
+          ? 'The requested edit was not made, and nothing on the site changed. Select one item in Layers and try one change, or edit its fields in Inspector.'
+          : UNAPPLIED_EDIT);
     await finish(attempt, 'no-changes', msg.text, {
       usage: attempt.usage,
       ...(!attempt.declinedLocalChange && !existingLink && attempt.replacementDraft ? { replacementDraft: attempt.replacementDraft } : {}),
       checks: [
         ...attempt.inspections.checks(session.state),
-        { status: 'issue', text: attempt.toolCaps.sectionEdits && attempt.editRefused ? DECLINED_DEVICE_EDIT_CHECK : UNAPPLIED_EDIT_CHECK },
+        { status: 'issue', text: declined ? DECLINED_DEVICE_EDIT_CHECK : UNAPPLIED_EDIT_CHECK },
         ...review.checks
       ],
       ...needs(attempt, attempt.finalText, true)

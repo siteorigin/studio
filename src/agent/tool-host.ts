@@ -1,6 +1,7 @@
 /**
  * What the assistant's tools reach the project and the editor through (ToolHost): the orchestrator gives each run one.
  */
+import type { PhoneReview } from './local-component-repairs';
 import type { AssetRecord, ProjectState } from '@shared/types';
 import type {
   ChatCopiedComponent,
@@ -19,6 +20,7 @@ import type { Diagnostic } from '@pipeline/validate';
 import type { PaletteScheme } from '@shared/color-scheme';
 import type { PerformanceStatus } from '@shared/performance';
 import type { MacroMemory } from './macros';
+import type { ToolConfirmation } from './tool-confirmation';
 import type { EndpointToolHost } from './endpoint-tools';
 import type { ShopifyToolHost } from './shopify-tools';
 import type { SourceToolHost } from './source-tools';
@@ -81,10 +83,13 @@ export interface ToolHost extends DescribeToolHost, VariationToolHost, CodeWrite
    * `focus`: list only the findings on these elements (validate_project narrowed to them).
    */
   inspectLayout(pageId: string, width: number, opts?: InspectLayoutOptions): Promise<unknown>;
+  /** This host can render isolated previews, including draft entries by ID and widths between presets. */
+  isolatedLayouts?: boolean;
   /** Show and measure a component in isolated previews, step by step (see inspect_component). */
-  inspectComponent?(steps: ComponentPreviewStep[], scheme?: PaletteScheme): Promise<ComponentPreviewResult[]>;
+  inspectComponent?(steps: ComponentPreviewStep[], scheme?: PaletteScheme, draft?: ProjectState): Promise<ComponentPreviewResult[]>;
   /** A design edit stays on that component until the author widens its scope. */
   inspectionDefinition?(): string | undefined;
+  phoneReview?(): PhoneReview | undefined;
   /**
    * Make it my own (#3478): the theme component this run rebuilds as a design of the author's own (`sourceId`), and the
    * one new component it has built so far (`made`, which upsert_managed_component sets). That tool creates only that
@@ -129,7 +134,7 @@ export interface ToolHost extends DescribeToolHost, VariationToolHost, CodeWrite
    * answer: the choice they picked, or what they typed. `detail` (what an endpoint save or test would write or send) is
    * shown whole beneath it. Their held edits are not saved while it waits. Without it an endpoint tool asks with `ask`.
    */
-  confirm?(question: string, choices: string[], detail?: string): Promise<string>;
+  confirm?(question: string, choices: string[], detail: string | undefined, facts: ToolConfirmation): Promise<string>;
   /** On-device edits review the actual replacement plan before applying it. */
   reviewReplacement?(detail: string): Promise<boolean>;
   /** The project as this run started (#2838): where a library file it deletes was used before the run changed anything. */
@@ -194,6 +199,8 @@ export interface ToolHost extends DescribeToolHost, VariationToolHost, CodeWrite
   componentLimited?(): boolean;
   /** The page the run is still limited to, and how it is named, or null once it may change more. */
   pageLimit?(): { pageId: string; label: string } | null;
+  /** The opening heading named by the author while building one new page on this computer. */
+  newPageHeading?(): string | undefined;
   /** The post the run is limited to (sent from the Posts workspace), and how it is named, or null once it may change
    *  more: it then reads and writes that post alone. */
   entryLimit?(): { collectionId: string; entryId: string; label: string } | null;

@@ -4,16 +4,28 @@
 import { contentModeOn } from '@pipeline/content-mode';
 import { maskCode } from '@shared/chat-mentions';
 import { placementItems } from '@shared/item-styles';
-import type { ListItem, ListProp, ProjectState } from '@shared/types';
+import { isMenuSection, menuSection } from '@generator/menu-section';
+import { isScheduleSection, scheduleSection } from '@generator/schedule-section';
+import type { ComponentDefinition, InstanceNode, ListItem, ListProp, ProjectState } from '@shared/types';
 import { fieldQuotes } from './quoted-text';
 import type { SectionRead } from './section-edit';
 
-const words = (s: string) =>
+export const itemWords = (s: string) =>
   s
     .normalize('NFKC')
     .toLowerCase()
     .replace(/[^\p{L}\p{N}\p{M}]+/gu, ' ')
     .trim();
+
+/** Resolve ordinals using the same groups and omissions as the published
+ * section. Keep the row ID even when two items show the same words. */
+export function listInReadingOrder(def: ComponentDefinition, node: InstanceNode, prop: string, rows: ListItem[]) {
+  if (prop !== 'items') return rows;
+  const props = { ...node.props, items: rows };
+  if (isMenuSection(def)) return menuSection(def, props, node).groups.flatMap((g) => g.items.map((it) => rows[it.sourceIndex]));
+  if (isScheduleSection(def)) return scheduleSection(def, props, node).days.flatMap((d) => d.items.map((it) => rows[it.sourceIndex]));
+  return rows;
+}
 
 interface Entry {
   item: number;
@@ -26,7 +38,7 @@ interface Entry {
  * of the words need not be the order the author wants on the page. */
 export function mentionedItems(request: string, list: ListProp, items: readonly unknown[]): Entry[] {
   if (list.feed || items.length < 2) return [];
-  const phrase = ' ' + words(request) + ' ';
+  const phrase = ' ' + itemWords(request) + ' ';
   const matches: Entry[] = [];
   for (const [index, row] of items.entries()) {
     if (!row || typeof row !== 'object') continue;
@@ -35,7 +47,7 @@ export function mentionedItems(request: string, list: ListProp, items: readonly 
       const value = (row as Record<string, unknown>)[field];
       if (typeof value !== 'string' || value.length > 160) continue;
       for (const part of [value, ...value.split(/[,，]/u).slice(1)]) {
-        const label = words(part);
+        const label = itemWords(part);
         if (label.length < 4 || !/\p{L}/u.test(label)) continue;
         const start = phrase.indexOf(' ' + label + ' ');
         if (start < 0) continue;
@@ -85,7 +97,7 @@ export function itemPositionHint(state: ProjectState, read: SectionRead, request
       if (rows.length !== shown.length || rows.some((row, i) => row.id !== shown[i]?.id)) continue;
       const [match, other] = mentionedItems(query, list, shown);
       if (!match) continue;
-      if (other && !placement.test(words(query).slice(match.end, other.start).trim())) continue;
+      if (other && !placement.test(itemWords(query).slice(match.end, other.start).trim())) continue;
       const detail = other ? pairHint(match.item, other.item) : 'item ' + match.item + ' of ' + rows.length;
       hints.push(nodeId + ', field ' + key + ', ' + detail);
       if (hints.length > 2) return '';
@@ -156,11 +168,11 @@ export function namedList(state: ProjectState, pageId: string, request: string) 
   const match =
     /(?:^|[.!?]\s+)(?:please )?replace (?:only )?(?:the )?([^.!?:\n]{1,80}?) (items|rows|points|entries) with:\s*([^\n]+)/i.exec(request);
   if (!match || contentModeOn(state) || maskCode(request) !== request) return;
-  const heading = words(match[1]);
+  const heading = itemWords(match[1]);
   const page = state.pages[pageId];
   if (!heading || !page) return;
   const matches = Object.values(page.nodes).filter(
-    (n) => n.kind === 'instance' && typeof n.props.heading === 'string' && words(n.props.heading) === heading
+    (n) => n.kind === 'instance' && typeof n.props.heading === 'string' && itemWords(n.props.heading) === heading
   );
   const [node] = matches;
   if (matches.length !== 1 || node.kind !== 'instance' || node.locked || node.itemOverrides) return;
@@ -241,8 +253,9 @@ export function pricedRows(source: string, fields: string[], previous: readonly 
       if (!entry || rows.length === 40) return;
       const name = entry[1].trim();
       const description = entry[4].trim();
-      const key = words(name);
-      if (!key || !description || names.has(key) || (tags && previous.some((row) => row.tags && words(String(row.name)) === key))) return;
+      const key = itemWords(name);
+      if (!key || !description || names.has(key) || (tags && previous.some((row) => row.tags && itemWords(String(row.name)) === key)))
+        return;
       names.add(key);
       const row: Record<string, string> = { category, name, price: entry[2] ?? entry[3], description };
       if (tags) row.tags = '';

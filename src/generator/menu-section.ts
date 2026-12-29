@@ -12,6 +12,8 @@ import { itemHeadingFor } from '@shared/item-heading';
 import { codePartsHidden } from './checks';
 
 export interface MenuItem {
+  /** Row in the original list, before grouping and skipping empty rows. */
+  sourceIndex: number;
   name: string;
   price: string;
   description: string;
@@ -49,7 +51,7 @@ export function menuSection(def: ComponentDefinition, props: Readonly<Record<str
   const named = new Map<string, MenuGroup>();
   const plain: MenuGroup = { label: '', items: [] };
   const [noItems, noNames, noPrices, noCategories] = [hidden('item'), hidden('item', 'name'), hidden('item', 'price'), hidden('category')];
-  for (const r of Array.isArray(props.items) ? (props.items as unknown[]) : []) {
+  for (const [sourceIndex, r] of (Array.isArray(props.items) ? (props.items as unknown[]) : []).entries()) {
     if (!r || typeof r !== 'object') continue;
     const row = r as Record<string, unknown>;
     const [name, price, description, tags] = ['name', 'price', 'description', 'tags'].map((k) => field(row, k));
@@ -62,7 +64,7 @@ export function menuSection(def: ComponentDefinition, props: Readonly<Record<str
     const key = label.toLowerCase();
     let group = key ? named.get(key) : plain;
     if (!group) named.set(key, (group = { label: noCategories ? '' : label, items: [] }));
-    const item = { name: noNames ? '' : name, price: noPrices ? '' : price, description, badges };
+    const item = { sourceIndex, name: noNames ? '' : name, price: noPrices ? '' : price, description, badges };
     if (!noItems && (item.name || item.price || description || badges.length)) group.items.push(item);
   }
   return {

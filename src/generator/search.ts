@@ -164,14 +164,16 @@ export function hiddenLayers(tree: NodeTree): Set<string> {
  * The words a page shows, one line per field that shows any, in the order the page shows them: its text, rich text,
  * button labels and list items, with the words of Foundation's sections that only the designs standing for their
  * markup know of (shownWords), a section's before its layer's other words and its table's or comparison's after them.
- * A line shown twice is listed once.
+ * A line shown twice is listed once unless keepRepeats is set.
  */
-export function pageText(state: ProjectState, page: PageDoc): string {
-  return [...treeLines(state, page)].join('\n');
+export function pageText(state: ProjectState, page: PageDoc, options: { keepRepeats?: boolean } = {}): string {
+  return [...treeLines(state, page, options)].join('\n');
 }
 
 /** What a walk of a collection's layout leaves out of its words, each of them found, or not, somewhere else. */
 interface Leave {
+  /** Exact quotations need to distinguish identical lines in two different places. */
+  keepRepeats?: boolean;
   /** The entry layout the walked page was read from: what it shows of FOUND_OTHERWISE fields and terms is left out. */
   template?: NodeTree;
   /** Whether what a computed list shows (a list of posts) is left out: the words of other documents. */
@@ -179,7 +181,7 @@ interface Leave {
 }
 
 /** pageText's lines, of a page or of a collection's layout. */
-function treeLines(state: ProjectState, tree: NodeTree, leave: Leave = {}): Set<string> {
+function treeLines(state: ProjectState, tree: NodeTree, leave: Leave = {}): Iterable<string> {
   const hidden = hiddenLayers(tree);
   const shown = shownWords(state, tree, hidden, leave);
   const content: Array<{ layer: string; line: string }> = [];
@@ -201,10 +203,13 @@ function treeLines(state: ProjectState, tree: NodeTree, leave: Leave = {}): Set<
   }
   const last = new Map(content.map((c, i) => [c.layer, i]));
   const at = new Map(shown.order.map((l, i) => [l, i]));
-  const out = new Set<string>();
+  const out: string[] = [];
   const put = (lines: readonly string[]) => {
-    for (const line of lines) out.add(line);
+    for (const line of lines) out.push(line);
   };
+  // The component outline and the editable fields can describe the same
+  // placement. Count each occurrence once, even if both walks found it.
+  const outlined = leave.keepRepeats ? new Map<string, Map<string, number>>() : undefined;
   const done = new Set<string>();
   // A layer whose words only the second walk finds goes where that walk met it, after the layers before it.
   let next = 0;
@@ -223,13 +228,22 @@ function treeLines(state: ProjectState, tree: NodeTree, leave: Leave = {}): Set<
     if (!done.has(c.layer)) {
       through(c.layer);
       done.add(c.layer);
-      put(shown.outline(c.layer));
+      const lines = shown.outline(c.layer);
+      put(lines);
+      if (outlined && lines.length) {
+        const counts = new Map<string, number>();
+        for (const text of lines) counts.set(text, (counts.get(text) ?? 0) + 1);
+        outlined.set(c.layer, counts);
+      }
     }
-    out.add(c.line);
+    const counts = outlined?.get(c.layer);
+    const also = counts?.get(c.line);
+    if (counts && also) counts.set(c.line, also - 1);
+    else out.push(c.line);
     if (last.get(c.layer) === i) put(shown.extra(c.layer));
   });
   through(undefined);
-  return out;
+  return leave.keepRepeats ? out : new Set(out);
 }
 
 /** A table's column name or cell, which search reads with the table (shownWords), never as a field of its own. */

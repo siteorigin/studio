@@ -248,21 +248,30 @@ const excludedTop = (name: string | null) => name !== null && (EXCLUDE_TOP.has(n
  * is no part of the website: it goes only into a copy that is the project (`keepPrivate`) or one handed to someone to
  * edit (`handover`: an editable project export). External sources' settings (#676) are never copied: a copy that keeps them writes the project's own (writeExportedSources).
  */
-export async function copyProjectSource(src: string, dest: string, opts: { keepPrivate?: boolean; handover?: boolean } = {}) {
+export async function copyProjectSource(
+  src: string,
+  dest: string,
+  opts: { keepPrivate?: boolean; handover?: boolean; signal?: AbortSignal } = {}
+) {
   // An entry's own type says whether it is a link, which is never copied, so nothing is looked at twice.
-  await copyTree(src, dest, (p, e) => {
-    if (e.isSymbolicLink() || !sourcePathKept(src, p)) return false;
-    // A folder is never the brief or the list, whatever its name.
-    if (!opts.keepPrivate && !e.isDirectory() && isPrivateProjectFile(src, p)) return false;
-    // An editable export takes the note itself, never a stale copy of it left beside it.
-    if (!opts.keepPrivate && !e.isDirectory() && isHandoverNote(src, p) && !(opts.handover && isCanonicalHandoverNote(src, p)))
-      return false;
-    // So does the WordPress migration record (#5770), which is the project's and never the website's.
-    if (!opts.keepPrivate && !e.isDirectory() && isMigrationRecord(src, p) && !(opts.handover && isCanonicalMigrationRecord(src, p)))
-      return false;
-    // Sources' settings are written from the project's own (writeExportedSources), never copied as the folder has them.
-    return !isSourcesFolder(src, p);
-  });
+  await copyTree(
+    src,
+    dest,
+    (p, e) => {
+      if (e.isSymbolicLink() || !sourcePathKept(src, p)) return false;
+      // A folder is never the brief or the list, whatever its name.
+      if (!opts.keepPrivate && !e.isDirectory() && isPrivateProjectFile(src, p)) return false;
+      // An editable export takes the note itself, never a stale copy of it left beside it.
+      if (!opts.keepPrivate && !e.isDirectory() && isHandoverNote(src, p) && !(opts.handover && isCanonicalHandoverNote(src, p)))
+        return false;
+      // So does the WordPress migration record (#5770), which is the project's and never the website's.
+      if (!opts.keepPrivate && !e.isDirectory() && isMigrationRecord(src, p) && !(opts.handover && isCanonicalMigrationRecord(src, p)))
+        return false;
+      // Sources' settings are written from the project's own (writeExportedSources), never copied as the folder has them.
+      return !isSourcesFolder(src, p);
+    },
+    opts.signal
+  );
 }
 
 /**
@@ -313,11 +322,13 @@ async function readHandoverPublication(dir: string): Promise<HandoverPublication
  * makes. Folders get their originals' modes once their files are in. Anything else (a link) is copied as fs.cp copies
  * it with verbatimSymlinks, and fails as it does on what it cannot copy (a pipe).
  */
-export async function copyTree(src: string, dest: string, kept: (p: string, e: EntryType) => boolean): Promise<void> {
+export async function copyTree(src: string, dest: string, kept: (p: string, e: EntryType) => boolean, signal?: AbortSignal): Promise<void> {
+  signal?.throwIfAborted();
   const dirs: string[] = [];
   const files: string[] = [];
   const walk = async (rel: string) => {
     for (const e of await fs.readdir(join(src, rel), { withFileTypes: true })) {
+      signal?.throwIfAborted();
       const r = rel ? join(rel, e.name) : e.name;
       if (!kept(join(src, r), e)) continue;
       if (e.isDirectory()) {
@@ -327,12 +338,14 @@ export async function copyTree(src: string, dest: string, kept: (p: string, e: E
     }
   };
   await walk('');
+  signal?.throwIfAborted();
   // Into a folder already there (a preview's copy), as fs.cp merges into one: only the folders made here take their
   // originals' modes.
   const made = new Set<string>();
   if ((await fs.mkdir(dest, { recursive: true })) !== undefined) made.add('');
   else await existingFolder(dest);
   for (const r of dirs) {
+    signal?.throwIfAborted();
     const to = join(dest, r);
     if (
       await fs.mkdir(to).then(
@@ -344,6 +357,7 @@ export async function copyTree(src: string, dest: string, kept: (p: string, e: E
     else await existingFolder(to);
   }
   await inBatches(files, async (r) => {
+    signal?.throwIfAborted();
     const [from, to] = [join(src, r), join(dest, r)];
     const st = await fs.lstat(from).catch((e: NodeJS.ErrnoException) => (e.code === 'ENOENT' ? null : Promise.reject(e)));
     // Gone since it was listed: as fs.cp's filter, which looks again, leaves it out.
@@ -352,10 +366,11 @@ export async function copyTree(src: string, dest: string, kept: (p: string, e: E
     if (st.isFile()) return copyFresh(from, to).then(() => perf.count('export.filesCopied'));
     // Not the file it was listed as (or never one): judged again as it is now, and a folder copied entry by entry.
     if (!kept(from, st)) return;
-    if (st.isDirectory()) return copyTree(from, to, kept);
+    if (st.isDirectory()) return copyTree(from, to, kept, signal);
     await fs.cp(from, to, { recursive: true, verbatimSymlinks: true });
     perf.count('export.filesCopied');
   });
+  signal?.throwIfAborted();
   for (const r of [...dirs].reverse()) if (made.has(r)) await fs.chmod(join(dest, r), (await fs.stat(join(src, r))).mode);
   if (made.has('')) await fs.chmod(dest, (await fs.stat(src)).mode);
 }

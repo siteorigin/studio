@@ -9,6 +9,7 @@ import { sourceStores } from '../sources/process';
 import { linkedValue } from '../sources/secrets';
 import { isSecretName, MIN_SECRET_LENGTH } from '@shared/sources';
 import type { EndpointToolHost } from '@agent/endpoint-tools';
+import { waitForPreviewEndpoints } from '../project/endpoint-preview';
 import { createAgentEndpoints } from '../project/agent-endpoints';
 import { waitForEndpointRoute } from '../../runtime/preview-ready';
 import { loadSettings } from '../settings';
@@ -453,6 +454,17 @@ export class EndpointCoordinator {
         if (!current()) return 'The project was closed.';
         if (write && s.readOnly) return s.readOnly.reason;
         return null;
+      },
+      previewReady: async (files) => {
+        const { dev, stage } = this.context;
+        const live = () => current() && !signal.aborted && !!dev && dev === this.context.dev && this.context.stage === stage;
+        if (!live()) return false;
+        if (stage) {
+          this.context.syncStage(s);
+          await this.context.stageSync;
+        }
+        if (!live() || !(await this.context.previewPublished(s.revision, 10_000))) return false;
+        return waitForPreviewEndpoints(stage ?? s.dir, files, live);
       },
       preview: () => {
         const p = current() ? loopbackPreview(this.context.dev?.url) : null;

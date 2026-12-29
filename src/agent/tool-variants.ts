@@ -26,7 +26,7 @@ import {
   openViewText,
   openCollectionText
 } from './tool-args';
-import { ASK_FOCUSED_INSPECT_BRIEF, describe, openDescription, openBrief, DESCRIPTIONS, BRIEFS } from './tool-descriptions';
+import { ASK_FOCUSED_INSPECT_BRIEF, describe, openDescription, openBrief } from './tool-descriptions';
 import { CONTENT_TOOLS, ASK_TOOLS, SOURCE_CHANGE_TOOLS, LAYOUT_READS, COMPONENT_CHECK } from './tool-names';
 import { FOCUSED_LAYOUT_OPERATIONS, LAYOUT_OPERATIONS, offeredOperations } from './tool-operations';
 import { plainTool, toolDefinitions } from './tool-definitions';
@@ -87,7 +87,7 @@ export function askTools(
       name === 'request_clarification'
         ? TOOL_ARGS.request_clarification.omit({ widenScope: true })
         : name === 'inspect_layout' && focused
-          ? TOOL_ARGS.inspect_layout.omit({ refs: true })
+          ? TOOL_ARGS.inspect_layout.omit({ refs: true, computed: true })
           : name === 'locate_field' && focused && !hasCollections(state)
             ? z.object({
                 // Ask is read-only. There can be no entry field in this project.
@@ -375,15 +375,16 @@ export function libraryTools(wanted: { save: boolean; use: boolean }): ToolDefin
 /** Importing an image from the web (#3272), offered by the orchestrator as the request asks. */
 export const importImageTool = (): ToolDefinition => plainTool('import_remote_image');
 
-export function definitionInspection(definitionId: string): ToolDefinition {
+export function definitionInspection(definitionId: string, minimal?: { palette: boolean }): ToolDefinition {
   const { offset, scheme } = plainTool(COMPONENT_CHECK).parameters.properties as Record<string, unknown>;
   return {
     name: COMPONENT_CHECK,
-    description: 'Check this component at phone and desktop widths with different variants and content. Continue at offset=next.',
-    brief: 'Check this component at phone and desktop widths. Continue at offset=next.',
+    description:
+      'Check phone and desktop widths with different variants and content. Omit offset on the first check. Continue only with next.offset.',
+    brief: 'Check both phone and desktop widths. Use offset only for next.offset.',
     parameters: {
       type: 'object',
-      properties: { definitionId: { type: 'string', enum: [definitionId] }, offset, scheme },
+      properties: { definitionId: { type: 'string', enum: [definitionId] }, offset, ...(!minimal || minimal.palette ? { scheme } : {}) },
       required: ['definitionId'],
       additionalProperties: false
     }
@@ -396,13 +397,19 @@ export function definitionRead(definitionId: string): ToolDefinition {
     unrepresentable: 'any',
     io: 'input'
   }) as { properties: Record<string, unknown> };
+  // Code components use sourceTools instead. This focused reader can
+  // page through text, never a theme’s markup, CSS or tokens.
+  schema.properties.section = { type: 'string', enum: ['text'] };
+  schema.properties.placement = {
+    type: 'string',
+    description: 'A placed instance node ID with structure true. For screen widths use inspect_component.'
+  };
+  const brief =
+    'Read this component’s properties. Set structure true for details or placement overrides. Use section "text" with structure true for text layers and bindings.';
   return {
     name: 'read_component',
-    ...describe('read_component'),
-    description: `${DESCRIPTIONS.read_component.replace(' componentIds: up to 8 contracts in one call.', '')}`,
-    ...(BRIEFS.read_component !== undefined
-      ? { brief: BRIEFS.read_component.replace(' componentIds: up to 8 contracts in one call.', '') }
-      : {}),
+    description: brief + ' For more, use offset from the last read.',
+    brief,
     parameters: {
       type: 'object',
       properties: { ...schema.properties, definitionId: { type: 'string', enum: [definitionId] } },

@@ -19,6 +19,7 @@ interface TargetReport {
     scrollWidth: number;
     scrollHeight: number;
     visible: boolean;
+    textFlow?: { widths: number[]; lastLineWords: number };
   }>;
   omittedElements?: number;
 }
@@ -53,7 +54,7 @@ body{margin:0;font:16px/1.5 sans-serif;color:#111;background:#fff}
 </style></head><body><main ${so('main')}><h1 ${so('title')}>Readable page</h1>${body}</main><script type="module" src="/bridge.js"></script></body></html>`;
 
 /** Inspect `body` (inside a page with one h1) at `width`, twice when asked, and count what the inspection left behind. */
-async function inspect(body: string, width = 390, payload: Record<string, unknown> = {}): Promise<Report> {
+async function inspect(body: string, width = 390, payload: Record<string, unknown> = {}, preview = false): Promise<Report> {
   const page = await browser.newPage();
   try {
     await page.route(`${ORIGIN}/**`, (route) => {
@@ -74,6 +75,7 @@ async function inspect(body: string, width = 390, payload: Record<string, unknow
         if (e.data?.sessionId !== 'so-test') return;
         if (e.data.type === 'ready') {
           before = frame.contentDocument.querySelectorAll('*').length;
+          if (${preview}) frame.contentWindow.postMessage({protocolVersion:1, sessionId:'so-test',type:'mode',payload:{mode:'preview'}}, '*');
           frame.contentWindow.postMessage({ protocolVersion: 1, sessionId: 'so-test', type: 'inspect', payload: { requestId: 'r', ...${JSON.stringify(payload)} } }, '*');
         }
         if (e.data.type === 'inspectResult') done({ ...e.data.payload.report, leftovers: frame.contentDocument.querySelectorAll('*').length - before });
@@ -697,6 +699,264 @@ describe('text over a background image', () => {
 
 describe('layout inspection of chosen elements (#743)', () => {
   const at = (node: string, items = '') => ({ ctx: 'page:p', node, items });
+  it.skipIf(!browserInstalled)('rounds a centred edge consistently across the float precision of a zoomed frame', async () => {
+    const body = [395.5, 395.49997, 395.49]
+      .map((x, i) => `<div ${so('card' + i)} style="width:300px;height:100px;transform:translateX(${x}px)"></div>`)
+      .join('');
+    const { targets } = await inspect(body, 767, { targets: [at('card0'), at('card1'), at('card2')] });
+    expect(targets?.map((t) => t.elements[0].box?.x)).toEqual([396, 396, 395]);
+  });
+  it.skipIf(!browserInstalled)('measures occupied text lines across inline markup and a breakpoint without changing the page', async () => {
+    const body = `<style>
+      .copy { font:20px/23px monospace; width:10.2ch; }
+      @media (min-width:768px) { .copy { width:25ch; } }
+    </style>
+    <h2 ${so('heading')} class="copy">Alpha B<span>et</span>a Gamma</h2>
+    <p ${so('manual')} class="copy">Wait<br><br>One <strong>two</strong>!</p>
+    <p ${so('arabic')} class="copy" dir="rtl">واحد<br>واحد اثنان</p>`;
+    const targets = ['heading', 'manual', 'arabic'].map((s) => at(s));
+    const read = async (width: number, computed: boolean) => {
+      const result = await inspect(body, width, { targets, computed });
+      expect(result.leftovers).toBe(0);
+      return result.targets!.map((t) => t.elements[0].textFlow);
+    };
+    expect(await read(390, false)).toEqual([undefined, undefined, undefined]);
+    const [heading, manual] = await read(390, true);
+    expect(heading?.widths).toHaveLength(2);
+    expect(heading?.lastLineWords).toBe(1);
+    expect(Math.abs(heading!.widths[0] - 2 * heading!.widths[1])).toBeLessThanOrEqual(2);
+    const [wide, hard, arabic] = await read(768, true);
+    expect(wide?.widths).toHaveLength(1);
+    expect(wide?.lastLineWords).toBe(3);
+    expect(hard).toEqual(manual);
+    for (const text of [hard, arabic]) {
+      expect(text?.widths).toHaveLength(2);
+      expect(text?.lastLineWords).toBe(2);
+    }
+  });
+
+  it.skipIf(!browserInstalled)('omits ambiguous or excessive text flows while keeping each box and its computed styles', async () => {
+    const cases = [
+      '<div>First card</div><div>Next card</div>',
+      '<span style="position:absolute">Floating words</span>Body',
+      '<span style="vertical-align:super">Superscript</span>Body',
+      '<span style="writing-mode:vertical-lr">Vertical words</span>',
+      '<span style="transform:rotate(15deg);display:inline-block">Rotated</span>',
+      'word '.repeat(300),
+      'ink<br>'.repeat(60)
+    ];
+    const body = cases.map((html, i) => `<div ${so('case' + i)}>${html}</div>`).join('');
+    const targets = cases.map((_, i) => at('case' + i));
+    const report = await inspect(body, 390, { targets, computed: true });
+    for (const [index, target] of report.targets!.entries()) {
+      const first = target.elements[0];
+      expect(first, cases[index]).toMatchObject({ visible: true, computed: { display: 'block' } });
+      expect(first, cases[index]).not.toHaveProperty('textFlow');
+    }
+    expect(report.leftovers).toBe(0);
+  });
+
+  it.skipIf(!browserInstalled)('declines overlapping lines, columns, rotation, truncation and clipping with an ellipsis', async () => {
+    const styles = [
+      'line-height:2px;height:40px',
+      'line-height:0;height:40px',
+      'column-count:2',
+      'transform:rotate(90deg)',
+      'writing-mode:vertical-rl',
+      'display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden',
+      'overflow:hidden;white-space:nowrap;text-overflow:ellipsis'
+    ];
+    const html = styles
+      .map((style, i) => `<div ${so('example' + i)} style="width:90px;${style}">Test a heading over several lines</div>`)
+      .join('');
+    const targets = styles.map((_, i) => at('example' + i));
+    const report = await inspect(html, 390, { targets, computed: true });
+    for (const [index, target] of report.targets!.entries()) {
+      const first = target.elements[0];
+      expect(first, styles[index]).toMatchObject({ visible: true });
+      expect(first, styles[index]).not.toHaveProperty('textFlow');
+    }
+  });
+
+  it.skipIf(!browserInstalled)('counts word endings on manual and automatic breaks and excludes hidden words', async () => {
+    const body = `<style>p{font:20px/21px monospace}</style>
+      <p ${so('split')} style="width:3.1ch;overflow-wrap:anywhere">Carpentry</p>
+      <p ${so('inline')}>One<br>Two and thr<em>ee</em><span hidden> four five</span></p>
+      <p ${so('space')} style="white-space:pre-line">Line one\n\nLast line</p>
+      <p ${so('mark')}>Text<br>…</p>`;
+    const targets = ['split', 'inline', 'space', 'mark'].map((s) => at(s));
+    const report = await inspect(body, 390, { targets, computed: true });
+    expect(report.targets!.map(({ elements: [first] }) => [first.textFlow?.widths.length, first.textFlow?.lastLineWords])).toEqual([
+      [3, 1],
+      [2, 3],
+      [2, 2],
+      [2, 0]
+    ]);
+  });
+
+  it.skipIf(!browserInstalled)(
+    'measures the painted markers of one row, excluding its siblings and an identical binding elsewhere',
+    async () => {
+      const body = `<section ${so('schedule')} data-so-code>
+      <span data-so-text="items.title#a" style="position:absolute;left:12.25px;top:157.25px;width:120px;height:20px">Glazing</span>
+      <span data-so-text="items.time#a" style="position:absolute;left:255px;top:190px;width:57.75px;height:20.25px">9 am</span>
+      <span data-so-text="items.details#a" hidden>Hidden</span>
+      <span data-so-text="items.title#b" style="position:absolute;left:0;top:70px">Other item</span>
+    </section>
+    <section ${so('other')} data-so-code><span data-so-text="items.title#a">Other timetable</span></section>`;
+      const item = (...fields: string[]) => ({ list: 'items', members: fields.map((bind) => ({ ...at('schedule'), bind })) });
+      const targets = [
+        item('items.title#a', 'items.time#a', 'items.details#a', 'items.time#a'),
+        item('items.details#a'),
+        item('items.title#c'),
+        at('title')
+      ];
+      const result = await inspect(body, 390, { targets });
+      expect(result.targets).toMatchObject([
+        { visible: true, elements: [{ visible: true, box: { x: 12, y: 157, width: 301, height: 54 } }] },
+        { visible: false, elements: [{ visible: false, box: null }] },
+        { visible: false, elements: [] },
+        { visible: true }
+      ]);
+      expect(result.leftovers).toBe(0);
+    }
+  );
+  it.skipIf(!browserInstalled)('measures the source crop of an image against its own content box at each width', async () => {
+    const body = `<style>
+      img { width:220px; height:120px; padding:8px; border:2px solid; box-sizing:border-box; object-fit:cover; object-position:20% 10%; transform:scaleX(0.5) }
+      @media (width < 768px) { img { width:100px; height:200px; box-sizing:content-box } }
+    </style><img ${so('heroPhoto')} alt="Clay" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw=="> `;
+    const read = async (width: number, css = '', computed = true) =>
+      (await inspect(body + `<style>img{${css}}</style>`, width, { targets: [at('heroPhoto')], computed })).targets![0].elements[0];
+    expect(await read(390, '', false)).not.toHaveProperty('picture');
+    const phone = await read(390);
+    expect(phone).toMatchObject({
+      picture: {
+        naturalWidth: 1,
+        naturalHeight: 1,
+        fit: 'cover',
+        position: '20% 10%',
+        sourceCropPercent: { x: 10, y: 0, width: 50, height: 100 }
+      }
+    });
+    expect(JSON.stringify(phone)).not.toContain('base64');
+    expect(await read(768)).toMatchObject({ picture: { sourceCropPercent: { x: 0, y: 5, width: 100, height: 50 } } });
+    expect(await read(768, 'object-fit:contain')).toMatchObject({ picture: { fit: 'contain' } });
+    expect(await read(768, 'object-fit:contain')).not.toHaveProperty('picture.sourceCropPercent');
+    expect(await read(768, 'object-position:30px 8px')).not.toHaveProperty('picture.sourceCropPercent');
+    expect(await read(768, 'height:20px')).not.toHaveProperty('picture.sourceCropPercent');
+    expect(await read(768, 'display:none')).not.toHaveProperty('picture');
+  });
+
+  it.skipIf(!browserInstalled)('compares a code placement on its styled section instead of its invisible editor wrapper', async () => {
+    const wrapper = (name: string, inner: string) => `<div ${so(name)} data-so-code="true" style="display:contents">${inner}</div>`;
+    const body =
+      `<style>
+      .plans { padding-block:48px;display:grid;row-gap:12px; }
+      @media (width < 768px) { .plans { padding-block:17px } }
+    </style>` +
+      wrapper('saved', '<style>.other{color:red}</style><section class="plans">Pricing</section>') +
+      wrapper('quoted', '<span>Auxiliary content</span><section class="plans so-o-quoted-root so-code-root">Member rates</section>') +
+      wrapper('ambiguous', '<section class="plans">One</section><section>Two</section>');
+    const targets = ['saved', 'quoted', 'ambiguous'].map((id) => at(id));
+    const read = async (width: number, styleFields?: string[]) =>
+      (await inspect(body, width, { targets, computed: true, styleFields })).targets!.map((t) => t.elements[0]);
+    const fields = ['display', 'paddingBlockStart', 'rowGap'];
+    for (const width of [767, 768]) {
+      const [saved, quoted, many] = await read(width, fields);
+      for (const section of [saved, quoted])
+        expect(section).toHaveProperty('computed', { display: 'grid', paddingBlockStart: width === 767 ? '17px' : '48px', rowGap: '12px' });
+      expect(many).not.toHaveProperty('computed');
+      expect(many).toMatchObject({ visible: true, box: { width } });
+    }
+    expect((await read(390))[0]).toHaveProperty('computed.rowGap', '12px');
+  });
+
+  it.skipIf(!browserInstalled)('tells an entrance waiting below the fold from a hidden section without calling it visible', async () => {
+    const attrs = 'data-appear="lift" data-appear-state="waiting"';
+    const body = `<style>
+      @keyframes so-appear-wait { from, to { opacity:0 } }
+      [data-appear-state=waiting] { animation:so-appear-wait 1s paused both }
+      section {padding-block:64px}
+    </style><div style="height:1300px"></div>
+    <div ${so('waiting')} data-so-code="true" style="display:contents"><section ${attrs}>Card</section></div>
+    <section ${so('off')} style="opacity:0">Gone</section>
+    <section ${so('none')} ${attrs} style="display:none">Hidden</section>
+    <section ${so('hidden')} ${attrs} style="visibility:hidden">Hidden</section>
+    <div style="opacity:0"><section ${so('nested')} ${attrs}>Hidden</section></div>
+    <section ${so('noEffect')} ${attrs} style="animation:none;opacity:0">Hidden</section>`;
+    const targets = ['waiting', 'off', 'none', 'hidden', 'nested', 'noEffect'].map((id) => at(id));
+    const [pending, ...hidden] = (
+      await inspect(body, 390, { targets, computed: true, styleFields: ['paddingBlockStart'] }, true)
+    ).targets!.map((t) => t.elements[0]);
+    expect(pending).toMatchObject({ visible: false, waitingForEntrance: true, computed: { paddingBlockStart: '64px' } });
+    for (const target of hidden) {
+      expect(target).toHaveProperty('visible', false);
+      expect(target).not.toHaveProperty('waitingForEntrance');
+    }
+  });
+
+  it.skipIf(!browserInstalled)('reads only requested logical sides for comparisons, including RTL and vertical flows', async () => {
+    const body = `<style>
+      section { direction:rtl; padding:1px 2px 3px 4px; margin:5px 6px 7px 8px; --local:private-value; box-sizing:border-box }
+      @media (width < 768px) { section { writing-mode:vertical-rl; padding-block:17px 19px; } }
+    </style><section ${so('box')}>Two</section>`;
+    const read = async (width: number, styleFields?: string[], computed = true) =>
+      (await inspect(body, width, { targets: [at('box')], computed, styleFields })).targets![0].elements[0];
+    const fields = [
+      'paddingBlockStart',
+      'paddingBlockEnd',
+      'paddingInlineStart',
+      'paddingInlineEnd',
+      'marginBlockStart',
+      'marginBlockEnd',
+      'marginInlineStart',
+      'marginInlineEnd'
+    ];
+    expect(await read(768, fields)).toHaveProperty(
+      'computed',
+      Object.fromEntries(fields.map((field, i) => [field, [1, 3, 2, 4, 5, 7, 6, 8][i] + 'px']))
+    );
+    expect(await read(767, fields)).toHaveProperty(
+      'computed',
+      Object.fromEntries(fields.map((field, i) => [field, [17, 19, 3, 1, 6, 8, 7, 5][i] + 'px']))
+    );
+    expect(await read(767, ['direction', 'writingMode', 'boxSizing', '--local', 'backgroundImage', 'rowGap'])).toHaveProperty('computed', {
+      direction: 'rtl',
+      writingMode: 'vertical-rl',
+      boxSizing: 'border-box'
+    });
+    expect(await read(768)).not.toHaveProperty('computed.paddingBlockStart');
+    expect(await read(768, fields, false)).not.toHaveProperty('computed');
+  });
+
+  it.skipIf(!browserInstalled)('measures the resolved type, colors and grid at the requested width only on demand', async () => {
+    const body = `<style>
+      .plans { --local:private-copy; color:#135; display:grid; gap:12px; grid-template-columns:1fr 1fr; font:600 18px/24px serif; }
+      @media (width < 768px) { .plans { grid-template-columns:1fr; font-size:16px } }
+    </style><section ${so('plans')} class="plans"><div>One</div><div>Two</div></section>`;
+    const targets = [at('plans')];
+    const read = async (width: number, computed?: boolean) => (await inspect(body, width, { targets, computed })).targets![0].elements[0];
+    expect(await read(390)).not.toHaveProperty('computed');
+    const phone = await read(390, true);
+    expect(phone).toMatchObject({
+      computed: {
+        display: 'grid',
+        gridTemplateColumns: '390px',
+        rowGap: '12px',
+        columnGap: '12px',
+        color: 'rgb(17, 51, 85)',
+        backgroundColor: 'rgba(0, 0, 0, 0)',
+        fontFamily: 'serif',
+        fontSize: '16px',
+        fontWeight: '600',
+        lineHeight: '24px'
+      }
+    });
+    expect(JSON.stringify(phone)).not.toContain('private-copy');
+    expect(await read(768, true)).toMatchObject({ computed: { fontSize: '18px', gridTemplateColumns: '378px 378px' } });
+  });
+
   it.skipIf(!browserInstalled)('counts actual tags only on request and keeps unrelated markup out', async () => {
     const body = `<section ${so('cards')}><h2>Services</h2><h3>First</h3><a href="/visit/"><h3>Second</h3></a><blockquote><p>Quoted text</p><cite>Rory</cite></blockquote></section>
       <a ${so('link')} href="https://example.org/private?x=1">Other site</a><h2>Other heading</h2>`;

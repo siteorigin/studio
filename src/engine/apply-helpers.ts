@@ -476,7 +476,7 @@ export function removeUsedFontFace(
 }
 
 /** The theme's font tokens, which may be named other than font.*: a site's choice in one is a use of its family. */
-const themeFontTokens = (state: ProjectState) =>
+export const themeFontTokens = (state: ProjectState) =>
   new Set(
     siteTheme(state)
       .tokens.filter((t) => t.group === 'font')

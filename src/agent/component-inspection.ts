@@ -15,11 +15,13 @@ import {
 import type { ComponentDefinition, Condition, GraphNode, ListItem, OwnerRef, ProjectState, ScalarPropSchema } from '@shared/types';
 import { conditionRef, isBinding, isBindingRef, isComparison, parseStyleScopeKey } from '@shared/types';
 import { axesOf } from '@shared/variants';
+import { CHECK_KINDS, inspectionTotals } from '@shared/inspection';
 import { catalogueComponent } from '@catalogue/index';
 import { defaultProps } from '@engine/install';
 import { declaredState } from '@engine/schema';
 import { enclosingRepeatProp, findParent, getTree } from '@engine/tree';
 import { tableSamples, type TableFixture } from '@engine/table-fixtures';
+import { componentInspectionTarget, type ComponentInspectionArgs } from './layout-args';
 
 /** The widths a component is measured at, as inspect_layout names them. */
 export const INSPECT_WIDTHS = { phone: 390, desktop: 1280 } as const;
@@ -72,13 +74,6 @@ const own = <T>(o: Record<string, T> | undefined, k: string): T | undefined => (
 const clone = <T>(v: T): T => structuredClone(v);
 const isRecord = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 
-export interface InspectArgs {
-  definitionId?: string;
-  componentId?: string;
-  owner?: OwnerRef;
-  nodeId?: string;
-}
-
 /** The component to measure, how the preview is asked for it, and the content every case starts from. */
 export interface InspectTarget {
   def: ComponentDefinition;
@@ -101,17 +96,15 @@ const codeNote = (def: ComponentDefinition) =>
     : [];
 
 /** The component named by exactly one of a definition ID, a theme component ID, or a placement (owner and nodeId). */
-export function resolveInspectTarget(state: ProjectState, a: InspectArgs): InspectTarget | { error: string } {
-  const named = [a.definitionId !== undefined, a.componentId !== undefined, a.owner !== undefined || a.nodeId !== undefined].filter(
-    Boolean
-  ).length;
-  if (named !== 1) return { error: 'Name one component: definitionId, componentId, or a placement (owner and nodeId).' };
-  if (a.definitionId !== undefined) {
+export function resolveInspectTarget(state: ProjectState, args: ComponentInspectionArgs): InspectTarget | { error: string } {
+  const a = componentInspectionTarget(args);
+  if ('error' in a) return a;
+  if ('definitionId' in a) {
     const def = own(state.components, a.definitionId);
     if (!def) return { error: `The project has no component "${a.definitionId}". read_project with sections ["components"] lists them.` };
     return { def, select: { definitionId: def.id }, values: defaultProps(def), variants: {}, notes: codeNote(def) };
   }
-  if (a.componentId !== undefined) {
+  if ('componentId' in a) {
     const source = catalogueComponent(state, a.componentId);
     if (!source) return { error: `The theme has no component "${a.componentId}". search_components finds them.` };
     // The project's copy, with any changes made to it, when it has one.
@@ -125,7 +118,6 @@ export function resolveInspectTarget(state: ProjectState, a: InspectArgs): Inspe
       notes: codeNote(def)
     };
   }
-  if (!a.owner || !a.nodeId) return { error: 'A placement needs both owner and nodeId.' };
   let node: GraphNode | undefined;
   try {
     node = own(getTree(state, a.owner).nodes, a.nodeId);
@@ -522,10 +514,48 @@ export interface ComponentFinding {
   in: string[];
 }
 
+// Display one finding per layer. Compare all its readings, including
+// stress cases which can be worse than the first one in the report.
+type Reading = ComponentFinding & { samples: Omit<ComponentFinding, 'in'>[] };
+
 export interface ComponentDigest {
   /** Measurements that came back (a case at one width). */
   measured: number;
+  /** Only a complete sweep supports a repair. Keep desktop observations
+   * separate so an improvement at one width can't hide a regression. */
+  comparison?: { phoneFindings: Reading[]; desktopFindings: Reading[]; checks: Map<string, number>[] };
   content: Record<string, unknown>;
+}
+
+// Check the measurements themselves. The labels in the reader-facing
+// report come from the requested cases, not from the rendered preview.
+function measuredChecks(results: ComponentPreviewResult[], definitionId: string, scheme?: string) {
+  const checks: Map<string, number>[] = [];
+  for (const [i, result] of results.entries()) {
+    const r = result.report;
+    if (
+      result.definitionId !== definitionId ||
+      result.width !== INSPECT_WIDTHS[VIEWPORTS[i % VIEWPORTS.length]] ||
+      !isRecord(r) ||
+      r.scheme !== scheme ||
+      r.viewportWidth !== result.width ||
+      !isRecord(r.checks) ||
+      !isRecord(r.checks.contrast) ||
+      !Array.isArray(r.issues)
+    )
+      return;
+    const counts = new Map<string, number>();
+    for (const [key, check] of Object.entries(r.checks)) {
+      if (!isRecord(check) || typeof check.checked !== 'number' || !Number.isSafeInteger(check.checked) || check.checked < 0) return;
+      counts.set(key, check.checked);
+      // The browser can cap a long list of findings. A missing finding
+      // in such a report is not evidence of a successful repair.
+      const kind = Object.hasOwn(CHECK_KINDS, key) ? CHECK_KINDS[key as keyof typeof CHECK_KINDS].failed : undefined;
+      if (kind && check.failed !== undefined && check.failed !== r.issues.filter((issue) => issue?.kind === kind).length) return;
+    }
+    checks.push(counts);
+  }
+  return checks;
 }
 
 const cut = (s: unknown, max = MAX_TEXT) => {
@@ -628,7 +658,7 @@ export function digestComponentInspection(
   };
   const where = (seen: Map<string, Set<Viewport>>) =>
     [...seen].map(([label, vs]) => `${label}: ${VIEWPORTS.filter((v) => vs.has(v)).join(', ')}`);
-  const totals = { unverified: 0, incomplete: false };
+  const totals = { unverified: 0, incomplete: false, omitted: false };
   let measured = 0;
   let reached = 0;
   const steps = cases.length * VIEWPORTS.length;
@@ -638,7 +668,15 @@ export function digestComponentInspection(
   const grids = new Map<string, { nodeId: string; columns: number; seen: Map<string, Set<Viewport>> }>();
   const context = `${previewCtx(def.id)}|${PREVIEW_NODE_ID}`;
 
+  const readings = { phone: new Map<string, Reading>(), desktop: new Map<string, Reading>() };
   const record = (f: Omit<ComponentFinding, 'in'>, label: string, v: Viewport, key: string) => {
+    // The user-facing report groups both widths into one finding. Keep
+    // the actual readings for every case in the evidence for a trial.
+    const hit = readings[v].get(key);
+    if (hit) {
+      hit.in.push(label);
+      hit.samples.push(f);
+    } else readings[v].set(key, { ...f, in: [label], samples: [f] });
     let g = groups.get(key);
     if (!g) groups.set(key, (g = { ...f, in: [], seen: new Map() }));
     note(g.seen, label, v);
@@ -677,6 +715,8 @@ export function digestComponentInspection(
     }
     measured++;
     note(widthsMeasured, c.label, v);
+    const { omittedIssues, omittedErrors } = inspectionTotals(report!);
+    if (omittedIssues || omittedErrors) totals.omitted = true;
     // Only the component's own nodes, at the actual width measured. A nested placement's
     // internal grid cannot stand in for its parent. Missing samples imply no column count.
     if (def.tree && r.width === INSPECT_WIDTHS[v] && report?.viewportWidth === r.width && Array.isArray(report.gridColumns)) {
@@ -798,7 +838,7 @@ export function digestComponentInspection(
   const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
   const widths = `phone (${INSPECT_WIDTHS.phone}px) and desktop (${INSPECT_WIDTHS.desktop}px) width${scheme ? ` in ${scheme} mode` : ''}`;
   const problems = all.length + errors.length;
-  const clean = !problems && !failed.length && !unchecked.length && !totals.incomplete;
+  const clean = !problems && !failed.length && !unchecked.length && !totals.incomplete && !totals.omitted;
   parts.push(
     `${def.name}: ${clean ? 'no problems found' : `${plural(problems, 'problem')} found`} in ${plural(done.length, 'case')} at ${widths}.`
   );
@@ -809,6 +849,7 @@ export function digestComponentInspection(
     parts.push(`The spacing with content left empty could not be fully compared at ${[...new Set(unchecked)].join(' and ')} width.`);
   if (totals.unverified) parts.push(`${plural(totals.unverified, 'text contrast check')} could not be measured without pixels.`);
   if (totals.incomplete) parts.push('Some checks ran out of time, so they are incomplete.');
+  if (totals.omitted) parts.push('The preview left out some issues or script errors, so this check is incomplete.');
   if (remaining > 0)
     parts.push(
       `${plural(remaining, 'more case')} to measure: call again with offset ${nextOffset}${scheme ? ` and scheme "${scheme}"` : ''}.`
@@ -837,7 +878,27 @@ export function digestComponentInspection(
     ...(target.notes.length ? { notes: target.notes } : {}),
     ...(remaining > 0 ? { next: { offset: nextOffset, remaining } } : {}),
     // Something in this window was not checked: a later check of fewer cases never stands in for this one.
-    ...(failed.length || unchecked.length || halves.length || totals.incomplete || reached < steps ? { incomplete: true } : {})
+    ...(failed.length || unchecked.length || halves.length || totals.incomplete || totals.omitted || reached < steps
+      ? { incomplete: true }
+      : {})
   };
-  return { measured, content };
+  const paired =
+    !window.offset &&
+    !remaining &&
+    !target.placement &&
+    !target.notes.length &&
+    !content.incomplete &&
+    !totals.unverified &&
+    !errors.length &&
+    all.length === findings.length &&
+    steps === measured &&
+    results.length === steps;
+  const checks = paired && measuredChecks(results, def.id, scheme);
+  return {
+    measured,
+    content,
+    ...(checks
+      ? { comparison: { phoneFindings: [...readings.phone.values()], desktopFindings: [...readings.desktop.values()], checks } }
+      : {})
+  };
 }

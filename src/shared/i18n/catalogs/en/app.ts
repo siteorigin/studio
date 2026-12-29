@@ -2,6 +2,12 @@ import type { Catalog } from '../../types';
 
 /** What the app says about the screen it shows, whichever screen that is (App.tsx). */
 export default {
+  'copy.action': 'Copy',
+  'copy.done': 'Copied',
+  'copy.failed': 'Couldn’t copy',
+  'copy.label': 'Copy {what}',
+  'copy.success': '{what} copied.',
+  'copy.problem': '{what} couldn’t be copied.',
   'opening.named': 'Opening {name}…',
   'opening.finding': 'Finding {name}…',
   'opening.unnamed': 'Opening a project…',

@@ -1,4 +1,6 @@
 /** The state of one attempt at a request, which every part of the run reads and changes (orchestrator-loop.ts). */
+import { answerOnly } from './quoted-text';
+import type { PhoneReview } from './local-component-repairs';
 import type { FrontierLevel } from './frontier-consult';
 import type { Diagnostic } from '@pipeline/validate';
 import type {
@@ -42,7 +44,7 @@ import { NoteStage, type notesAsked } from './note-tools';
 import type { PreviewCheck } from './preview-check';
 import { InspectionLog } from './report';
 import type { RouteTarget } from './routing';
-import type { Authority, CodePartTexts } from './scope';
+import type { Authority, CodePartTexts, NewPageRequest } from './scope';
 import type { screenshotImages } from './screenshots';
 import type { SelectionTarget } from './selection';
 import type { ShopifyToolHost } from './shopify-tools';
@@ -173,6 +175,8 @@ export class RunAttempt {
   readonly activities: ChatActivity[];
   /** A read-only question: it never takes the project's write lock, changes nothing and leaves nothing to undo. */
   readonly ask: boolean;
+  /** Explicit review in Component Studio keeps its isolated preview, with no changes. */
+  readonly componentReviewOnly: boolean;
   /** Fields located for the answer, one per field, the latest finding kept. */
   readonly locations = new Map<string, FieldLocation>();
   /** The design directions the reply carries as cards (#5179): the last set the run proposed. */
@@ -323,8 +327,14 @@ export class RunAttempt {
   groupAsked!: Record<ToolGroup, boolean>;
   /** The groups the model opened with request_tools in this run, with those they bring: never carried to the next request. */
   readonly requested = new Set<ToolGroup>();
+  /** An excerpt-only request stays bound to the article read for this attempt. */
+  localExcerpt?: import('./local-excerpt').ExcerptChoice;
+  /** Start a request for a new page with the page builder, even when the model reads an existing page. */
+  localNewPage?: NewPageRequest;
   /** One precise brand change the local editor may offer after the author grants site scope. */
-  localBrandColor?: string;
+  localBrand?: import('./local-brand').BrandOffer;
+  /** The local editor's isolated check, valid for this component and this request only. */
+  phoneReview?: PhoneReview;
   /**
    * Those of them the pre-turn tool router opened before the first step (#5501), which count as the model's own reading
    * of the request (a write among them asks the author first), kept apart so learning mode can tell them apart.
@@ -708,6 +718,7 @@ export class RunAttempt {
     this.session = run.host.session;
     this.activities = msg.activities!;
     this.ask = run.mode === 'ask';
+    this.componentReviewOnly = !this.ask && !!userMsg.context?.component && answerOnly(userMsg.text);
     this.drafts = {
       rejected: [...(ctl.carried?.sourceDrafts ?? [])],
       applied: [],

@@ -2174,9 +2174,11 @@ export function buildStoppingSectionDiagnostics(state: ProjectState): Diagnostic
  * are hidden where the link shows, then the pages' heading outlines, form names, fonts code may choose at run time, the theme's colour pairs in each palette, what
  * the pages render that screen readers cannot use (pipeline/accessibility), layout guardrails, text the elements' own
  * colours make hard to read and how reusable each project component is. `joinValidation` puts each in its place among
- * the core's findings.
+ * the core's findings. For a page edit receipt, pages can restrict its per-page
+ * heading, image, accessibility, contrast and sample review. Never truncate the
+ * project itself. Links, forms and shared documents can depend on another page.
  */
-export function adviceValidation(state: ProjectState, cache?: ValidationCache): AdviceValidation {
+export function adviceValidation(state: ProjectState, cache?: ValidationCache, pages?: ReadonlySet<string>): AdviceValidation {
   const keep = cache ? cache.keeper(state) : freshKeeper(state);
   const links: Diagnostic[] = [];
   const sectionLinks = sectionLinkIssues(state, keep);
@@ -2185,11 +2187,14 @@ export function adviceValidation(state: ProjectState, cache?: ValidationCache): 
   append(links, draftLinkDiagnostics(state, keep));
   // Redirects to sections their pages do not have: read against the pages' trees as they are now, like the links above.
   for (const m of missingRedirectSections(state)) links.push(redirectSectionDiagnostic(m));
+  const live = publishedState(state);
+  const trees = websiteTrees(live);
+  const shown = pages ? trees.filter(({ owner }) => owner.kind !== 'page' || pages.has(owner.id)) : trees;
   const rest: Diagnostic[] = [
     ...blankPageDiagnostics(state),
     ...translationReviewDiagnostics(state),
-    ...headingDiagnostics(state, keep),
-    ...unfilledImageDiagnostics(state, keep),
+    ...headingDiagnostics(state, keep, pages),
+    ...unfilledImageDiagnostics(live, shown, keep),
     ...formNameDiagnostics(state, keep),
     ...runtimeFontDiagnostics(state),
     ...missingFontDiagnostics(state),
@@ -2199,16 +2204,15 @@ export function adviceValidation(state: ProjectState, cache?: ValidationCache): 
     rest,
     keep.shared('paletteContrast', () => paletteContrastDiagnostics(state))
   );
-  append(rest, pageAccessibilityDiagnostics(state, keep));
+  append(rest, pageAccessibilityDiagnostics(state, keep, pages));
   for (const d of layoutGuardrailDiagnostics(state, undefined, keep)) rest.push(d);
-  for (const d of elementContrastDiagnostics(state, keep)) rest.push(d);
+  for (const d of elementContrastDiagnostics(state, keep, pages)) rest.push(d);
   append(
     rest,
     keep.shared('reusability', () => reusabilityDiagnostics(state))
   );
   // Sample content the website still shows, last: it is worth checking, and never wrong.
-  const live = publishedState(state);
-  append(rest, sampleContentDiagnostics(state, live, websiteTrees(live), keep));
+  append(rest, sampleContentDiagnostics(state, live, shown, keep));
   append(rest, localUrlDiagnostics(state));
   append(rest, contactLinkDiagnostics(state, live));
   append(rest, paymentLinkDiagnostics(state));
@@ -2256,9 +2260,8 @@ export function draftLinkDiagnostics(state: ProjectState, parts?: CheckParts): D
  * and footer while anything published shows them, and the collection layouts it uses. Drafts are left out, as the
  * website leaves them out. Each page's and shared part's are kept while its tree is the same (ValidationCache).
  */
-function unfilledImageDiagnostics(state: ProjectState, keep: Keeper): Diagnostic[] {
-  const live = publishedState(state);
-  return websiteTrees(live).flatMap((t) =>
+function unfilledImageDiagnostics(live: ProjectState, trees: ReturnType<typeof websiteTrees>, keep: Keeper): Diagnostic[] {
+  return trees.flatMap((t) =>
     keep.tree(t, 'unfilledImages', () =>
       unfilledImages(live, t.tree).map((img): Diagnostic => {
         const node = t.tree.nodes[img.nodeId];
@@ -3196,9 +3199,10 @@ export const headingQuote = (text: string) =>
  * Each page's heading outline, as warnings to review: they never block a save or an export, since a second Heading 1
  * can be deliberate. Each names the heading to change, and the page it is on.
  */
-export function headingDiagnostics(state: ProjectState, keep: Keeper = freshKeeper(state)): Diagnostic[] {
+export function headingDiagnostics(state: ProjectState, keep: Keeper = freshKeeper(state), pages?: ReadonlySet<string>): Diagnostic[] {
   const out: Diagnostic[] = [];
   for (const id of state.site.pageOrder) {
+    if (pages && !pages.has(id)) continue;
     const page = Object.hasOwn(state.pages, id) ? state.pages[id] : undefined;
     if (page)
       append(

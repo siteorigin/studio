@@ -151,6 +151,22 @@ describe('a width’s report as the check lists it', () => {
     expect(responsiveWidthResult('tablet', null).error).toBe('The page could not be measured.');
   });
 
+  it('keeps the total before filtering and counts an omitted issue or runtime error only once', () => {
+    const report = {
+      issues: [{ kind: 'heading-structure' }, { kind: 'text-overflow', message: 'Too long' }],
+      issueCount: 6,
+      omittedIssues: 4,
+      runtimeErrors: ['Unavailable'],
+      runtimeErrorCount: 3
+    };
+    expect(responsiveWidthResult('phone', report)).toMatchObject({
+      findings: [{ kind: 'text-overflow' }],
+      omittedIssues: 4,
+      runtimeErrors: 3
+    });
+    expect(responsiveWidthResult('tablet', { issues: [], omittedIssues: 5 })).toMatchObject({ omittedIssues: 5 });
+  });
+
   it('lists the page scrolling sideways once, with what each width measured', () => {
     const at = (viewport: 'phone' | 'tablet', px: number): ResponsiveWidthResult =>
       responsiveWidthResult(viewport, { issues: [{ kind: 'horizontal-overflow', message: `The page is ${px}px wide.` }] });
@@ -183,6 +199,28 @@ describe('a width’s report as the check lists it', () => {
     expect(w.findings[0].count).toBe(3);
     expect(w.findings[4].withRef).toEqual(other);
     expect(responsiveRows([w])).toHaveLength(6);
+  });
+
+  it('keeps distinct readings and repeated failures reported on a single named part', () => {
+    const finding = { kind: 'low-contrast', text: 'Serving hours', ref, message: 'Contrast 2:1' };
+    const other = { ...finding, message: 'Contrast 3:1' };
+    const hours = { ...finding, text: 'Mon to Fri' };
+    const rows = responsiveRows([
+      responsiveWidthResult('phone', { issues: [finding, other, { ...finding, count: 2 }, hours, other] }),
+      responsiveWidthResult('desktop', { issues: [other, hours] })
+    ]);
+    expect(rows).toHaveLength(3);
+    expect(rows[0]).toMatchObject({
+      text: 'Serving hours',
+      count: 3,
+      measures: [
+        { viewport: 'phone', message: finding.message, count: 3 },
+        { viewport: 'desktop', message: other.message }
+      ]
+    });
+    expect(rows[1]).toMatchObject({ text: 'Serving hours', count: 2, measures: [{ viewport: 'phone', message: other.message, count: 2 }] });
+    expect(rows[2]).toMatchObject({ text: 'Mon to Fri', viewports: ['phone', 'desktop'] });
+    expect(new Set(rows.map((row) => row.key)).size).toBe(3);
   });
 
   it('keeps text whose contrast couldn’t be measured, apart from a confirmed fault', () => {

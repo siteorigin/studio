@@ -141,6 +141,8 @@ Ask for something and the assistant reads the page, makes its changes, checks th
 </p>
 <p align="center"><em>An example request in progress. The new section is already on the page, and <strong>Stop and undo</strong> is one click away.</em></p>
 
+You can also [connect an external agent over MCP](docs/mcp.md). Ask it to preview a change in the open project, inspect a screenshot or wireframe and leave the draft for you to review.
+
 ### SEO and Project health
 
 The **SEO** workspace lists every page, post and entry and flags those missing a search title, description or sharing image. Choose one to see your result among sample search results, and each platform's link preview, as you type. Every published site also gets a sitemap, canonical links, structured data, `robots.txt` with a crawler policy, redirects for your host, and `llms.txt` for AI agents.

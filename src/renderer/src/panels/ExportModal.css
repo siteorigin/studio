@@ -40,11 +40,8 @@
   .modal:has(> .modal-body > .export-dialog) > .modal-head > svg {
     color: var(--text-2);
   }
-  /* A short window keeps the task in view: the intro goes, and the export cards sit side by side where there is width. */
+  /* A short window keeps the task in view: the export cards sit side by side where there is width. */
   @media (max-height: 720px) {
-    .export-intro {
-      display: none;
-    }
     /* What follows the exports sits closer, so both cards stay in reach once the body scrolls to its end (#2194).
        Scoped to the dialog so they outrank the rules below. */
     .export-dialog .export-files-panel {
@@ -52,10 +49,6 @@
     }
     .export-dialog .export-files-after .publish-checks-toggle {
       padding-block: 8px;
-    }
-    .export-dialog .client-review {
-      margin-top: 0;
-      padding-top: 10px;
     }
   }
   @media (max-height: 720px) and (min-width: 880px) {
@@ -104,7 +97,6 @@
     .export-dialog .export-source-group > .export-source-options {
       grid-column: 1 / -1;
       padding: 2px 2px 0;
-      border-top: 0;
     }
   }
   /* The body is the one strip that scrolls. Where
@@ -124,10 +116,6 @@
     display: flex;
     flex-direction: column;
     gap: 12px;
-  }
-  .export-intro {
-    margin: 0;
-    color: var(--text-2);
   }
   .export-note-body {
     display: flex;
@@ -456,6 +444,8 @@
     padding: 0 2px;
   }
   .export-choice-head {
+    /* Holds the format line, for screen readers, where it scrolls with the choice. */
+    position: relative;
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -476,13 +466,7 @@
     font-weight: 500;
     color: var(--text);
   }
-  .export-format-hint {
-    flex: 1 0 100%;
-    font-size: 12px;
-    color: var(--text-2);
-  }
-  /* The editable project and what applies to it alone, in one card: the card that starts it, then its options under a
-     hairline. */
+  /* The editable project and what applies to it alone, in one card: the card that starts it, then its options. */
   .export-source-group {
     display: flex;
     flex-direction: column;
@@ -511,17 +495,34 @@
     outline-offset: 2px;
   }
   .export-source-options {
+    /* Holds what only a screen reader hears of the options, their name and the info button's words, as they scroll. */
+    position: relative;
     display: flex;
     flex-direction: column;
     gap: 8px;
-    padding: 10px 14px 12px;
-    border-top: 1px solid var(--border);
   }
   .export-source-options h4 {
     margin: 0;
     font-size: 12px;
     font-weight: 600;
     color: var(--text-2);
+  }
+  /* Inside the project's card, wherever the cards are stacked: in line with the card's own text (its 14px padding, 34px
+     icon and 12px gap), with the group's name left to screen readers, since the card's title already says it. */
+  @media (height > 720px), (width < 880px) {
+    .export-source-options {
+      padding: 2px 14px 14px;
+      padding-inline-start: 60px;
+    }
+    .export-source-options h4 {
+      position: absolute;
+      top: 0;
+      inset-inline-start: 0;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip: rect(0 0 0 0);
+    }
   }
   .export-format-control {
     display: inline-flex;
@@ -1294,7 +1295,7 @@
     flex-direction: column;
     gap: 8px;
   }
-  :is(.export-intro, .export-unexported, .export-outcome) ~ .export-history {
+  :is(.export-choice, .export-unexported, .export-outcome) ~ .export-history {
     margin-top: 4px;
     padding-top: 14px;
     border-top: 1px solid var(--border);
@@ -1598,35 +1599,6 @@
   }
   .export-review-toggle[aria-expanded='true'] > svg {
     transform: rotate(90deg);
-  }
-  /* Client review (#5931) is a dialog of its own: the Export files tab points to it in one row, under the recent exports. */
-  .export-client-review {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    padding-top: 8px;
-    border-top: 1px solid var(--border);
-  }
-  .export-client-review > svg {
-    flex: none;
-    width: 16px;
-    height: 16px;
-    color: var(--text-2);
-  }
-  /* One line, as the other rows of Export files: its name, then what it makes, cut short in a narrow dialog. */
-  .export-client-review > .grow {
-    min-width: 0;
-    overflow: hidden;
-    font-size: 12px;
-    line-height: 18px;
-    color: var(--text-2);
-    white-space: nowrap;
-    text-overflow: ellipsis;
-  }
-  .export-client-review strong {
-    margin-inline-end: 8px;
-    font-size: 13px;
-    color: var(--text);
   }
 
   /* The Publish dialog's tabs (#2497): what stops the website, and one folded line of what to check before it goes out,

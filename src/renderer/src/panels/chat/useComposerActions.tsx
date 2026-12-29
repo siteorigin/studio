@@ -3,7 +3,7 @@ import { api, getState, setState, toast, selectChatDraft, setChatDraft } from '.
 import { draftFor, withDraft } from '../../lib/chatDrafts';
 import { steerRefusal } from '../../lib/chatQueue';
 import { chatContextFor } from '../../lib/chatTarget';
-import { openDesignVariations } from '../../lib/actions';
+import { heldItemMarker, openDesignVariations } from '../../lib/actions';
 import { composerAction } from '../../lib/chatQuestions';
 import { composerKeyHint } from '../../lib/shortcut-keys';
 import { editedDraft, shownDraft } from '../../lib/chatMentions';
@@ -145,6 +145,7 @@ export function useComposerActions(chat: {
       ? steerRefusal(
           chatContextFor(st, scope, {
             enabled: ctxOn,
+            selectionText: heldItemMarker(scope.selection),
             viewport,
             assetIds: images,
             textFiles,

@@ -31,9 +31,9 @@ function refersToNewPage(ops: EditOperation[], message: string): boolean {
   );
 }
 
-export function labelForOps(ops: EditOperation[], state: ProjectState): string {
+export function labelForOps(ops: EditOperation[], state: ProjectState, action?: string): string {
   const first = ops[0];
-  if (!first) return 'Edit';
+  if (!first) return action ?? 'Edit';
   const page = (id: string) => state.pages[id]?.title ?? 'page';
   switch (first.type) {
     case 'page.create':
@@ -53,7 +53,7 @@ export function labelForOps(ops: EditOperation[], state: ProjectState): string {
     case 'component.removePartVariable':
       return `Remove a layout control`;
     default:
-      return first.type.replace('.', ' ');
+      return action ?? first.type.replace('.', ' ');
   }
 }
 
@@ -132,9 +132,9 @@ export async function applyOperations(
       'INVALID_ARGUMENT',
       `${ops.find((o) => (o.type === 'node.insert' || o.type === 'instance.setProp') && o.samplePrices !== undefined)!.type} does not take samplePrices.`
     );
-  // So are new components' IDs: the result of each component.create names the component it made.
-  if (ops.some((o) => o.type === 'component.create' && o.definitionId !== undefined))
-    return toolError('INVALID_ARGUMENT', 'component.create does not take a definitionId.');
+  // The built-in assistant gets each new component's ID from the result.
+  const named = ops.find((o) => (o.type === 'component.create' || o.type === 'component.createCode') && o.definitionId !== undefined);
+  if (named) return toolError('INVALID_ARGUMENT', named.type + ' does not take a definitionId.');
   // A whole design is built through a tool of its own; the raw operation is never offered.
   if (ops.some((o) => o.type === 'component.upsert'))
     return toolError(

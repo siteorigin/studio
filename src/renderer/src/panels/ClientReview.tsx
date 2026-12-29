@@ -1,15 +1,18 @@
 import './ClientReview.css';
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type CSSProperties } from 'react';
 import {
+  ArrowLeft,
   Camera,
   Check,
   CircleAlert,
   CircleCheck,
   CircleStop,
+  Copy,
   CopyPlus,
   FileImage,
   FolderOpen,
   Image as ImageIcon,
+  ImageOff,
   Info,
   Plus,
   Search,
@@ -46,11 +49,12 @@ import { draftTarget, publicationPlan, scheduledTarget, type DraftLink } from '@
 import { pageAddress } from '../lib/preview-place';
 import { useScheduleTick } from '../lib/schedule-tick';
 import { api, confirmDialog, editRunStatus, getState, setState, useStore, withdrawConfirm } from '../store';
-import { Facts, Modal, Spinner } from '../components/ui';
+import { Modal, Spinner, useCopyText } from '../components/ui';
 import { settleEdits } from '../lib/leave';
 import { afterEditsSettle } from '../lib/pending';
-import { Tooltip } from '../components/Tooltip';
+import { quietFocus, Tooltip } from '../components/Tooltip';
 import { ExportPath } from './ExportPath';
+import { ReviewPictureView, UNREAD, useReviewThumbs } from './ClientReviewPictures';
 
 /** What Client review is doing: picturing pages, saving a round as one file, or deleting one. */
 export type ReviewBusy = 'capture' | 'save' | 'delete';
@@ -134,13 +138,32 @@ const inWords = (items: readonly string[]) =>
 /** A width as it is named: a preset's label (Desktop), or its pixels for a custom one, so two custom widths differ. */
 const widthName = (w: ReviewWidth) => (PRESET_WIDTHS.some((p) => p.width === w.width && p.label === w.label) ? w.label : `${w.width} px`);
 
+/** How many pictures a round has, and how many it was to have: every page at every width, whether or not the round lists each. */
+const pictureCounts = (m: ReviewEditionManifest) => ({
+  taken: m.captures.filter((c) => c?.status === 'captured').length,
+  total: m.routes.length * m.widths.length
+});
+
+/**
+ * One picture of a round, named by its page and width: "Home at Phone, 390 px wide". A page whose title another page in
+ * the round shares is named with its address too.
+ */
+function pictureName(m: ReviewEditionManifest, at: number): string {
+  const page = m.routes[Math.floor(at / m.widths.length)];
+  const width = m.widths[at % m.widths.length];
+  const title = page.title || page.route;
+  const shared = m.routes.some((o) => o !== page && (o.title || o.route) === title);
+  const preset = widthName(width) === width.label;
+  return `${title}${shared && title !== page.route ? ` (${page.route})` : ''} at ${preset ? `${width.label}, ` : ''}${width.width} px wide`;
+}
+
 /** What a round holds, in words: its pages (and drafts among them) and its pictures. */
 function editionSummary(m: ReviewEditionManifest): string {
   // A draft shown to the client is said (#1848): the round holds a page the website does not have.
   const drafts = m.routes.filter((p) => p.draft).length;
   const pages = `${plural(m.routes.length, 'page')}${drafts ? ` (${drafts === m.routes.length ? (drafts === 1 ? 'a draft' : 'all drafts') : plural(drafts, 'draft')})` : ''}`;
-  const taken = m.captures.filter((c) => c.status === 'captured').length;
-  const shots = m.captures.length === taken ? plural(taken, 'picture') : `${taken} of ${m.captures.length} pictures taken`;
+  const { taken, total } = pictureCounts(m);
+  const shots = total === taken ? plural(taken, 'picture') : `${taken} of ${total} pictures taken`;
   return `${pages}, ${shots}`;
 }
 
@@ -212,20 +235,25 @@ function PageName({ page, ambiguous }: { page: ReviewPage; ambiguous?: boolean }
 }
 
 /**
- * What one cell of the pictures table holds: a picture the round will take (planned, before Capture), one waiting its
- * turn, being taken, taken, or not taken (and why). A planned picture is drawn as a picture, never as a box to tick, and
- * a check is kept for a picture taken.
+ * What one cell of the pictures table holds. While a round is captured: a picture waiting its turn, being taken, taken,
+ * or not taken (and why). A captured round holds the pictures themselves (#7077): each one small, to open (`url` is null
+ * until it has loaded), or one that can no longer be read.
  */
-type Cell = { kind: 'planned' } | { kind: 'pending' } | { kind: 'current' } | { kind: 'taken' } | { kind: 'missing'; why: string };
+type Cell =
+  | { kind: 'pending' }
+  | { kind: 'current' }
+  | { kind: 'taken' }
+  | { kind: 'missing'; why: string }
+  | { kind: 'shot'; at: number; name: string; width: number; url: string | null; open?: () => void; broken: () => void }
+  | { kind: 'unreadable'; at: number; name: string; width: number; why: string };
 
 function PictureCell({ cell }: { cell: Cell }) {
   switch (cell.kind) {
-    case 'planned':
     case 'pending':
       return (
-        <span className={`client-review-cell is-${cell.kind}`}>
+        <span className="client-review-cell is-pending">
           <ImageIcon aria-hidden />
-          <span className="sr-only">{cell.kind === 'planned' ? 'To be pictured' : 'Waiting to be pictured'}</span>
+          <span className="sr-only">Waiting to be pictured</span>
         </span>
       );
     case 'current':
@@ -251,27 +279,53 @@ function PictureCell({ cell }: { cell: Cell }) {
           </span>
         </Tooltip>
       );
+    case 'shot':
+      return (
+        <button
+          type="button"
+          className="client-review-shot"
+          style={{ '--w': cell.width } as CSSProperties}
+          data-capture={cell.at}
+          aria-label={cell.name}
+          aria-disabled={!cell.open || undefined}
+          onClick={cell.open}
+        >
+          {cell.url && <img src={cell.url} alt="" draggable={false} onError={cell.broken} />}
+        </button>
+      );
+    case 'unreadable':
+      return (
+        <Tooltip label={cell.why}>
+          <span
+            className="client-review-shot is-unreadable"
+            style={{ '--w': cell.width } as CSSProperties}
+            data-capture={cell.at}
+            role="img"
+            aria-label={`${cell.name}: ${cell.why}`}
+            tabIndex={0}
+          >
+            <ImageOff aria-hidden />
+          </span>
+        </Tooltip>
+      );
   }
 }
 
 /**
  * The pictures of a round as a table (#5931): a row for each page, a column for each width, so the pages, the widths and
- * the pictures they make read as one thing. The round being prepared shows each picture to be taken (and, while it is
- * captured, those taken so far); a captured round, each one taken or not.
+ * the pictures they make read as one thing. A round being captured shows how far each picture has got; a captured round,
+ * each one taken or not. A round being prepared has no table (#7079): its checked pages and widths already say it.
  */
 function PicturesTable({
   caption,
   pages,
   widths,
-  cell,
-  remove
+  cell
 }: {
   caption: string;
   pages: readonly ReviewPage[];
   widths: readonly ReviewWidth[];
   cell: (page: number, width: number) => Cell;
-  /** Each row's remove control; null keeps the column (empty) so the table holds still while it captures. */
-  remove?: ((page: number) => ReactNode) | null;
 }) {
   return (
     <table className="client-review-table">
@@ -287,11 +341,6 @@ function PicturesTable({
               <span className="client-review-px">{w.width} px</span>
             </th>
           ))}
-          {remove !== undefined && (
-            <th scope="col" className="client-review-table-remove">
-              <span className="sr-only">Remove</span>
-            </th>
-          )}
         </tr>
       </thead>
       <tbody>
@@ -306,11 +355,6 @@ function PicturesTable({
                 <PictureCell cell={cell(i, j)} />
               </td>
             ))}
-            {remove !== undefined && (
-              <td className="client-review-table-remove">
-                {remove ? remove(i) : <span className="client-review-remove-slot" aria-hidden />}
-              </td>
-            )}
           </tr>
         ))}
       </tbody>
@@ -318,14 +362,118 @@ function PicturesTable({
   );
 }
 
+/** The width a column of the captured round's table keeps for its heading, however narrow its pictures. */
+const COLUMN_PX = 48;
+
+/**
+ * The scale a captured round's pictures are drawn at, one for all of its widths: a tenth of the page, or as much less as
+ * keeps a round of many or very wide widths inside the dialog, beside its pages' names. Never so small that nothing can
+ * be made out: past that the round scrolls sideways.
+ */
+function shotScale(widths: readonly ReviewWidth[]): string {
+  const narrow = widths.filter((w) => w.width / 10 <= COLUMN_PX).length;
+  const across = widths.reduce((sum, w) => sum + (w.width / 10 <= COLUMN_PX ? 0 : w.width), 0);
+  // What the pictures leave room for: the pages' names (160px), the table's edges (22px) and each column's own padding.
+  const beside = 160 + 22 + widths.length * 8 + narrow * COLUMN_PX;
+  return across ? `clamp(0.04px, (100cqi - ${beside}px) / ${across}, 0.1px)` : '0.1px';
+}
+
+/**
+ * A captured round's pictures (#7077): each page's own, small, at every width it was taken at, each opening large. One
+ * that could not be taken says why; one that has changed or gone since (`lost`: found so as it was opened) says so.
+ */
+function RoundPictures({
+  edition,
+  lost,
+  onLost,
+  open
+}: {
+  edition: ReviewEditionManifest;
+  lost: ReadonlyMap<string, string>;
+  /** The picture at a place in the round could not be shown, and why. */
+  onLost: (at: number, why: string) => void;
+  /** Opens the picture at a place in the round; absent while other work is under way. */
+  open?: (at: number) => void;
+}) {
+  const wrap = useRef<HTMLDivElement>(null);
+  const thumbs = useReviewThumbs(edition, wrap);
+  return (
+    <div className="client-review-table-wrap is-captured" ref={wrap} style={{ '--shot': shotScale(edition.widths) } as CSSProperties}>
+      <PicturesTable
+        caption={`Pictures in ${edition.round ?? 'this round'}`}
+        pages={edition.routes}
+        widths={edition.widths}
+        cell={(page, column) => {
+          const at = page * edition.widths.length + column;
+          const c = edition.captures[at];
+          if (!c) return { kind: 'missing', why: 'This round has no picture of it.' };
+          if (c.status !== 'captured')
+            return {
+              kind: 'missing',
+              why: reviewMissingPictures({ routes: edition.routes, widths: edition.widths, captures: [c] })[0]?.detail ?? 'Not taken'
+            };
+          const { width } = edition.widths[column];
+          const name = pictureName(edition, at);
+          const thumb = thumbs.get(at);
+          const why = lost.get(lostKey(edition.editionId, at)) ?? (thumb && 'lost' in thumb ? thumb.lost : undefined);
+          if (why !== undefined) return { kind: 'unreadable', at, name, width, why };
+          return {
+            kind: 'shot',
+            at,
+            name,
+            width,
+            url: thumb && 'url' in thumb ? thumb.url : null,
+            broken: () => onLost(at, UNREAD),
+            ...(open ? { open: () => open(at) } : {})
+          };
+        }}
+      />
+    </div>
+  );
+}
+
+/** A picture of a round, by the round and its place in it. */
+const lostKey = (editionId: string, at: number) => `${editionId} ${at}`;
+
+/** The round's reference (#7077), to copy, with what it is for: the saved file asks the client to quote it. */
+function RoundReference({ reference, titleId }: { reference: string; titleId: string }) {
+  const [copied, copy] = useCopyText({ holdFailure: true });
+  return (
+    <section className="client-review-section client-review-reference" aria-labelledby={titleId}>
+      <div className="client-review-reference-line">
+        <h4 id={titleId}>Reference</h4>
+        <code className="client-review-ref">{reference}</code>
+        <button type="button" className="btn btn-sm" onClick={() => copy(reference)}>
+          <Copy aria-hidden /> {copied === 'yes' ? 'Copied' : 'Copy reference'}
+        </button>
+      </div>
+      <p className="client-review-meta">
+        The saved file asks your client to include it with their notes, so you can match them to these pictures.
+      </p>
+      <span className={copied === 'no' ? 'client-review-error' : 'sr-only'} role="status">
+        {copied === 'yes' ? (
+          'Copied to the clipboard.'
+        ) : copied === 'no' ? (
+          <>
+            <CircleAlert aria-hidden /> Could not copy. Select the reference and copy it.
+          </>
+        ) : (
+          ''
+        )}
+      </span>
+    </section>
+  );
+}
+
 /**
  * Client review (#1133, #1134, #5931): rounds of pictures of chosen pages at chosen widths, each kept in the project as
  * a dated edition with a reference, and any of them saved as one HTML file a client opens with no SiteOrigin Studio,
  * server or network. Its own dialog, as Share's other ways are: the rounds on the left, newest first after New round;
- * on the right, the round being prepared (pages to choose beside the round's pictures, widths, name and note) or the
- * round chosen (its pictures, note and reference, and the ways to save, reuse or delete it). Capturing builds the
- * website, so it waits on what stops an export; saving a round only reads the project and is always offered. A round
- * can be deleted, once the author confirms it, unless the project is read-only.
+ * on the right, the round being prepared (pages to choose beside the round's widths, name and note) or the
+ * round chosen (its pictures, each opening large in the dialog, its reference and note, and the ways to save, reuse or
+ * delete it). Capturing builds the website, so it waits on what stops an export; saving a round and looking at its
+ * pictures only read the project and are always offered. A round can be deleted, once the author confirms it, unless the
+ * project is read-only.
  */
 export function ClientReviewDialog({ opening, opener }: { opening: string; opener?: HTMLElement | null }) {
   const state = useStore((s) => (s.snapshot?.workspaceKey === opening ? s.snapshot.state : null));
@@ -380,6 +528,8 @@ export function ClientReviewDialog({ opening, opener }: { opening: string; opene
     [opening]
   );
   const [query, setQuery] = useState('');
+  // The page list narrowed to the pages chosen (#7079), which a search can hide.
+  const [chosenOnly, setChosenOnly] = useState(false);
   const [editions, setEditions] = useState<ReviewEditionManifest[] | null>(null);
   // The rounds could not be read: said as such, never as a project with none.
   const [loadFailed, setLoadFailed] = useState(false);
@@ -431,7 +581,7 @@ export function ClientReviewDialog({ opening, opener }: { opening: string; opene
   const typedWidth = customWidth.trim();
   const shownWidthsError =
     widthsError && !(typingWidth && /^\d+$/.test(typedWidth) && Number(typedWidth) < MIN_REVIEW_WIDTH) ? widthsError : null;
-  // A custom width being typed (or wrong) never takes the round's other widths away: the table keeps the presets on,
+  // A custom width being typed (or wrong) never takes the round's other widths away: the footer counts the presets on,
   // and Capture waits until the custom width is right or cleared.
   const presetsOn = chosenWidths(widthsOn, '');
   const roundWidths = 'error' in widths ? ('error' in presetsOn ? [] : presetsOn) : widths;
@@ -454,7 +604,7 @@ export function ClientReviewDialog({ opening, opener }: { opening: string; opene
   // Where focus goes once the work ends, when what had it is gone: the round a capture kept (its rail row), or the row
   // shown after a delete. A save keeps focus on Save; a chooser closed puts it back there.
   const settle = useRef<(() => HTMLElement | null | undefined) | null>(null);
-  // Focus moved once React has drawn what it moves to (a row of the pictures table, the page list after reuse).
+  // Focus moved once React has drawn what it moves to (the page list after reuse, the next chosen page).
   const [focusTick, setFocusTick] = useState(0);
   const focusSoon = (target: () => HTMLElement | null | undefined) => {
     settle.current = target;
@@ -565,6 +715,7 @@ export function ClientReviewDialog({ opening, opener }: { opening: string; opene
       setWidthsOn(DEFAULT_REVIEW_WIDTHS.map((w) => w.width));
       setCustomWidth('');
       setQuery('');
+      setChosenOnly(false);
       setEditions((list) => [r.edition, ...(list ?? []).filter((e) => e.editionId !== r.edition.editionId)]);
       void load();
       setView(r.edition.editionId);
@@ -701,6 +852,7 @@ export function ClientReviewDialog({ opening, opener }: { opening: string; opene
     setRound('');
     setNote('');
     setQuery('');
+    setChosenOnly(false);
     setOutcome(null);
     setView(NEW_ROUND);
     focusSoon(
@@ -729,6 +881,22 @@ export function ClientReviewDialog({ opening, opener }: { opening: string; opene
   useEffect(() => {
     if (view !== NEW_ROUND && editions && !shown) setView(NEW_ROUND);
   }, [editions, shown, view]);
+  // The picture of the round shown that is open large, over the round (#7077).
+  const [opened, setOpened] = useState<{ editionId: string; at: number } | null>(null);
+  const picture = shown && opened?.editionId === shown.editionId ? opened : null;
+  // Pictures found changed or gone as they were opened, each with what was said, so the round shows them as such too.
+  const [lost, setLost] = useState<ReadonlyMap<string, string>>(new Map());
+  const loseIn = (editionId: string) => (at: number, why: string) => setLost((l) => new Map(l).set(lostKey(editionId, at), why));
+  const backToRound = () => {
+    if (!picture) return;
+    setOpened(null);
+    // Quietly: the tooltip of one that can no longer be read would take the next Escape, which closes the dialog.
+    focusSoon(() => {
+      const cell = mainRef.current?.querySelector<HTMLElement>(`[data-capture="${picture.at}"]`);
+      if (cell) quietFocus(cell);
+      return null;
+    });
+  };
   const outcomeHere = outcome && (outcome.editionId ?? NEW_ROUND) === view ? outcome : null;
   // A result shown above what the author scrolled to is brought into view; focus stays on what they used.
   useEffect(() => {
@@ -770,17 +938,39 @@ export function ClientReviewDialog({ opening, opener }: { opening: string; opene
     </div>
   );
 
-  const q = query.trim().toLowerCase();
-  const listed = q ? pages.filter((p) => `${p.title} ${p.route}`.toLowerCase().includes(q)) : pages;
+  // The search and Show chosen are offered on a list too long to take in at once, and narrow it only while they are.
+  const findable = pages.length > 8;
+  const q = findable ? query.trim().toLowerCase() : '';
+  const onlyChosen = findable && chosenOnly;
+  // A list grown short lets go of both, so neither comes back unasked when it grows again.
+  useEffect(() => {
+    if (findable) return;
+    setQuery('');
+    setChosenOnly(false);
+  }, [findable]);
+  const listed = pages.filter(
+    (p) => (!onlyChosen || picked.includes(choiceKey(p))) && (!q || `${p.title} ${p.route}`.toLowerCase().includes(q))
+  );
   const hasPublished = pages.some((p) => !p.draft);
   const allPublished = hasPublished && pages.every((p) => p.draft || picked.includes(choiceKey(p)));
   const selectPublished = () => setChosen(pages.filter((p) => !p.draft || picked.includes(choiceKey(p))).map(choiceKey));
   const toggle = (p: ReviewChoice, on: boolean) => setChosen(on ? [...picked, choiceKey(p)] : picked.filter((k) => k !== choiceKey(p)));
+  // A page let go of while only the chosen are listed leaves the list: focus goes to the one that takes its place, or the
+  // one before; with none left, to the way back to every page.
+  const choose = (p: ReviewChoice, at: number, on: boolean) => {
+    toggle(p, on);
+    if (on || !onlyChosen) return;
+    focusSoon(() => {
+      const boxes = mainRef.current?.querySelectorAll<HTMLElement>('.client-review-page-list input');
+      return boxes?.length
+        ? boxes[Math.min(at, boxes.length - 1)]
+        : mainRef.current?.querySelector<HTMLElement>('.client-review-show-every');
+    });
+  };
   // While capturing, each picture tried so far as taken or not (the capture says which), the one being taken, and those
   // waiting their turn, page by page and width by width.
   const tried = busy === 'capture' && progress && progress.phase !== 'build' ? progress : null;
-  const plannedCell = (page: number, width: number): Cell => {
-    if (busy !== 'capture') return { kind: 'planned' };
+  const captureCell = (page: number, width: number): Cell => {
     const at = page * roundWidths.length + width;
     if (tried && (tried.phase === 'saving' || at < tried.done))
       return tried.missed.includes(at)
@@ -825,7 +1015,7 @@ export function ClientReviewDialog({ opening, opener }: { opening: string; opene
               <span className="client-review-bulk">
                 <button
                   type="button"
-                  className="btn btn-sm btn-ghost"
+                  className="link-btn"
                   aria-disabled={!hasPublished || allPublished || undefined}
                   onClick={() => hasPublished && !allPublished && selectPublished()}
                 >
@@ -833,55 +1023,78 @@ export function ClientReviewDialog({ opening, opener }: { opening: string; opene
                 </button>
                 <button
                   type="button"
-                  className="btn btn-sm btn-ghost"
+                  className="link-btn"
                   aria-disabled={!picked.length || undefined}
-                  onClick={() => setChosen([])}
+                  onClick={() => {
+                    if (!picked.length) return;
+                    setChosen([]);
+                    // Nothing is left to list: back to every page, to choose afresh.
+                    if (onlyChosen) setQuery('');
+                    setChosenOnly(false);
+                  }}
                 >
                   Clear selection
                 </button>
               </span>
             )}
           </div>
-          {pages.length > 8 && (
-            <label className="client-review-search">
-              <Search aria-hidden />
-              <input
-                className="input sm"
-                type="search"
-                value={query}
-                placeholder="Find a page by title or address"
-                aria-label="Find a page"
-                aria-controls={`${ids}-list`}
-                onChange={(e) => setQuery(e.target.value)}
-                onKeyDown={(e) => e.key === 'Escape' && query && (e.stopPropagation(), setQuery(''))}
-              />
-              {query && (
-                <Tooltip label="Clear the search">
-                  <button
-                    type="button"
-                    className="icon-btn sm client-review-search-clear"
-                    aria-label="Clear the search"
-                    onClick={(e) => {
-                      setQuery('');
-                      (e.currentTarget.closest('label')?.querySelector('input') as HTMLInputElement | null)?.focus();
-                    }}
-                  >
-                    <X aria-hidden />
-                  </button>
-                </Tooltip>
-              )}
-            </label>
+          {findable && (
+            <div className="client-review-find">
+              <label className="client-review-search">
+                <Search aria-hidden />
+                <input
+                  className="input sm"
+                  type="search"
+                  value={query}
+                  placeholder="Find a page"
+                  aria-label="Find a page"
+                  aria-controls={`${ids}-list`}
+                  onChange={(e) => setQuery(e.target.value)}
+                  onKeyDown={(e) => e.key === 'Escape' && query && (e.stopPropagation(), setQuery(''))}
+                />
+                {query && (
+                  <Tooltip label="Clear the search">
+                    <button
+                      type="button"
+                      className="icon-btn sm client-review-search-clear"
+                      aria-label="Clear the search"
+                      onClick={(e) => {
+                        setQuery('');
+                        (e.currentTarget.closest('label')?.querySelector('input') as HTMLInputElement | null)?.focus();
+                      }}
+                    >
+                      <X aria-hidden />
+                    </button>
+                  </Tooltip>
+                )}
+              </label>
+              {/* Every page chosen, whatever was searched for: turning it on clears the search, which then looks among them. */}
+              <button
+                type="button"
+                className="btn btn-sm client-review-only-chosen"
+                aria-pressed={onlyChosen}
+                aria-disabled={(!onlyChosen && !picked.length) || undefined}
+                onClick={() => {
+                  if (!onlyChosen && !picked.length) return;
+                  if (!onlyChosen) setQuery('');
+                  setChosenOnly(!onlyChosen);
+                }}
+              >
+                Show chosen
+              </button>
+            </div>
           )}
           {pages.length === 0 ? (
             <p className="client-review-empty">The website has no pages to capture.</p>
           ) : listed.length === 0 ? (
             <p className="client-review-empty">
-              No page matches “{query.trim()}”.{' '}
+              {!q ? 'No page is chosen.' : `No ${onlyChosen ? 'chosen page' : 'page'} matches “${query.trim()}”.`}{' '}
               <button
                 type="button"
-                className="link-btn"
+                className="link-btn client-review-show-every"
                 onClick={() => {
                   setQuery('');
+                  setChosenOnly(false);
                   focusSoon(() => mainRef.current?.querySelector<HTMLElement>('.client-review-search input'));
                 }}
               >
@@ -901,10 +1114,10 @@ export function ClientReviewDialog({ opening, opener }: { opening: string; opene
                 </button>
               )}
               <ul className="client-review-page-list" id={`${ids}-list`}>
-                {listed.map((p) => (
+                {listed.map((p, i) => (
                   <li key={choiceKey(p)}>
                     <label>
-                      <input type="checkbox" checked={picked.includes(choiceKey(p))} onChange={(e) => toggle(p, e.target.checked)} />
+                      <input type="checkbox" checked={picked.includes(choiceKey(p))} onChange={(e) => choose(p, i, e.target.checked)} />
                       <PageName page={p} />
                     </label>
                   </li>
@@ -958,153 +1171,93 @@ export function ClientReviewDialog({ opening, opener }: { opening: string; opene
               </p>
             )}
           </fieldset>
-          {pickedPages.length && roundWidths.length ? (
-            <div className="client-review-section">
-              <h4 aria-hidden>
-                {busy === 'capture' ? `${plural(pictures, 'picture')} in this round` : `${plural(pictures, 'picture')} to take`}
-              </h4>
-              {!locked && pickedPages.length > 3 && (
-                <button
-                  type="button"
-                  className="client-review-skip"
-                  onClick={() => mainRef.current?.querySelector<HTMLElement>('.client-review-words input')?.focus()}
-                >
-                  Skip to the round’s name and note
-                </button>
-              )}
-              <div className="client-review-table-wrap">
-                <PicturesTable
-                  caption={`Pictures in this round: ${plural(pictures, 'picture')} of ${plural(pickedPages.length, 'page')} at ${plural(roundWidths.length, 'width')}`}
-                  pages={pickedPages}
-                  widths={roundWidths}
-                  cell={plannedCell}
-                  remove={
-                    locked
-                      ? null
-                      : (i) => (
-                          <Tooltip label="Remove from this round">
-                            <button
-                              type="button"
-                              className="icon-btn sm"
-                              aria-label={`Remove ${pickedPages[i].title || pickedPages[i].route} (${pickedPages[i].route}) from this round`}
-                              onClick={() => {
-                                toggle(pickedPages[i], false);
-                                // Focus stays in the table: the row that takes this one's place, or the one before; with
-                                // the last page gone (and the table with it), the page list.
-                                focusSoon(() => {
-                                  const buttons = mainRef.current?.querySelectorAll<HTMLElement>('.client-review-table-remove button');
-                                  return buttons?.length
-                                    ? buttons[Math.min(i, buttons.length - 1)]
-                                    : mainRef.current?.querySelector<HTMLElement>('.client-review-pages input');
-                                });
-                              }}
-                            >
-                              <X aria-hidden />
-                            </button>
-                          </Tooltip>
-                        )
-                  }
-                />
+          {busy === 'capture' ? (
+            <>
+              <div className="client-review-section">
+                <h4 aria-hidden>{plural(pictures, 'picture')} in this round</h4>
+                <div className="client-review-table-wrap">
+                  <PicturesTable
+                    caption={`Pictures in this round: ${plural(pictures, 'picture')} of ${plural(pickedPages.length, 'page')} at ${plural(roundWidths.length, 'width')}`}
+                    pages={pickedPages}
+                    widths={roundWidths}
+                    cell={captureCell}
+                  />
+                </div>
               </div>
-            </div>
+              <div className="client-review-progress-block">
+                <strong>
+                  {tried
+                    ? tried.phase === 'saving'
+                      ? 'Keeping this round'
+                      : `Picture ${tried.done + 1} of ${tried.total}`
+                    : 'Building the pages'}
+                </strong>
+                <progress
+                  className="client-review-progress"
+                  aria-label="Capture progress"
+                  {...(tried ? { max: tried.total, value: tried.done } : {})}
+                />
+                <span className="client-review-progress-now" dir="auto">
+                  {stopping
+                    ? 'Stopping the capture…'
+                    : progress?.phase === 'capture'
+                      ? `${progress.title || progress.route} at ${progress.label}`
+                      : progress?.phase === 'saving'
+                        ? progress.missed.length
+                          ? `${progress.total - progress.missed.length} of ${plural(progress.total, 'picture')} taken; ${progress.missed.length} could not be.`
+                          : `All ${plural(progress.total, 'picture')} taken.`
+                        : 'Building the website for this review…'}
+                </span>
+                {round.trim() && (
+                  <span className="client-review-progress-now">
+                    For <span dir="auto">“{round.trim()}”</span>
+                  </span>
+                )}
+              </div>
+            </>
           ) : (
-            <p className="client-review-empty client-review-scope-empty">
-              {pickedPages.length
-                ? 'Choose a width to see the pictures this round makes.'
-                : 'Choose pages on the left to see the pictures this round makes.'}
-            </p>
-          )}
-          {pickedPages.some((p) => p.draft) && (
-            <p className="client-review-aside">
-              <Info aria-hidden /> A draft is shown in this review only. It stays out of the website until it is published.
-            </p>
+            <fieldset className="client-review-words" disabled={locked}>
+              <legend className="sr-only">For the reviewer</legend>
+              <label className="field">
+                <span className="field-label">Round name (optional)</span>
+                <input
+                  className="input sm"
+                  type="text"
+                  value={round}
+                  maxLength={MAX_REVIEW_ROUND}
+                  placeholder={`Round ${(editions?.length ?? 0) + 1}`}
+                  onChange={(e) => setRound(e.target.value)}
+                />
+              </label>
+              <label className="field">
+                <span className="field-label">Note for the reviewer (optional)</span>
+                <textarea
+                  className="textarea"
+                  rows={6}
+                  value={note}
+                  maxLength={MAX_REVIEW_NOTE}
+                  placeholder="What to look at in this round"
+                  onChange={(e) => setNote(e.target.value)}
+                />
+              </label>
+            </fieldset>
           )}
         </section>
       </div>
-      {/* Under both columns: the round's words for the reviewer, or, while it captures, how far it has got. */}
-      {busy === 'capture' ? (
-        // While it captures, the round's name and note give way to how far it has got.
-        <div className="client-review-progress-block">
-          <strong>
-            {tried
-              ? tried.phase === 'saving'
-                ? 'Keeping this round'
-                : `Picture ${tried.done + 1} of ${tried.total}`
-              : 'Building the pages'}
-          </strong>
-          <progress
-            className="client-review-progress"
-            aria-label="Capture progress"
-            {...(tried ? { max: tried.total, value: tried.done } : {})}
-          />
-          <span className="client-review-progress-now" dir="auto">
-            {stopping
-              ? 'Stopping the capture…'
-              : progress?.phase === 'capture'
-                ? `${progress.title || progress.route} at ${progress.label}`
-                : progress?.phase === 'saving'
-                  ? progress.missed.length
-                    ? `${progress.total - progress.missed.length} of ${plural(progress.total, 'picture')} taken; ${progress.missed.length} could not be.`
-                    : `All ${plural(progress.total, 'picture')} taken.`
-                  : 'Building the website for this review…'}
-          </span>
-          {round.trim() && (
-            <span className="client-review-progress-now">
-              For <span dir="auto">“{round.trim()}”</span>
-            </span>
-          )}
-        </div>
-      ) : (
-        <fieldset className="client-review-words" disabled={locked}>
-          <legend className="sr-only">For the reviewer</legend>
-          <div className="client-review-words-start">
-            <label className="field">
-              <span className="field-label">Round name (optional)</span>
-              <input
-                className="input sm"
-                type="text"
-                value={round}
-                maxLength={MAX_REVIEW_ROUND}
-                placeholder={`Round ${(editions?.length ?? 0) + 1}`}
-                onChange={(e) => setRound(e.target.value)}
-              />
-            </label>
-            {/* What the client gets is said before it is captured, not only after (#5931). */}
-            <p className="client-review-aside">
-              <Info aria-hidden /> The file holds pictures, so its links, menus and forms don’t work. A live session shows them working.
-            </p>
-          </div>
-          <label className="field">
-            <span className="field-label">Note for the reviewer (optional)</span>
-            <textarea
-              className="textarea"
-              rows={3}
-              value={note}
-              maxLength={MAX_REVIEW_NOTE}
-              placeholder="What to look at in this round"
-              onChange={(e) => setNote(e.target.value)}
-            />
-          </label>
-        </fieldset>
-      )}
     </div>
   );
 
+  const counts = shown ? pictureCounts(shown) : { taken: 0, total: 0 };
   const detail = shown && (
-    // Keyed by its round, so another round opens at its top (its name, reference and any warning), never partway down.
+    // Keyed by its round, so another round opens at its top (its name and any warning), never partway down.
     <article key={shown.editionId} className="client-review-detail" aria-labelledby={`${ids}-round`}>
       <header className="client-review-detail-head">
         <h3 id={`${ids}-round`} dir="auto">
           {shown.round ?? madeAt(shown.createdAt)}
         </h3>
-        <Facts className="client-review-meta">
-          <span>
-            Captured <time dateTime={shown.createdAt}>{madeAt(shown.createdAt).replace(/^Today/, 'today')}</time>
-          </span>
-          <span>
-            Reference <code className="client-review-ref">{shown.editionId}</code>
-          </span>
-        </Facts>
+        <p className="client-review-meta">
+          Captured <time dateTime={shown.createdAt}>{madeAt(shown.createdAt).replace(/^Today/, 'today')}</time>
+        </p>
       </header>
       {outcomeNote}
       {!outcomeHere?.missing?.length && reviewMissingPictures(shown).length > 0 && (
@@ -1121,27 +1274,18 @@ export function ClientReviewDialog({ opening, opener }: { opening: string; opene
       )}
       <section className="client-review-section" aria-labelledby={`${ids}-pictures`}>
         <h4 id={`${ids}-pictures`}>
-          {shown.captures.every((c) => c.status === 'captured')
-            ? `${plural(shown.captures.length, 'picture')} of ${plural(shown.routes.length, 'page')} at ${plural(shown.widths.length, 'width')}`
-            : `${shown.captures.filter((c) => c.status === 'captured').length} of ${plural(shown.captures.length, 'picture')} taken, ${plural(shown.routes.length, 'page')} at ${plural(shown.widths.length, 'width')}`}
+          {counts.taken === counts.total
+            ? `${plural(counts.total, 'picture')} of ${plural(shown.routes.length, 'page')} at ${plural(shown.widths.length, 'width')}`
+            : `${counts.taken} of ${plural(counts.total, 'picture')} taken, ${plural(shown.routes.length, 'page')} at ${plural(shown.widths.length, 'width')}`}
         </h4>
-        <div className="client-review-table-wrap">
-          <PicturesTable
-            caption={`Pictures in ${shown.round ?? 'this round'}`}
-            pages={shown.routes}
-            widths={shown.widths}
-            cell={(i, j) => {
-              const c = shown.captures[i * shown.widths.length + j];
-              return !c || c.status === 'captured'
-                ? { kind: 'taken' }
-                : {
-                    kind: 'missing',
-                    why: reviewMissingPictures({ routes: shown.routes, widths: shown.widths, captures: [c] })[0]?.detail ?? 'Not taken'
-                  };
-            }}
-          />
-        </div>
+        <RoundPictures
+          edition={shown}
+          lost={lost}
+          onLost={loseIn(shown.editionId)}
+          open={busy ? undefined : (at) => setOpened({ editionId: shown.editionId, at })}
+        />
       </section>
+      <RoundReference reference={shown.editionId} titleId={`${ids}-reference`} />
       {shown.note && (
         <section className="client-review-section" aria-labelledby={`${ids}-note`}>
           <h4 id={`${ids}-note`}>Note for the reviewer</h4>
@@ -1150,15 +1294,15 @@ export function ClientReviewDialog({ opening, opener }: { opening: string; opene
           </p>
         </section>
       )}
-      <p className="client-review-aside">
-        <Info aria-hidden /> Saved as one file, these pictures open in any browser without SiteOrigin Studio or the internet. Links, menus
-        and forms need a live session.
-      </p>
     </article>
   );
 
   const footer =
-    view === NEW_ROUND ? (
+    shown && picture ? (
+      <button type="button" className="btn" onClick={backToRound}>
+        <ArrowLeft aria-hidden /> Back to round
+      </button>
+    ) : view === NEW_ROUND ? (
       <>
         <span className="client-review-status" id={`${ids}-hint`}>
           {busy === 'capture' ? (
@@ -1195,6 +1339,9 @@ export function ClientReviewDialog({ opening, opener }: { opening: string; opene
                     ? 'Includes a draft'
                     : `Includes ${pickedPages.filter((p) => p.draft).length} drafts`}
                 </span>
+              )}
+              {pickedPages.some((p) => p.draft) && (
+                <span className="client-review-draft-line">Including a draft here doesn’t publish it.</span>
               )}
             </span>
           )}
@@ -1259,11 +1406,12 @@ export function ClientReviewDialog({ opening, opener }: { opening: string; opene
   return (
     <Modal
       title="Client review"
-      subtitle="Pictures of chosen pages, saved as one file a client opens without SiteOrigin Studio or the internet"
+      subtitle="Pictures of chosen pages in one file your client can open offline, without SiteOrigin Studio. Links, menus and forms need a live preview."
       icon={<FileImage />}
       wide
       busy={!!busy}
       onBusyEscape={busy === 'capture' ? stop : undefined}
+      onEscape={picture ? backToRound : undefined}
       opener={opener}
       onClose={close}
       footer={footer}
@@ -1271,7 +1419,17 @@ export function ClientReviewDialog({ opening, opener }: { opening: string; opene
       <span className="sr-only" role="status">
         {announced}
       </span>
-      <div className="client-review" aria-busy={!!busy || undefined}>
+      {shown && picture && (
+        <ReviewPictureView
+          key={lostKey(picture.editionId, picture.at)}
+          edition={shown}
+          at={picture.at}
+          name={pictureName(shown, picture.at)}
+          onLost={(why) => loseIn(picture.editionId)(picture.at, why)}
+        />
+      )}
+      {/* Kept while one of its pictures is open, so going back finds the round where it was left, its pictures loaded. */}
+      <div className="client-review" aria-busy={!!busy || undefined} hidden={!!picture}>
         <nav className="client-review-rail" aria-label="Review rounds" ref={railRef}>
           <button
             type="button"
@@ -1334,10 +1492,9 @@ export function ClientReviewDialog({ opening, opener }: { opening: string; opene
                     >
                       <strong dir="auto">{m.round ?? madeAt(m.createdAt)}</strong>
                       <span className="sr-only">, </span>
-                      {m.round && <time dateTime={m.createdAt}>{madeAt(m.createdAt)}</time>}
-                      {m.round && <span className="sr-only">, </span>}
+                      {/* A named round is told apart by its name; one without by what it holds, since its title is only a time. */}
                       <span className="client-review-rail-holds">
-                        {plural(m.routes.length, 'page')}
+                        {m.round ? <time dateTime={m.createdAt}>{madeAt(m.createdAt)}</time> : plural(m.routes.length, 'page')}
                         {drafts > 0 && (
                           <>
                             <span className="sr-only">, </span>
@@ -1345,23 +1502,17 @@ export function ClientReviewDialog({ opening, opener }: { opening: string; opene
                           </>
                         )}
                       </span>
-                      <span className="sr-only">, </span>
-                      <span className="client-review-rail-holds">{inWords(m.widths.map(widthName))}</span>
-                      {/* What is missing is said before the note (it shows last, under it, so names line up). */}
+                      {!m.round && (
+                        <>
+                          <span className="sr-only">, </span>
+                          <span className="client-review-rail-holds">{inWords(m.widths.map(widthName))}</span>
+                        </>
+                      )}
                       {missing > 0 && (
                         <>
                           <span className="sr-only">, </span>
                           <span className="badge amber client-review-rail-missing">
                             <TriangleAlert aria-hidden /> {missing === 1 ? '1 picture not taken' : `${missing} pictures not taken`}
-                          </span>
-                        </>
-                      )}
-                      {/* Two rounds of the same pages tell apart by what the reviewer was asked: its start, on one line. */}
-                      {m.note && (
-                        <>
-                          <span className="sr-only">, note: </span>
-                          <span className="client-review-rail-note" dir="auto">
-                            {m.note.length > 80 ? `${m.note.slice(0, 80).trimEnd()}…` : m.note}
                           </span>
                         </>
                       )}

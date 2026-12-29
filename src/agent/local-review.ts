@@ -2,6 +2,8 @@
  * model would remove, even when it rewrites a list or page instead of calling
  * edit_section. Also check unexpected link destinations, moves, number-only
  * replacements and quoted paragraphs that would be split into a heading and body. */
+import { turnSteers } from '@shared/api';
+import { spacingProblem } from './selection-spacing';
 import { applyOperations } from '@pipeline/apply';
 import { linkableIndexes } from '@shared/archives';
 import { maskCode } from '@shared/chat-mentions';
@@ -9,7 +11,7 @@ import { describeLink } from '@shared/find-content';
 import { named } from './completeness';
 import { entryTextLosses, LOSS_AUTHOR, lossRefusal, type TextLoss } from './entry-text';
 import { mentionedItems } from './local-items';
-import { quotedLabels, quotedPassages } from './quoted-text';
+import { fieldQuotes, quotedLabels, quotedPassages } from './quoted-text';
 import { similarHeadingElsewhere } from './local-buttons';
 import { paragraphHint } from './section-edit';
 import { richTextToPlain, toRichText } from '@shared/richtext';
@@ -18,10 +20,11 @@ import { placementItems } from '@shared/item-styles';
 import { treeFor } from '@shared/model';
 import type { EditOperation } from '@shared/ops';
 import { ownerLabel } from '@shared/owner-label';
-import type { PageDoc, ProjectState } from '@shared/types';
+import type { ListItem, PageDoc, ProjectState } from '@shared/types';
 import type { RunAttempt } from './orchestrator-attempt';
 import { refused } from './orchestrator-project';
 import { askUser } from './orchestrator-questions';
+import { currentPhoneReview, exactPhoneEdit } from './local-component-repairs';
 
 const clean = (s: string) =>
   s
@@ -72,7 +75,7 @@ type Change = Extract<
       | 'instance.resetProp';
   }
 >;
-function needsReview(before: ProjectState, op: EditOperation): op is Change {
+function needsReview(before: ProjectState, op: EditOperation, selectedItem?: string): op is Change {
   if (
     op.type === 'node.move' ||
     op.type === 'node.remove' ||
@@ -90,6 +93,7 @@ function needsReview(before: ProjectState, op: EditOperation): op is Change {
   if (field?.type === 'link') return true;
   if (field?.type === 'string' && op.type === 'instance.setProp') return numberText(op.value);
   if (field?.type !== 'list' || op.type !== 'instance.setProp') return false;
+  if (selectedItem && op.itemId === selectedItem) return true;
   return !op.field || field.fields[op.field]?.type === 'link' || (field.fields[op.field]?.type === 'string' && numberText(op.value));
 }
 
@@ -119,6 +123,45 @@ interface Review {
   splits?: string[];
   destinations?: string[];
   headings?: string[];
+  items?: string[];
+}
+
+// A single available field does not mean the author asked to change it.
+// Skip review only for a complete instruction with the exact proposed value.
+// Unfamiliar wording and rewrites still work after the owner sees the edit.
+function exactItemChange(request: string, value: string, field: string, row: ListItem, rows: ListItem[], picked: boolean) {
+  if (!value || request.length > 500) return false;
+  const quoted = fieldQuotes(request);
+  let words: string;
+  if (quoted.length === 1 && quoted[0].value === value) {
+    words = request.slice(0, quoted[0].start) + '…' + request.slice(quoted[0].end);
+  } else if (!quoted.length && field === 'price' && /^\p{Sc}\d+(?:[.,]\d+)*$/u.test(value) && request.trimEnd().endsWith(value)) {
+    words = request.trimEnd().slice(0, -value.length) + '…';
+  } else return false;
+  const command = words
+    .trim()
+    .toLowerCase()
+    .replace(/^please /, '')
+    .replace(/[.!]$/, '');
+  const change = /^(?:set|change|update|replace|edit|make) (?:just |only )?(.+?) (?:read |say |to |with )?…$/.exec(command);
+  const use = /^use … (?:as|for) (.+)$/.exec(command);
+  if (field === 'name' && /^rename (?:this|the selected) item to …$/.test(command)) return true;
+  const subject = change?.[1] ?? use?.[1];
+  if (!subject) return false;
+  const name = subject.replace(/^(?:this |the selected |the |selected )(?:card |item )?/, '');
+  // A row selected in Layers can expose several strings. Only the verified
+  // pointer marker tells us which one “this” or “the selected text” means.
+  if (subject === 'this' || subject === 'it' || name === 'text') return picked;
+  if (name === field.toLowerCase()) return true;
+  const named = /^(\w+) (?:for|of) (?:this|the selected) ([\p{L}\p{N} ]+)$/u.exec(name);
+  if (!named || named[1] !== field.toLowerCase()) return false;
+  const matches = rows.filter((item) =>
+    ['name', 'title', 'label'].some((key) => {
+      const label = item[key];
+      return typeof label === 'string' && (' ' + label.toLowerCase()).endsWith(' ' + named[2]);
+    })
+  );
+  return matches.length === 1 && matches[0].id === row.id;
 }
 
 function* insertedItems(operations: EditOperation[]): Generator<unknown> {
@@ -224,8 +267,14 @@ function splitParagraph(ops: EditOperation[], request: string) {
   return splits;
 }
 
-export function localReviewDetails(before: ProjectState, operations: EditOperation[], request: string): Review {
-  const changes = operations.filter((op): op is Change => needsReview(before, op));
+export function localReviewDetails(
+  before: ProjectState,
+  operations: EditOperation[],
+  request: string,
+  selected?: { id: string; picked?: string }
+): Review {
+  const selectedItem = selected?.id;
+  const changes = operations.filter((op): op is Change => needsReview(before, op, selectedItem));
   const removals: string[] = [],
     links: string[] = [];
   const review: Review = { removals, links };
@@ -377,8 +426,22 @@ export function localReviewDetails(before: ProjectState, operations: EditOperati
         return;
       }
       for (const [name, cell] of cells) {
+        const previous = row[name] ?? cell.default;
+        const value = proposed[name] ?? cell.default;
+        if (
+          row.id === selectedItem &&
+          cell.type === 'string' &&
+          previous !== value &&
+          typeof value === 'string' &&
+          !exactItemChange(request, value, name, row, rows, selected?.picked === op.prop + '.' + name)
+        ) {
+          (review.items ??= []).push(
+            item + ', ' + clean(cell.label || name) + '\nFrom “' + String(previous ?? '') + '”\nTo “' + value + '”'
+          );
+          continue;
+        }
         const check = cell.type === 'link' ? checkLink : checkNumber;
-        check(item + ', ' + clean(cell.label || name), row[name] ?? cell.default, proposed[name] ?? cell.default);
+        check(item + ', ' + clean(cell.label || name), previous, value);
       }
     });
   }
@@ -440,6 +503,7 @@ function checkInsertionPage(state: ProjectState, operations: EditOperation[], re
 }
 
 function reviewQuestion({
+  items = [],
   moves = [],
   orders = [],
   replacements = [],
@@ -449,10 +513,11 @@ function reviewQuestion({
   removals,
   links
 }: Review) {
-  const extra = [moves, orders, replacements, splits, destinations, headings].filter((list) => list.length);
+  const extra = [moves, orders, replacements, splits, destinations, headings, items].filter((list) => list.length);
   if (extra.length) {
     if (links.length || removals.length || extra.length > 1)
       return ['Apply these changes to the site?', 'Keep the site as it is', 'Apply changes'] as const;
+    if (items.length) return ['Change just this item?', 'Keep the original', 'Change this item'] as const;
     if (headings.length) return ['Replace this heading?', 'Keep the heading', 'Replace heading'] as const;
     if (destinations.length) return ['Add this section on the proposed page?', 'Cancel', 'Add section'] as const;
     if (splits.length) return ['Use part of your quoted text as a heading?', 'Cancel', 'Use heading'] as const;
@@ -518,6 +583,15 @@ export async function approveLocalChanges(attempt: RunAttempt, operations: EditO
   const { session, run } = attempt;
   const stale = () => refused(attempt, 'STALE_REVISION', 'The site changed. Read it again. Nothing was changed.', true);
   if (session.revision !== revision) return stale();
+  const offer = attempt.current?.phoneStyles;
+  const phone = currentPhoneReview(attempt);
+  if (offer && (!phone || phone.offer !== offer || offer.revision !== revision)) return stale();
+  if (phone) {
+    if (typeof phone.request === 'string')
+      return refused(attempt, 'SCOPE_MISMATCH', 'Only a check was requested. Nothing was changed.', false);
+    if (!offer || !exactPhoneEdit(phone, offer.styles, operations))
+      return refused(attempt, 'SCOPE_MISMATCH', 'Use the full set of phone styles tested together. Nothing was changed.', true);
+  }
   // The words an entry would lose. The first write that drops paragraphs while changing others is sent back, since a
   // small model often sends the one paragraph it changed as the whole text; the next is the author's to allow.
   const losses = entryTextLosses(session.state, operations);
@@ -529,6 +603,19 @@ export async function approveLocalChanges(attempt: RunAttempt, operations: EditO
   let review;
   try {
     const request = maskCode(attempt.userMsg.text);
+    if (
+      attempt.ad.onDevice &&
+      !attempt.teacher &&
+      !attempt.delegation &&
+      attempt.authority.kind === 'selection' &&
+      !attempt.authority.others?.length &&
+      attempt.selected &&
+      !turnSteers(attempt.msg).length &&
+      attempt.current?.selectionFocus?.name !== 'set_selected_style'
+    ) {
+      const issue = await spacingProblem(attempt.host, attempt.selected, attempt.userMsg.text, operations, revision);
+      if (issue) return refused(attempt, 'INVALID_ARGUMENT', 'Nothing was saved. ' + issue, true);
+    }
     if (incompletePrices(operations, request))
       return refused(
         attempt,
@@ -547,7 +634,14 @@ export async function approveLocalChanges(attempt: RunAttempt, operations: EditO
           ' For a new question use a separate answer supplied by the author.',
         true
       );
-    review = localReviewDetails(session.state, operations, request);
+    const part = attempt.authority.kind === 'selection' ? attempt.authority.part : undefined;
+    const selected = part?.itemId
+      ? {
+          id: part.itemId,
+          picked: part.texts?.pickedItem === part.itemId && part.texts.paths.length === 1 ? part.texts.paths[0] : undefined
+        }
+      : undefined;
+    review = localReviewDetails(session.state, operations, request, selected);
     for (const l of losses) review.removals.push(...lostText(l));
     if (
       attempt.toolCaps.sectionEdits &&
@@ -591,6 +685,7 @@ export async function approveLocalChanges(attempt: RunAttempt, operations: EditO
   }
   const { removals, links, moves = [], orders = [], replacements = [], splits = [], destinations = [], headings = [] } = review;
   const lines = [
+    ...(review.items ?? []),
     ...moves,
     ...orders,
     ...replacements,

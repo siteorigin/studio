@@ -894,6 +894,12 @@
     white-space: nowrap;
     font-variant-numeric: tabular-nums;
   }
+  /* Keep the edit and time legible even if a client gives us a full product and release name. */
+  .history-agent {
+    display: inline-block;
+    vertical-align: bottom;
+    max-inline-size: 19ch;
+  }
   .history-step-when {
     position: relative;
     color: var(--text-3);

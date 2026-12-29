@@ -46,6 +46,9 @@ export interface AiTurnCommitted {
   after: ProjectState;
 }
 
+/** A guest has a live-session admission. A connected AI client supplies only its display name. */
+export type RunAuthor = { name: string; grant: string } | { agentName: string };
+
 /**
  * What AI runs need of the project session: ProjectSession itself, as its delegates hand it over (session.ts checks that
  * it has each of these).
@@ -58,12 +61,7 @@ export interface AiRunsHost {
   readonly checkouts: number;
   /** Whose design the site held was not known as the project opened (session-branches.ts settleBranch). */
   ownerUnknown: boolean;
-  commitRun: (
-    label: string,
-    guest?: { name: string; grant: string },
-    stillWanted?: () => boolean,
-    notes?: NoteChange[]
-  ) => Promise<boolean>;
+  commitRun: (label: string, by?: RunAuthor, stillWanted?: () => boolean, notes?: NoteChange[]) => Promise<boolean>;
   readonly dir: string;
   diskContent: (path: string) => Promise<string | null>;
   docHash: (path: string, text: string) => string;
@@ -422,7 +420,7 @@ export function writeRunFiles(
 }
 
 /**
- * Commit the run as one history group; `guest` is the live-session guest it ran for (#769), if any: their name and admission.
+ * Commit the run as one history group. An outside agent has a display name. A live guest also has an admission (#769).
  * `stillWanted` is asked before the run is decided and again as its journal is about to take its place, the moment
  * it is decided: false keeps the run open, so it is rolled back (abortRun), and throws a cancellation (a guest's access
  * taken away while it finished).
@@ -430,11 +428,11 @@ export function writeRunFiles(
 export function completeRun(
   session: AiRunsHost,
   label: string,
-  guest?: { name: string; grant: string },
+  by?: RunAuthor,
   stillWanted?: () => boolean,
   notes: NoteChange[] = []
 ): Promise<boolean> {
-  return session.serialize(() => session.commitRun(label, guest, stillWanted, notes));
+  return session.serialize(() => session.commitRun(label, by, stillWanted, notes));
 }
 
 /**
@@ -477,7 +475,7 @@ export function completeRunWithVersions(
 export async function commitRun(
   session: AiRunsHost,
   label: string,
-  guest?: { name: string; grant: string },
+  by?: RunAuthor,
   stillWanted?: () => boolean,
   notes: NoteChange[] = []
 ): Promise<boolean> {
@@ -532,7 +530,7 @@ export async function commitRun(
               source: 'ai',
               runId: run.id,
               contentMode: contentModeOn(session.state) && !Object.keys(files).length,
-              ...(guest ? { guestName: guest.name, guestGrant: guest.grant } : {}),
+              ...(by ? ('agentName' in by ? { agentName: by.agentName } : { guestName: by.name, guestGrant: by.grant }) : {}),
               ...(synced.length ? { synced } : {}),
               ...(notes.length ? { notes, notesPending: pending } : {}),
               ...(components.length ? { components } : {})

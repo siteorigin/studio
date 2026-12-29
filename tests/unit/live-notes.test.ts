@@ -624,7 +624,9 @@ describe('keeping notes', () => {
     });
     await store.add(note('guest'));
     await store.add(mine);
-    const edited = await store.edit('mine', '  Typo   here\n');
+    expect(await store.edit('mine', 'Different words', undefined, 'The earlier words')).toMatchObject({ ok: false });
+    expect((await store.list())[0]).toEqual(mine);
+    const edited = await store.edit('mine', '  Typo   here\n', undefined, mine.text);
     expect(edited).toMatchObject({ ok: true });
     // Everything but the text is as it was, and the order is kept.
     expect((await new NotesStore(file, owner).list()).map((n) => n.id)).toEqual(['mine', 'guest']);

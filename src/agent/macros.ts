@@ -4,6 +4,7 @@
  * model never has to carry page IDs or revisions from one turn to the next.
  */
 import { pageIds } from '@generator/checks';
+import { headingLevelOps, pageOutline } from '@shared/outline';
 import { axesOf, findVariant, variantOptions } from '@shared/variants';
 import { propBindingValue } from '@shared/bindings';
 import { z } from 'zod';
@@ -28,8 +29,7 @@ import { slotChildren } from '@shared/types';
 import { effectiveItem, followsPage, teaserFields } from '@shared/page-teasers';
 import { STRUCTURED_DATA_PATCH_BRIEF, type EditOperation } from '@shared/ops';
 import { normalizeRoute, validateRoute } from '@shared/routes';
-import { linkQuery, MAX_LINK_QUERY } from '@shared/richtext';
-import { archivePages } from '@shared/archives';
+import { sha256Hex } from '@shared/sha256';
 import { newId } from '@shared/ids';
 import { isLanguageCode, pageLanguage, translationPeers } from '@shared/languages';
 import { showsPart } from '@shared/page-shell';
@@ -48,7 +48,7 @@ import { lockedAt, lockedInside } from '@engine/locks';
 import { definitionRole } from '@engine/insert-role';
 import { slotAccepts, slotDeclProblem, takesComponent } from '@engine/slots';
 import { followText, joinedLines } from '@shared/contact-links';
-import { normalizeLink, normalizePlacedProp, normalizeProp, normalizeScalar } from '@engine/values';
+import { collectionLinkAtPath, pageLinkOptions, normalizeLink, normalizePlacedProp, normalizeProp, normalizeScalar } from '@engine/values';
 import { compactPropsSchema, IMAGE_SCHEMA, REQUIRED_IMAGE_SCHEMA, type JsonSchema, type InitialFields } from './propschema';
 import type { ToolHost, ToolOutcome } from './tools';
 import { applyFailure, replayed, stamp, toolError, type ResultOutcome, type ToolResult } from './result';
@@ -120,6 +120,7 @@ const CANONICAL_DESCRIPTION = 'The original https:// address, when published els
 const SEARCH_HIDDEN_DESCRIPTION = "Out of the site's own search.";
 const NOFOLLOW_DESCRIPTION = "true asks search engines not to follow the page's links.";
 const SHOW_HEADER_DESCRIPTION = 'false hides the shared header on this page.';
+const NAV_LABEL_DESCRIPTION = 'Label when adding this page to a menu. Existing links keep their labels.';
 const SHOW_FOOTER_DESCRIPTION = 'false hides the shared footer on this page.';
 const STATIC_HTML_DESCRIPTION = 'Omit for automatic scripts. True prefers plain HTML over site-wide entrances. False always loads scripts.';
 
@@ -143,7 +144,7 @@ export const UPSERT_ARGS = z
   .object({
     slug: z.string().min(1).max(SLUG_CHARS).describe('Page path such as "services" or "/about/team/". "home" or "/" is the home page.'),
     title: z.string().min(1).max(80).optional().describe('Page title. Defaults to one made from the slug for a new page.'),
-    navLabel: z.string().max(40).optional(),
+    navLabel: z.string().max(40).optional().describe(NAV_LABEL_DESCRIPTION),
     description: z.string().max(320).optional().describe('Search engine description.'),
     seoTitle: z.string().max(TEXT_LIMITS.seoTitle).optional().describe(SEO_TITLE_DESCRIPTION),
     socialImage: z.string().max(200).optional().describe(SOCIAL_IMAGE_DESCRIPTION),
@@ -161,7 +162,9 @@ export const UPSERT_ARGS = z
     addToHeaderNav: z.boolean().optional(),
     addToFooterNav: z.boolean().optional(),
     removeOtherSections: z.boolean().optional(),
-    sections: z.array(SECTION_ARGS).min(1).max(MAX_SECTIONS).optional(),
+    // Like slot blocks, preserve stray fields until the page check can
+    // name the section, refuse it and keep its siblings for a repair.
+    sections: z.array(SECTION_ARGS.loose()).min(1).max(MAX_SECTIONS).optional(),
     placements: PLACEMENT_LIST.max(MAX_SECTIONS).optional(),
     samplePrices: z.array(z.string().max(SAMPLE_PRICE_PATH_CHARS)).max(MAX_SAMPLE_PRICES).optional().describe(SAMPLE_PRICES_DESCRIPTION),
     repair: z.boolean().optional().describe('After an error: sections holds only the failed sections, each with its index.')
@@ -187,16 +190,17 @@ const UPSERT_BRIEF_TAIL =
 export const UPSERT_BRIEF = `${UPSERT_BRIEF_HEAD} ${UPSERT_BRIEF_TAIL}`;
 export const UPSERT_BLOCKS_BRIEF = `${UPSERT_BRIEF_HEAD} Blocks (callout, key facts, signup) go in a section's slots, such as layout.section "content"; a slot sent sets them. ${UPSERT_BRIEF_TAIL}`;
 
-/** A link whose page does not exist yet. It connects as soon as a page takes that route. */
-export interface PendingLink {
+interface PendingTarget extends Pick<LinkValue, 'anchor' | 'query' | 'newTab'> {
   route: string;
+}
+
+/** A link kept until its page, journal entry or archive exists. */
+export interface PendingLink extends PendingTarget {
   pageId: string;
   nodeId: string;
   prop: string;
   itemId?: string;
   field?: string;
-  /** The query the link was sent with, which it keeps once its page exists (#6136). */
-  query?: string;
 }
 
 /** An entry's text as the model has read it, a part at a time. */
@@ -213,10 +217,12 @@ export interface EntryTextRead {
 
 /** What the macro tools remember during one run. */
 export interface MacroMemory {
+  /** A check or an isolated batch has nowhere to keep a rejected call for the next request. */
+  transient?: boolean;
   /** Per request, protect a button's words when an unsupported text edit targeted its destination. */
   protectedButtonLabels?: { pageId: string; nodeId: string; label: string }[];
-  /** The last rejected page per route, so one section can be repaired without resending the page. */
-  drafts: Map<string, Omit<UpsertArgs, 'repair' | 'sections'> & { sections: SectionInput[]; pageId: string | null }>;
+  /** The last rejected page per route. The target identifies the page as it was, or null for a new page. */
+  drafts: Map<string, Omit<UpsertArgs, 'repair' | 'sections'> & { sections: SectionInput[]; target: string | null }>;
   pendingLinks: PendingLink[];
   /**
    * upsert_managed_component calls that did not apply, as sent, by the component they are about (see draftKey), so the
@@ -246,7 +252,12 @@ export interface MacroMemory {
   replaced?: Set<string>;
 }
 
-export const newMacroMemory = (): MacroMemory => ({ drafts: new Map(), pendingLinks: [], replay: new Map() });
+export const newMacroMemory = (lifetime?: 'transient'): MacroMemory => ({
+  transient: lifetime === 'transient',
+  drafts: new Map(),
+  pendingLinks: [],
+  replay: new Map()
+});
 
 export interface FieldIssue {
   field: string;
@@ -509,72 +520,51 @@ const ROUTE_LIKE =
 
 const pageAtRoute = (state: ProjectState, route: string): PageDoc | undefined => Object.values(state.pages).find((p) => p.route === route);
 
+function linkAtRoute(state: ProjectState, route: string): LinkValue | undefined {
+  const page = pageAtRoute(state, route);
+  return page ? { type: 'page', target: page.id } : collectionLinkAtPath(state, route);
+}
+
 /**
  * An internal link written as a route. Returns the link to store, and the route when its page does not
  * exist yet. Anything that is not a route is left for the value normalizer.
  */
-function resolveRouteLink(v: unknown, state: ProjectState): { value: unknown; pendingRoute?: string; query?: string } {
+function resolveRouteLink(v: unknown, state: ProjectState): { value: unknown; pending?: PendingTarget } {
   const raw =
     typeof v === 'string'
       ? v
       : v && typeof v === 'object' && (v as LinkValue).type === 'page'
         ? String((v as LinkValue).target ?? '')
         : null;
-  if (raw === null || !raw || Object.hasOwn(state.pages, raw) || raw === '/') {
-    if (raw === '/') {
-      const query = v && typeof v === 'object' ? (v as LinkValue).query : undefined;
-      return { value: { type: 'page', target: state.site.homePageId, ...(query ? { query } : {}) } };
-    }
-    return { value: v };
-  }
-  if (!ROUTE_LIKE.test(raw)) return { value: v };
+  if (!raw || Object.hasOwn(state.pages, raw) || (raw !== '/' && !ROUTE_LIKE.test(raw))) return { value: v };
   const route = normalizeRoute(raw);
-  if (validateRoute(route)) return { value: v };
-  const page = pageAtRoute(state, route);
-  if (page) {
+  if (route !== '/' && validateRoute(route)) return { value: v };
+  const link = route === '/' ? { type: 'page', target: state.site.homePageId } : linkAtRoute(state, route);
+  if (link) {
     const { anchor, query, newTab } = (v && typeof v === 'object' ? v : {}) as Partial<LinkValue>;
+    // Archives have neither an addressable section nor a query. Let the field report an invalid target.
+    if (link.type === 'collection' && (anchor || query)) return { value: v };
     return {
-      value: { type: 'page', target: page.id, ...(anchor ? { anchor } : {}), ...(query ? { query } : {}), ...(newTab ? { newTab } : {}) }
+      value: { ...link, ...(anchor ? { anchor } : {}), ...(query ? { query } : {}), ...(newTab ? { newTab } : {}) }
     };
   }
-  // A collection's index (the blog at /blog/), or one of its terms' archive (#3140), is no page still to come: the link
-  // goes to it. Neither has sections, so one sent with an anchor is left for the value normalizer to refuse.
-  const { anchor, newTab } = (v && typeof v === 'object' ? v : {}) as Partial<LinkValue>;
-  // An author's archive (#4333) has no link kind of its own yet: its address is never taken for the collection's index.
-  const archive = archivePages(state).find((p) => p.page === 1 && !p.authorId && p.route.toLowerCase() === route.toLowerCase());
-  if (archive && anchor) return { value: v };
-  if (archive)
-    return {
-      value: {
-        type: 'collection',
-        target: archive.collectionId,
-        ...(archive.term ? { term: { taxonomy: archive.term.taxonomy, id: archive.term.id } } : {}),
-        ...(newTab ? { newTab } : {})
-      }
-    };
-  // A page still to come keeps the query it was sent with (#6136) for when it is made: one that is no query is left for
-  // the value normalizer to refuse now, never to fail the call that makes the page.
-  const sent: unknown = v && typeof v === 'object' ? (v as LinkValue).query : undefined;
-  const query = typeof sent === 'string' ? linkQuery(sent) : '';
-  if (
-    sent !== undefined &&
-    sent !== '' &&
-    (typeof sent !== 'string' || !sent.startsWith('?') || sent.includes('#') || query.length > MAX_LINK_QUERY)
-  )
+  // Check the options now. Invalid input must fail this call, never the one that later creates the destination.
+  try {
+    const options = pageLinkOptions(typeof v === 'object' ? (v as Partial<LinkValue>) : {}, 'Link');
+    return { value: { type: 'none', target: '' }, pending: { route, ...options } };
+  } catch {
     return { value: v };
-  return { value: { type: 'none', target: '' }, pendingRoute: route, ...(query ? { query } : {}) };
+  }
 }
 
 /** A required link can never wait for its page: an empty link is no value for it. */
 const waitingRequired = (schema: ScalarPropSchema, route: string) =>
   `no page uses the route ${route} yet, and “${schema.label}” is required, so it cannot wait for one: create that page first, then set this link`;
 
-export interface DeferredLink {
-  route: string;
+export interface DeferredLink extends PendingTarget {
   prop: string;
   itemIndex?: number;
   field?: string;
-  query?: string;
 }
 
 const same = (a: unknown, b: unknown) => a !== undefined && b !== undefined && JSON.stringify(a) === JSON.stringify(b);
@@ -648,11 +638,11 @@ export function checkProps(
       // A stored link sent back as it was read stays as it is, even when its page has gone.
       const kept = storedIfUnchanged(schema, v, storedProp(k), state);
       const r = kept !== undefined ? { value: kept } : resolveRouteLink(v, state);
-      if (r.pendingRoute && schema.required) {
-        issues.push({ field: `${path}.${k}`, message: waitingRequired(schema, r.pendingRoute) });
+      if (r.pending && schema.required) {
+        issues.push({ field: `${path}.${k}`, message: waitingRequired(schema, r.pending.route) });
         continue;
       }
-      if (r.pendingRoute) deferred.push({ route: r.pendingRoute, prop: k, ...(r.query ? { query: r.query } : {}) });
+      if (r.pending) deferred.push({ ...r.pending, prop: k });
       out[k] = r.value;
       checkValue(() => normalizeScalar(schema, r.value, state, schema.label, storedProp(k)), `${path}.${k}`, issues);
       continue;
@@ -664,12 +654,12 @@ export function checkProps(
       for (const [f, fs] of Object.entries(schema.fields)) {
         if (fs.type !== 'link' || !Object.hasOwn(copy, f)) continue;
         const r = resolveRouteLink(copy[f], state);
-        if (r.pendingRoute && fs.required) {
-          issues.push({ field: `${path}.${k}.${f}`, message: waitingRequired(fs, r.pendingRoute) });
+        if (r.pending && fs.required) {
+          issues.push({ field: `${path}.${k}.${f}`, message: waitingRequired(fs, r.pending.route) });
           waiting = true;
           continue;
         }
-        if (r.pendingRoute) deferred.push({ route: r.pendingRoute, prop: k, field: f, ...(r.query ? { query: r.query } : {}) });
+        if (r.pending) deferred.push({ ...r.pending, prop: k, field: f });
         copy[f] = r.value;
       }
       out[k] = copy;
@@ -696,11 +686,10 @@ export function checkProps(
             continue;
           }
           const r = resolveRouteLink(x, state);
-          if (r.pendingRoute && fs.required) {
-            issues.push({ field: `${path}.${k}[${i}].${f}`, message: waitingRequired(fs, r.pendingRoute) });
+          if (r.pending && fs.required) {
+            issues.push({ field: `${path}.${k}[${i}].${f}`, message: waitingRequired(fs, r.pending.route) });
             waiting.add(`${i}|${f}`);
-          } else if (r.pendingRoute)
-            deferred.push({ route: r.pendingRoute, prop: k, itemIndex: i, field: f, ...(r.query ? { query: r.query } : {}) });
+          } else if (r.pending) deferred.push({ ...r.pending, prop: k, itemIndex: i, field: f });
           copy[f] = r.value;
         }
         return copy;
@@ -848,7 +837,7 @@ function pendingLinkOps(
   state: ProjectState,
   memory: MacroMemory,
   route: string,
-  pageId: string,
+  link: LinkValue,
   skip?: (p: PendingLink) => boolean,
   limit?: string | null
 ): { ops: EditOperation[]; filled: PendingLink[] } {
@@ -856,6 +845,7 @@ function pendingLinkOps(
   const filled: PendingLink[] = [];
   for (const p of memory.pendingLinks) {
     if (p.route !== route || skip?.(p) || (limit && p.pageId !== limit)) continue;
+    if (link.type === 'collection' && (p.query || p.anchor)) continue;
     filled.push(p);
     if (!stillWaiting(state, p)) continue;
     ops.push({
@@ -864,7 +854,7 @@ function pendingLinkOps(
       nodeId: p.nodeId,
       prop: p.prop,
       ...(p.itemId ? { itemId: p.itemId, field: p.field } : p.field !== undefined ? { field: p.field } : {}),
-      value: { type: 'page', target: pageId, ...(p.query ? { query: p.query } : {}) }
+      value: { ...link, ...pageLinkOptions(p, 'Link') }
     });
   }
   return { ops, filled };
@@ -886,9 +876,9 @@ export async function connectPendingLinks(
   const filled: PendingLink[] = [];
   const limit = host.pageLimit?.()?.pageId ?? null;
   for (const route of new Set(memory.pendingLinks.map((p) => p.route))) {
-    const page = pageAtRoute(state, route);
-    if (!page) continue;
-    const r = pendingLinkOps(state, memory, route, page.id, undefined, limit);
+    const link = linkAtRoute(state, route);
+    if (!link) continue;
+    const r = pendingLinkOps(state, memory, route, link, undefined, limit);
     ops.push(...r.ops);
     filled.push(...r.filled);
   }
@@ -904,13 +894,16 @@ export async function connectPendingLinks(
     outcome = { ok: true, mutated: true, ops, results: res.results, content: { revision: res.revision } };
   }
   memory.pendingLinks = memory.pendingLinks.filter((p) => !filled.includes(p));
-  // Only a route no page has is missing: a link on another page that a run limited to one page leaves waiting is not.
-  const routes = [...new Set(memory.pendingLinks.map((p) => p.route))];
-  return {
-    outcome,
-    missing: routes.filter((r) => !pageAtRoute(state, r)),
-    deferred: limit ? routes.filter((r) => pageAtRoute(state, r)) : []
-  };
+  // A valid destination on another page stays deferred when the agent may edit just one page.
+  // An archive cannot satisfy a link carrying a query or section, even with site-wide permission.
+  const missing = new Set<string>();
+  const deferred = new Set<string>();
+  for (const p of memory.pendingLinks) {
+    const link = limit && p.pageId !== limit ? linkAtRoute(state, p.route) : undefined;
+    if (!link || (link.type === 'collection' && (p.query || p.anchor))) missing.add(p.route);
+    else deferred.add(p.route);
+  }
+  return { outcome, missing: [...missing], deferred: [...deferred].filter((r) => !missing.has(r)) };
 }
 
 // ---------------------------------------------------------------------------
@@ -1252,6 +1245,26 @@ export async function runUpsert(
   return outcome;
 }
 
+// The local model can copy the level of an existing section. Use only the
+// editor's title fix on the exact opening words the author has named. A
+// shared level, a hidden heading or an H1 elsewhere is not a single fix.
+function openingLevel(state: ProjectState, pageId: string, words: string) {
+  const { titleFix, uninspected } = pageOutline(state, pageId);
+  const first = titleFix?.heading;
+  if (
+    !first ||
+    uninspected ||
+    first.sizes ||
+    first.sizesUnsure ||
+    first.level !== 2 ||
+    first.text !== words ||
+    first.nodeId !== state.pages[pageId].rootIds[0]
+  )
+    return;
+  const [level] = headingLevelOps(first, 1) ?? [];
+  return level?.type === 'instance.setProp' && level.prop === 'headingLevel' && !level.itemId && !level.field ? level : undefined;
+}
+
 async function compileAndApply(rawArgs: UpsertArgs, host: ToolHost, callId: string, memory: MacroMemory): Promise<ToolOutcome> {
   const state = host.state();
   const found = findPage(state, rawArgs.slug);
@@ -1326,6 +1339,9 @@ async function compileAndApply(rawArgs: UpsertArgs, host: ToolHost, callId: stri
 
   // Repairing: the rejected page is still held, so only the named sections come back.
   let args: UpsertArgs = rawArgs;
+  // An external editor can retry at a newer revision. A page can still have
+  // its ID after an author changed the fields a repair would carry forward.
+  const target = () => (page ? sha256Hex(JSON.stringify(page)) : null);
   if (rawArgs.repair) {
     const draft = memory.drafts.get(route);
     if (!draft)
@@ -1343,7 +1359,7 @@ async function compileAndApply(rawArgs: UpsertArgs, host: ToolHost, callId: stri
         [{ field: 'repair', message: `a later call for ${route} replaced that draft, and it could not be read` }],
         'Send the whole page in sections, without repair.'
       );
-    if (draft.pageId !== (page?.id ?? null)) {
+    if (draft.target !== target()) {
       memory.drafts.delete(route);
       return fieldError(
         [{ field: 'repair', message: `${route} changed since that draft was rejected` }],
@@ -1376,7 +1392,7 @@ async function compileAndApply(rawArgs: UpsertArgs, host: ToolHost, callId: stri
     });
     if (issues.length) return fieldError(issues, 'Nothing was applied.');
     const { repair: _r, sections: _s, ...meta } = rawArgs;
-    const { pageId: _p, ...held } = draft;
+    const { target: _target, ...held } = draft;
     args = { ...held, ...Object.fromEntries(Object.entries(meta).filter(([, v]) => v !== undefined)), sections: merged };
   }
   if (!args.sections && !page)
@@ -1405,7 +1421,7 @@ async function compileAndApply(rawArgs: UpsertArgs, host: ToolHost, callId: stri
   const keepDraft = () => {
     const { repair: _r, sections: _s, ...meta } = args;
     if (!sections.length) return;
-    memory.drafts.set(route, { ...meta, pageId: page?.id ?? null, sections: sections.map(({ index: _i, ...section }) => section) });
+    memory.drafts.set(route, { ...meta, target: target(), sections: sections.map(({ index: _i, ...section }) => section) });
     memory.outdated?.delete(route);
     memory.replaced?.delete(route);
   };
@@ -1659,6 +1675,9 @@ async function compileAndApply(rawArgs: UpsertArgs, host: ToolHost, callId: stri
   const refusedPlacements: number[] = [];
   const compiled = sections.map((s, i) => {
     const at = `sections[${i}]`;
+    const extra = Object.keys(s).filter((k) => !Object.hasOwn(SECTION_ARGS.shape, k));
+    for (const key of extra) issues.push({ field: `${at}.${key}`, message: 'unknown section field. Put component fields inside props' });
+    if (extra.length) return null;
     const r = resolved[i];
     if (!r) {
       const pack = namedPack(scratch, s.packId);
@@ -1695,19 +1714,21 @@ async function compileAndApply(rawArgs: UpsertArgs, host: ToolHost, callId: stri
     if (issues.length > beforePlacement) refusedPlacements.push(i);
     return { ...section, content, slots: placeSlots(s, section, at) };
   });
-  const repairNote =
-    'Nothing was applied. Call again with repair: true and only the named sections, each with its index; the other sections are kept.';
+  const repairNote = memory.transient
+    ? 'Nothing was applied. Send the whole page in sections, without repair.'
+    : 'Nothing was applied. Call again with repair: true and only the named sections, each with its index; the other sections are kept.';
   if (issues.length) {
     keepDraft();
     // The row number in placements need not be the section index a repair must use.
     const which = refusedPlacements.length === 1 ? 'index' : 'indexes';
-    const withdraw = refusedPlacements.length
-      ? ' For section ' +
-        which +
-        ' ' +
-        refusedPlacements.join(', ') +
-        ', send "" to withdraw a placement field. Omitted fields stay in the draft.'
-      : '';
+    const withdraw =
+      !memory.transient && refusedPlacements.length
+        ? ' For section ' +
+          which +
+          ' ' +
+          refusedPlacements.join(', ') +
+          ', send "" to withdraw a placement field. Omitted fields stay in the draft.'
+        : '';
     return fieldError(issues, repairNote + withdraw);
   }
   const good = compiled as Array<NonNullable<(typeof compiled)[number]>>;
@@ -2009,6 +2030,17 @@ async function compileAndApply(rawArgs: UpsertArgs, host: ToolHost, callId: stri
       opField.splice(at, 1);
     }
   }
+  const namedHeading = createOp && host.newPageHeading?.();
+  const promoted = namedHeading && openingLevel(scratch, pageId, namedHeading);
+  if (promoted) {
+    try {
+      applyOperation(scratch, promoted);
+      push(promoted);
+    } catch (e) {
+      keepDraft();
+      return fieldError([{ field: 'sections[0].props.headingLevel', message: (e as Error).message }], repairNote);
+    }
+  }
   const label = args.navLabel || page?.navLabel || title;
   const nav: Record<string, string> = {};
   /** The menu links this call asked for: a run limited to the page may add these to the shared menus, and no more. */
@@ -2038,7 +2070,7 @@ async function compileAndApply(rawArgs: UpsertArgs, host: ToolHost, callId: stri
   const onlyPageNav = Object.entries(nav)
     .filter(([, s]) => s === 'only_page')
     .map(([k]) => k);
-  const pending = pendingLinkOps(scratch, memory, route, pageId, superseded, limit?.pageId);
+  const pending = pendingLinkOps(scratch, memory, route, { type: 'page', target: pageId }, superseded, limit?.pageId);
   for (const op of pending.ops) push(op);
 
   // A node identifier from read_page is not a public fragment. An edit on
@@ -2184,38 +2216,22 @@ async function compileAndApply(rawArgs: UpsertArgs, host: ToolHost, callId: stri
     locked(c.nodeId) ? [] : [c, ...c.slots.flatMap((slot) => slot.blocks.filter((b) => !locked(b.nodeId)))]
   );
   for (const { nodeId, deferred } of placements) {
-    for (const d of deferred) {
-      if (d.itemIndex === undefined) {
-        memory.pendingLinks.push({
-          route: d.route,
-          pageId,
-          nodeId,
-          prop: d.prop,
-          ...(d.field !== undefined ? { field: d.field } : {}),
-          ...(d.query ? { query: d.query } : {})
-        });
+    for (const { itemIndex, ...link } of deferred) {
+      if (itemIndex === undefined) {
+        memory.pendingLinks.push({ ...link, pageId, nodeId });
         continue;
       }
-      // An item's ID as the saved page has it: a new item's is made as it is written.
-      const list = (saved?.nodes[nodeId] as InstanceNode | undefined)?.props[d.prop] as ListItem[] | undefined;
-      const itemId = list?.[d.itemIndex]?.id;
-      if (itemId)
-        memory.pendingLinks.push({
-          route: d.route,
-          pageId,
-          nodeId,
-          prop: d.prop,
-          itemId,
-          field: d.field,
-          ...(d.query ? { query: d.query } : {})
-        });
+      // New items get their ID when the page is saved.
+      const list = (saved?.nodes[nodeId] as InstanceNode | undefined)?.props[link.prop] as ListItem[] | undefined;
+      const itemId = list?.[itemIndex]?.id;
+      if (itemId) memory.pendingLinks.push({ ...link, pageId, nodeId, itemId });
     }
   }
   memory.drafts.delete(route);
   memory.outdated?.delete(route);
   memory.replaced?.delete(route);
 
-  const waiting = [...new Set(memory.pendingLinks.map((p) => p.route))].filter((r) => !pageAtRoute(after, r));
+  const waiting = [...new Set(memory.pendingLinks.map((p) => p.route))].filter((r) => !linkAtRoute(after, r));
   const fullNav = Object.entries(nav)
     .filter(([, s]) => s === 'full')
     .map(([k]) => k);
@@ -2243,6 +2259,7 @@ async function compileAndApply(rawArgs: UpsertArgs, host: ToolHost, callId: stri
     pageId,
     route,
     created: !page,
+    ...(promoted ? { pageHeading: 'Studio set the requested opening heading to Heading 1.' } : {}),
     ...(blocked ? { exportBlocked: blocked } : {}),
     revision: res.revision,
     sections: placed(saved),
@@ -2547,7 +2564,7 @@ export function upsertToolSchema(
           : 'Page path such as "services". "home" is the home page.'
       },
       title: { type: 'string', maxLength: 80 },
-      navLabel: { type: 'string', maxLength: 40 },
+      navLabel: { type: 'string', maxLength: 40, description: NAV_LABEL_DESCRIPTION },
       description: { type: 'string', maxLength: 320, description: 'Search engine description.' },
       seoTitle: { type: 'string', maxLength: TEXT_LIMITS.seoTitle, description: SEO_TITLE_DESCRIPTION },
       socialImage: { type: 'string', maxLength: 200, description: SOCIAL_IMAGE_DESCRIPTION },

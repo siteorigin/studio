@@ -21,6 +21,7 @@ import {
   type GitRequest,
   type HostCommit,
   type Oid,
+  type PushChecks,
   type PushReply,
   type RemoteComparison,
   type RemoteHead,
@@ -61,13 +62,7 @@ export interface GitClient {
    * (#1157): see remote.ts. `secrets` are the user's saved secrets and keys, none of which may be in what is sent.
    * Lost with the worker once it was sent to it, the push is `outcome-unknown`.
    */
-  push(
-    root: string,
-    target: RemoteTarget,
-    commit: Oid,
-    secrets: readonly string[],
-    opts?: CallOptions & { over?: Oid }
-  ): Promise<PushReply>;
+  push(root: string, target: RemoteTarget, commit: Oid, secrets: readonly string[], opts?: CallOptions & PushChecks): Promise<PushReply>;
   /** The commit the host's branch is at, or null when it has none. */
   remoteTip(target: RemoteTarget, opts?: CallOptions): Promise<Oid | null>;
   /** Where the host's branch stands against the publication's history of the project at `root` (#2289): see remote.ts. */
@@ -317,9 +312,17 @@ export function createGitClient(spawn: () => GitWorkerHandle, opts: GitClientOpt
     },
     version: (call) => submit({ op: 'version' }, call) as Promise<string>,
     push: (root, target, commit, secrets, call) => {
-      const { over, ...rest } = call ?? {};
+      const { over, expectedTip, ...rest } = call ?? {};
       return submit(
-        { op: 'push', root, target, commit, secrets: [...secrets], ...(over !== undefined ? { over } : {}) },
+        {
+          op: 'push',
+          root,
+          target,
+          commit,
+          secrets: [...secrets],
+          ...(over !== undefined ? { over } : {}),
+          ...(expectedTip !== undefined ? { expectedTip } : {})
+        },
         rest
       ) as Promise<PushReply>;
     },

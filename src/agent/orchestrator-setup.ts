@@ -15,6 +15,7 @@ import { rememberPage } from './completeness';
 import { diagnosticRank, diagnosticsChars, pageGlance, pageGlanceChars } from './context';
 import { conversationMentions } from './conversation-digest';
 import { definitionTarget } from './definition';
+import { startPhoneReview } from './local-component-repairs';
 import { offerDeviceAdvice } from './device-advice';
 import { asksForDirections } from './directions';
 import { asksForDownload } from './downloads';
@@ -39,6 +40,7 @@ import { PreviewCheck, requestedWidths } from './preview-check';
 import { layoutLabel } from './scope';
 import { messagePins, messageScreenshots, screenshotImages } from './screenshots';
 import { selectionTarget } from './selection';
+import { wantsSelectedList } from './local-list-edit';
 import { asksAboutTasks, taskWriteIntent } from './task-tools';
 import {
   asksAboutStopping,
@@ -231,7 +233,12 @@ function readModel(attempt: RunAttempt) {
   const { userMsg, earlier, runHost, session, ask, partTexts, gateText, howToAsked, delegation } = attempt;
 
   attempt.selected = selectionTarget(userMsg.context?.selection);
-  if (attempt.selected && partTexts) attempt.selected.texts = partTexts;
+  if (attempt.selected && partTexts) {
+    attempt.selected.texts = partTexts;
+    if (partTexts.pickedItem) attempt.selected.itemId = partTexts.pickedItem;
+  }
+  if (attempt.ad.onDevice && !attempt.teacher && wantsSelectedList(session.state, attempt.authority, gateText))
+    attempt.groupAsked.selection_fields = true;
   attempt.startDefinition = definitionTarget(attempt.authority);
   attempt.capabilities = adCaps(attempt);
   attempt.nativeMenu = attempt.capabilities.toolSelection === 'compact' && attempt.capabilities.toolCalling === 'native';
@@ -429,6 +436,7 @@ export async function setUpAttempt(attempt: RunAttempt) {
   attempt.requestBranches = conversationMentions(userMsg.context?.mentions);
   await readBranches(attempt, [...attempt.requestBranches.map((m) => m.conversationId), ...steerBranches(turnSteers(msg))]);
 
+  attempt.phoneReview = startPhoneReview(attempt);
   startTools(attempt);
   writeRequest(attempt);
   startRun(attempt);

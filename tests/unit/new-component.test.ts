@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ComponentDefinition, ElementNode, InstanceNode, ProjectState } from '@shared/types';
@@ -182,10 +182,255 @@ describe('component.create (#172)', () => {
   });
 });
 
+describe('creating a code component and placing it together', () => {
+  const make = (definitionId: string, name = 'Print schedule') => ({
+    type: 'component.createCode' as const,
+    definitionId,
+    name,
+    source: '<p>Doors at 11</p>\n'
+  });
+
+  it('keeps the chosen ID and its file through undo and redo', async () => {
+    const { s, owner } = await blankSession();
+    const definitionId = 'code.print-schedule-f0a4t';
+    const before = s.state;
+    const added = await s.apply(
+      { operations: [make(definitionId), { type: 'node.insert', owner, definitionId, newNodeId: 'n_schedule' }] },
+      { label: 'Insert print schedule', codeAllowed: true }
+    );
+    expect(added.ok, added.error?.message).toBe(true);
+    const path = 'src/lib/siteorigin/custom/PrintSchedule-f0a4t.svelte';
+    const file = join(s.dir, path);
+    expect(readFileSync(file, 'utf8')).toBe(make(definitionId).source);
+    expect(added.results![0]).toMatchObject({ definitionId, sourcePath: path });
+    expect(s.state.components[definitionId]).toMatchObject({ kind: 'code', sourcePath: path });
+    expect(s.state.pages[owner.id].nodes.n_schedule).toMatchObject({ definitionId });
+    const made = s.state;
+    await s.undo();
+    expect(s.state).toEqual(before);
+    expect(existsSync(file)).toBe(false);
+    await s.redo();
+    expect(s.state).toEqual(made);
+    expect(readFileSync(file, 'utf8')).toBe(make(definitionId).source);
+  });
+
+  it('leaves no source or definition behind when the placement is unavailable', async () => {
+    const { s, owner } = await blankSession();
+    const definitionId = 'code.notice-2xj5r';
+    const before = s.state;
+    const result = await s.apply(
+      { operations: [make(definitionId, 'Notice'), { type: 'node.insert', owner, parentId: 'n_gone', definitionId }] },
+      { label: 'Place notice', codeAllowed: true }
+    );
+    expect(result.ok).toBe(false);
+    expect(result.error?.message).toContain('n_gone');
+    expect(s.state).toEqual(before);
+    expect(existsSync(join(s.dir, 'src/lib/siteorigin/custom/Notice-2xj5r.svelte'))).toBe(false);
+  });
+
+  it('rejects duplicate IDs and file names even when two supplied IDs differ', () => {
+    const st = createStarterState('blank', 'Expo', false);
+    const original = make('code.print-schedule-f0a4t');
+    const { state } = applyOperations(st, [original]);
+    const before = structuredClone(state);
+    expect(() => applyOperations(state, [make('code.empty-76671', '  ')])).toThrow(/needs a name/);
+    const other = applyOperations(state, [make('code.other-76671', '版画')]);
+    expect(other.state.components['code.other-76671'].componentId).toBe('project.component');
+    expect(() => applyOperations(state, [make(original.definitionId, 'Different name')])).toThrow(/already exists/);
+    expect(() => applyOperations(state, [make('code.another-f0a4t', 'PrintSchedule')])).toThrow(/file.*already exists/i);
+    expect(() => applyOperations(state, [make('code.third-f0a4t', 'PrintSCHEDULE')])).toThrow(/file.*already exists/i);
+    for (const id of ['code.no-suffix', 'proj.print-schedule-f0a4t', 'code.x--y-f0a4t'])
+      expect(() => applyOperations(state, [make(id)])).toThrow(/code component ID/);
+    expect(state).toEqual(before);
+  });
+
+  it.each(['create', 'duplicate'])('retries a generated file name when it is already taken on %s', (action) => {
+    const st = createStarterState('blank', 'Expo', false);
+    const { state } = applyOperations(st, [make('code.first-00000')]);
+    const real = globalThis.crypto.getRandomValues.bind(globalThis.crypto);
+    let attempt = 0;
+    const spy = vi.spyOn(globalThis.crypto, 'getRandomValues').mockImplementation(<T extends ArrayBufferView | null>(bytes: T): T => {
+      if (bytes instanceof Uint8Array && bytes.length === 5 && ++attempt === 1) return bytes.fill(0) as unknown as T;
+      return real(bytes as never) as T;
+    });
+    try {
+      const result = applyOperations(state, [
+        action === 'create'
+          ? { type: 'component.createCode', name: 'Print schedule', source: '<p>New event</p>\n' }
+          : { type: 'component.duplicate', definitionId: 'code.first-00000', name: 'Print schedule' }
+      ]);
+      expect(attempt).toBeGreaterThan(1);
+      const copied = result.state.components[result.results[0].definitionId as string];
+      expect(copied.sourcePath).toBeTruthy();
+      expect(copied.sourcePath).not.toBe(state.components['code.first-00000'].sourcePath);
+      if (action === 'create') expect(result.results[0].sourcePath).toBe(copied.sourcePath);
+      expect(result.state.components['code.first-00000']).toEqual(state.components['code.first-00000']);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+});
+
 describe('read_component with structure (#172)', () => {
   const host = (s: ProjectState) => ({ state: () => s, revision: () => 1 }) as unknown as Parameters<typeof executeTool>[2];
   const read = async (s: ProjectState, args: Record<string, unknown>) =>
     (await executeTool('read_component', JSON.stringify(args), host(s), 'c1')).content as ToolSuccessResult;
+
+  it('reads a design’s text alone in document order, distinguishing shared text, defaults and placement overrides', async () => {
+    const state = createStarterState('blank', 'Expo', false);
+    const create = applyOperations(state, [
+      {
+        type: 'component.upsert',
+        name: 'Offer',
+        properties: { hours: { type: 'string', label: 'Hours', default: 'Weekdays' } },
+        nodes: [
+          { id: 'outer', kind: 'element', tag: 'div', children: ['lead', 'heading', 'book'] },
+          { id: 'heading', kind: 'text', tag: 'h2', text: { $prop: 'hours' } },
+          { id: 'lead', kind: 'text', tag: 'p', text: 'Opening hours' },
+          { id: 'book', kind: 'link', appearance: 'primary', label: 'Book online', link: { type: 'none', target: '' } }
+        ]
+      }
+    ]);
+    const definitionId = create.results[0].definitionId as string;
+    const args = { definitionId, structure: true, section: 'text' };
+    const owner = { kind: 'page' as const, id: state.site.homePageId };
+    const { state: s } = applyOperations(create.state, [
+      { type: 'node.insert', owner, parentId: null, newNodeId: 'n_first', definitionId, props: { hours: 'Fridays' } },
+      { type: 'node.insert', owner, parentId: null, newNodeId: 'n_other', definitionId }
+    ]);
+    const out = await read(s, args);
+    expect(out).toMatchObject({ ok: true, definitionId, owner: 'project', structure: { next: null, total: 3, offset: 0 } });
+    expect(out.structure.nodes).toEqual([
+      { nodeId: 'lead', field: 'text', tag: 'p', text: 'Opening hours' },
+      { nodeId: 'heading', field: 'text', tag: 'h2', binding: { $prop: 'hours' }, text: 'Weekdays' },
+      { nodeId: 'book', field: 'label', text: 'Book online' }
+    ]);
+    for (const field of ['properties', 'parts', 'workedExamples']) expect(out).not.toHaveProperty(field);
+    expect(JSON.stringify(out).length).toBeLessThan(JSON.stringify(await read(s, { definitionId, structure: true })).length / 2);
+    const first = await read(s, { ...args, placement: 'n_first', offset: 1 });
+    expect(first.structure.placement).toEqual({ owner, nodeId: 'n_first' });
+    expect(first.structure.nodes).toEqual([{ ...out.structure.nodes[1], override: { text: 'Fridays' } }, out.structure.nodes[2]]);
+    const other = await read(s, { ...args, placement: 'n_other' });
+    expect(other.structure.nodes).toEqual(out.structure.nodes);
+    const edit = applyOperations(s, [
+      { type: 'node.setContent', owner: { kind: 'component', id: definitionId }, nodeId: 'heading', field: 'text', value: 'Sundays' }
+    ]);
+    const checked = await read(edit.state, { ...args, placement: 'n_first' });
+    expect(checked.structure.nodes[1]).toMatchObject({ text: 'Sundays', override: { text: 'Fridays' } });
+    expect(edit.state.pages).toEqual(s.pages);
+    expect((await read(s, { ...args, placement: 'n_unknown' })).ok).toBe(false);
+    expect((await read(s, { ...args, structure: false })).ok).toBe(false);
+  });
+
+  it('identifies repeated fields and shared bindings without inventing item values', async () => {
+    const s = createStarterState('blank', 'Expo', false);
+    const grid = servicesGrid();
+    const tree = grid.tree!;
+    const root = tree.nodes[tree.rootIds[0]] as ElementNode;
+    root.children.unshift('second');
+    tree.nodes.second = { id: 'second', kind: 'text', tag: 'p', text: { $prop: 'heading' } };
+    s.components[grid.id] = grid;
+    const out = await read(s, { definitionId: grid.id, structure: true, section: 'text' });
+    expect(out.ok).toBe(true);
+    const nodes: { nodeId: string }[] = out.structure.nodes;
+    expect(nodes[0]).toMatchObject({ nodeId: 'second', uses: 2 });
+    expect(nodes.find((n) => n.nodeId === 'heading')).toMatchObject({ binding: { $prop: 'heading' }, uses: 2 });
+    const repeated = nodes.find((n) => n.nodeId === 'card-title');
+    expect(repeated).toMatchObject({ binding: { $item: expect.any(String) } });
+    expect(repeated).not.toHaveProperty('text');
+    expect(repeated).not.toHaveProperty('override');
+  });
+
+  it('reads a single object field through its default and its placement, keeping rich and dynamic content distinct', async () => {
+    const s = createStarterState('blank', 'Expo', false);
+    const grid = servicesGrid();
+    const tree = grid.tree!;
+    grid.properties.note = {
+      type: 'object',
+      label: 'Note',
+      fields: {
+        label: { type: 'string', label: 'Label', default: 'Label' },
+        extra: { type: 'string', label: 'Extra', default: 'Do not read' }
+      },
+      default: { label: 'All hours', extra: 'Another field' }
+    };
+    const field = { $prop: 'note', field: 'label' };
+    tree.nodes.hours = { kind: 'text', id: 'hours', tag: 'p', text: field };
+    tree.nodes.bodyText = { kind: 'text', id: 'bodyText', tag: 'p', text: 'Abbreviated', rich: true };
+    tree.nodes.fromList = { kind: 'text', id: 'fromList', tag: 'p', text: { $item: 'description' }, rich: true };
+    (tree.nodes[tree.rootIds[0]] as ElementNode).children = ['hours', 'bodyText', 'fromList'];
+    s.components[grid.id] = grid;
+    const p = s.pages[s.site.homePageId];
+    p.rootIds.unshift('n_info');
+    p.nodes.n_info = { kind: 'instance', id: 'n_info', definitionId: grid.id, props: { note: { label: '', extra: 'Different' } } };
+    const args = { definitionId: grid.id, structure: true, section: 'text', placement: 'n_info' };
+    const out = await read(s, args);
+    expect(out.ok).toBe(true);
+    expect(out.structure.nodes).toEqual([
+      { nodeId: 'hours', field: 'text', tag: 'p', binding: field, text: 'All hours', override: { text: '' } },
+      { nodeId: 'bodyText', field: 'text', tag: 'p', rich: true, excerpt: 'Abbreviated' },
+      { nodeId: 'fromList', field: 'text', tag: 'p', rich: true, binding: { $item: 'description' } }
+    ]);
+    p.nodes.n_info.props.note = { $prop: 'outer' };
+    expect((await read(s, args)).structure.nodes[0].override).toEqual({ binding: { $prop: 'outer' } });
+    delete p.nodes.n_info.props.note;
+    expect((await read(s, args)).structure.nodes[0]).not.toHaveProperty('override');
+  });
+
+  it('keeps short component labels in a single read when the full list fits', async () => {
+    const s = createStarterState('blank', 'Exhibits', false);
+    const grid = servicesGrid();
+    const tree = grid.tree!;
+    const root = tree.nodes[tree.rootIds[0]] as ElementNode;
+    root.children = Array.from({ length: 48 }, (_, i) => {
+      const id = 'exhibit' + i;
+      tree.nodes[id] = { kind: 'text', tag: 'p', id, text: 'Table ' + (i + 1) };
+      return id;
+    });
+    s.components[grid.id] = grid;
+    const result = await read(s, { definitionId: grid.id, structure: true, section: 'text' });
+    expect(result.structure).toMatchObject({ offset: 0, total: 48, next: null });
+    expect(result.structure.nodes).toEqual(
+      root.children.map((nodeId, i) => ({ nodeId, field: 'text', tag: 'p', text: 'Table ' + (i + 1) }))
+    );
+    expect(JSON.parse(serializeResult(result)).truncated).toBeUndefined();
+  });
+
+  it('paginates long text lists, distinguishes clipped text and refuses a source component', async () => {
+    const s = createStarterState('blank', 'Expo', false);
+    const grid = servicesGrid();
+    const tree = grid.tree!;
+    const root = tree.nodes[tree.rootIds[0]] as ElementNode;
+    root.children = Array.from({ length: 48 }, (_, i) => {
+      const id = 'n_line_' + i;
+      tree.nodes[id] = { kind: 'text', tag: 'p', id, text: '🌊'.repeat(280) + i };
+      return id;
+    });
+    s.components[grid.id] = grid;
+    const args = { definitionId: grid.id, structure: true, section: 'text' };
+    const seen: string[] = [];
+    for (let i = 0; i < 12; i++) {
+      const part = await read(s, { ...args, offset: seen.length });
+      expect(part.ok).toBe(true);
+      expect(JSON.parse(serializeResult(part)).truncated).toBeUndefined();
+      expect(part.structure).toMatchObject({ offset: seen.length, total: 48 });
+      for (const node of part.structure.nodes) {
+        expect(node.excerpt).toMatch(/^🌊+$/u);
+        expect(node).not.toHaveProperty('text');
+        seen.push(node.nodeId);
+      }
+      if (part.structure.next === null) break;
+      expect(part.structure.next).toBe(seen.length);
+      expect(seen.length).toBeLessThan(48);
+    }
+    expect(seen).toEqual(root.children);
+    grid.kind = 'code';
+    delete grid.tree;
+    grid.source = '<p>Private source</p>';
+    const wrong = await read(s, args);
+    expect(wrong).toMatchObject({ ok: false, error: { code: 'INVALID_ARGUMENT' } });
+    expect(JSON.stringify(wrong)).not.toContain('Private source');
+  });
 
   it('shows a theme design as stored: its nodes, bindings to properties and list items, parts, screen-size rules and every token it uses', async () => {
     const s = createStarterState('blank', 'Expo', false);

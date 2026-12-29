@@ -2,7 +2,7 @@
  * The assistant's tools as a provider is sent them: name, description and JSON schema, and the order they go in.
  */
 import { z } from 'zod';
-import { fixedJsonSchema } from './schema-cache';
+import { fixedJsonSchema, withoutSafeLimits } from './schema-cache';
 import { PROJECT_SECTIONS } from './budget';
 import type { OperationType } from '@shared/ops';
 import type { ToolDefinition } from './types';
@@ -73,7 +73,7 @@ export function toolDefinitions(
             : name === 'read_project'
               ? projectRead
               : TOOL_ARGS[name];
-        schema = z.toJSONSchema(args, { unrepresentable: 'any', io: 'input' }) as Record<string, unknown>;
+        schema = withoutSafeLimits(z.toJSONSchema(args, { unrepresentable: 'any', io: 'input' }) as Record<string, unknown>);
         delete schema.$schema;
         schemaCache.set(key, schema);
       }

@@ -56,7 +56,9 @@ import { UPDATE_BRIEF_ARGS } from './brief-tools';
 import { UPDATE_TASKS_ARGS } from './task-tools';
 import { READ_AUTHORS_ARGS, UPDATE_AUTHORS_ARGS } from './author-tools';
 import { NOTE_TOOL_ARGS } from './note-tools';
-import { LAYOUT_TARGET, MAX_LAYOUT_TARGETS } from './layout-targets';
+import { INSPECT_COMPONENT_ARGS, LAYOUT_ARGS } from './layout-args';
+import { READ_COMPONENT_ARGS } from './component-args';
+import { READ_SOURCE_ARGS } from './source-args';
 import { MAX_REVIEW_WIDTH, MIN_REVIEW_WIDTH } from '@shared/review-edition';
 import { DEFAULT_FILE_PAGE, MAX_FILE_PAGE } from './attached-files';
 import { FETCH_WEB_PAGE_ARGS } from './web-page-tool';
@@ -152,9 +154,6 @@ export const openViewText = (sources: boolean) =>
 export const openCollectionText = (sources: boolean) =>
   `For entry, optional: the collection it is in, by ID or name. For entry_layout and archive_layout: the collection whose layout opens, by ID or name.${sources ? ' For source_settings: the collection whose Connect external source opens. For import, optional: the collection what is imported goes into (default the blog: Posts; without Posts, the first collection by ID that posts can be imported into; else a new Posts).' : ''}`;
 
-/** The most components one batched read_component names. */
-const MAX_BATCH_COMPONENTS = 8;
-
 export const TOOL_ARGS = {
   ask_siteorigin_help: HELP_ARGS,
   read_project: z.object({
@@ -165,7 +164,7 @@ export const TOOL_ARGS = {
       .min(1)
       .max(512)
       .optional()
-      .describe('pageIndex alone: match a title or route. Omit to list all pages in order.'),
+      .describe('pageIndex alone: search titles and routes. Exact page IDs and routes come first. Omit to list all pages in order.'),
     iconQuery: z.string().trim().min(1).max(160).optional().describe('With icons: what the icon shows.'),
     language: z.string().max(100).optional().describe('visitorText: one language ("fr", "pt-BR").'),
     // The pieces' names are checked, not listed: every tool signature a model reads carries this argument.
@@ -199,29 +198,9 @@ export const TOOL_ARGS = {
     query: z.string().describe('Words such as "pricing", "team", "image text".'),
     limit: z.number().int().min(1).max(20).optional()
   }),
-  read_component: z.object({
-    componentId: z.string().optional(),
-    componentIds: z
-      .array(z.string().max(120))
-      .min(1)
-      .max(MAX_BATCH_COMPONENTS)
-      .optional()
-      .describe(
-        'Several components at once, up to 8: each contract in one result, an unknown ID reported beside the others. Alone: no structure.'
-      ),
-    packId: z
-      .string()
-      .min(1)
-      .max(40)
-      .optional()
-      .describe("With componentId or componentIds: another installed theme's, from search_components."),
-    definitionId: z.string().optional(),
-    structure: z.boolean().optional().describe('Its design too.'),
-    section: z.enum(['markup', 'css', 'tokens']).optional(),
-    offset: z.number().int().min(0).optional().describe('With structure: next, from the last read.'),
-    placement: z.string().optional().describe('With structure: a node ID placing it, for its overrides.')
-  }),
+  read_component: READ_COMPONENT_ARGS,
   search_assets: z.object({
+    offset: z.number().int().nonnegative().optional(),
     query: z.string().optional(),
     limit: z.number().int().min(1).max(50).optional(),
     unusedOnly: z.boolean().optional()
@@ -242,7 +221,7 @@ export const TOOL_ARGS = {
     scope: REQUESTED_SCOPE.optional().describe(SCOPE_NOTE),
     operations: z.array(EditOperationSchema).min(1).max(MAX_BATCH_OPERATIONS)
   }),
-  read_source: z.object({ definitionId: z.string(), startLine: z.number().int().min(1).optional(), endLine: z.number().int().optional() }),
+  read_source: READ_SOURCE_ARGS,
   apply_source_patch: z.object({
     definitionId: z.string(),
     expectedRevision: z.number().int().describe('The revision read_source returned. On a mismatch, read it again.'),
@@ -266,35 +245,8 @@ export const TOOL_ARGS = {
       .optional()
       .describe('With properties: renamed ones; placements keep their values.')
   }),
-  inspect_layout: z.object({
-    pageId: z.string(),
-    viewport: z.enum(['phone', 'tablet', 'desktop', 'wide']),
-    refs: z
-      .array(LAYOUT_TARGET)
-      .min(1)
-      .max(MAX_LAYOUT_TARGETS)
-      .optional()
-      .describe("Findings' refs, or elements by owner and nodeId: measure only those. Omit for the whole page."),
-    scheme: z
-      .enum(['light', 'dark'])
-      .optional()
-      .describe(
-        "A site with a dark palette: measure in its light or dark colors, which contrast depends on. Omitted, the colors the preview shows. The result's scheme names the colors measured."
-      )
-  }),
-  inspect_component: z.object({
-    definitionId: z.string().optional().describe('A component of the project.'),
-    componentId: z.string().optional().describe('Or a theme catalog component, whether or not the project has it yet.'),
-    owner: owner.optional().describe('Or, with nodeId, a placement: its own content and variant choices are the starting point.'),
-    nodeId: z.string().optional(),
-    offset: z.number().int().min(0).optional().describe('Continue a sweep: the offset a previous call returned in next.'),
-    scheme: z
-      .enum(['light', 'dark'])
-      .optional()
-      .describe(
-        "A site with a dark palette: measure in its light or dark colors, which contrast depends on. Omitted, the colors the preview shows. The result's scheme names the colors measured."
-      )
-  }),
+  inspect_layout: LAYOUT_ARGS,
+  inspect_component: INSPECT_COMPONENT_ARGS,
   validate_project: VALIDATE_ARGS,
   audit_seo: AUDIT_SEO_ARGS,
   audit_performance: AUDIT_PERFORMANCE_ARGS,

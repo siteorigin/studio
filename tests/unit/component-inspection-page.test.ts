@@ -12,8 +12,8 @@ type Listener = (method: string, params: Record<string, unknown>, sessionId?: st
 
 const WORLD = 41;
 
-/** A window's DevTools session whose page loads at once. `hold`: commands it never answers. */
-function fakePage(hold: (method: string) => boolean = () => false) {
+/** A window's DevTools session. Set loaded to false to emit the load by hand. `hold`: commands it never answers. */
+function fakePage(hold: (method: string) => boolean = () => false, loaded = true) {
   const listeners = new Set<Listener>();
   const sent: Array<{ method: string; params?: Record<string, unknown>; sessionId?: string }> = [];
   const emit: Listener = (method, params, sessionId) => listeners.forEach((l) => l(method, params, sessionId));
@@ -22,7 +22,7 @@ function fakePage(hold: (method: string) => boolean = () => false) {
       sent.push({ method, params, sessionId });
       if (hold(method)) return new Promise(() => undefined);
       if (method === 'Page.navigate') {
-        queueMicrotask(() => emit('Page.loadEventFired', {}));
+        if (loaded) queueMicrotask(() => emit('Page.loadEventFired', {}));
         return { frameId: 'F1', loaderId: 'L1' };
       }
       if (method === 'Page.createIsolatedWorld') return { executionContextId: WORLD };
@@ -35,6 +35,21 @@ function fakePage(hold: (method: string) => boolean = () => false) {
     emit('Runtime.bindingCalled', { name: '__siteoriginComponentMeasured', executionContextId: context, payload }, sessionId);
   const evaluated = () => sent.filter((c) => c.method === 'Runtime.evaluate').map((c) => String(c.params?.expression));
   return { page, sent, emit, relay, evaluated, listeners };
+}
+
+/** Return a release function for a media command still in flight. */
+function holdMedia(page: CdpPage, child?: string) {
+  const send = page.send;
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  page.send = async (method, params, session) => {
+    const result = await send(method, params, session);
+    if (method === 'Emulation.setEmulatedMedia' && session === child) await held;
+    return result;
+  };
+  return release;
 }
 
 const opts = (extra: Partial<ComponentSurfaceOptions> = {}): ComponentSurfaceOptions => ({
@@ -56,12 +71,15 @@ describe('the frame of a component inspection', () => {
       'Page.enable',
       'Runtime.enable',
       'Page.navigate',
+      'Emulation.setDeviceMetricsOverride',
       'Runtime.addBinding',
       'Page.createIsolatedWorld',
       'Runtime.evaluate'
     ]);
     expect(f.sent[2].params).toEqual({ url: 'app://editor/measure.html' });
+    expect(f.sent[3].params).toEqual({ width: 0, height: 0, deviceScaleFactor: 1, mobile: false });
     const made = f.evaluated()[0];
+    expect(made).toContain('frame.style.zoom = (1 + 2 ** -23) / scale;');
     expect(made).toContain('frame.name = "so-measure-a"');
     expect(made).toContain("frame.setAttribute('sandbox', 'allow-scripts allow-same-origin')");
     expect(made).toContain('"width":"390px"');
@@ -79,6 +97,29 @@ describe('the frame of a component inspection', () => {
     ]);
     // Every command in the world it made, which alone can reach the frame.
     expect(f.sent.filter((c) => c.method === 'Runtime.evaluate').every((c) => c.params?.contextId === WORLD)).toBe(true);
+  });
+
+  it('waits for the measurement host to load before configuring its palette', async () => {
+    const f = fakePage(undefined, false);
+    const controller = new AbortController();
+    const opening = openComponentSurface(f.page, opts({ scheme: 'dark', reduceMotion: true }), controller.signal);
+    await vi.waitFor(() => expect(f.sent.some((c) => c.method === 'Page.navigate')).toBe(true));
+    const before = f.sent.map((c) => c.method);
+    // A child load is no evidence that the new top-level renderer is ready.
+    f.emit('Page.loadEventFired', {}, 'S2');
+    await Promise.resolve();
+    const child = f.sent.map((c) => c.method);
+    f.emit('Page.loadEventFired', {});
+    await opening;
+    controller.abort();
+    expect(before).toEqual(['Page.enable', 'Runtime.enable', 'Page.navigate']);
+    expect(child).toEqual(before);
+    expect(f.sent.slice(before.length, before.length + 4).map((c) => c.method)).toEqual([
+      'Emulation.setDeviceMetricsOverride',
+      'Emulation.setEmulatedMedia',
+      'Target.setAutoAttach',
+      'Runtime.addBinding'
+    ]);
   });
 
   it('tells the window’s page, and every frame of another process, the palette and reduced motion before they run', async () => {
@@ -100,6 +141,45 @@ describe('the frame of a component inspection', () => {
     ]);
     // In the made frame's style too.
     expect(f.evaluated()[0]).toContain('"colorScheme":"dark"');
+  });
+
+  it('releases a slow subframe once at the deadline and leaves a closed preview alone', async () => {
+    vi.useFakeTimers();
+    for (const cancelled of [false, true]) {
+      const f = fakePage();
+      const controller = new AbortController();
+      const release = holdMedia(f.page, 'child');
+      await openComponentSurface(f.page, opts({ scheme: 'dark' }), controller.signal);
+      f.emit('Target.attachedToTarget', { sessionId: 'child', targetInfo: { type: 'iframe' } });
+      const resumes = () => f.sent.filter((c) => c.sessionId === 'child' && c.method === 'Runtime.runIfWaitingForDebugger');
+      await vi.advanceTimersByTimeAsync(1999);
+      expect(resumes()).toHaveLength(0);
+      if (cancelled) controller.abort();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(resumes()).toHaveLength(cancelled ? 0 : 1);
+      release();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(resumes()).toHaveLength(cancelled ? 0 : 1);
+      controller.abort();
+      expect(vi.getTimerCount()).toBe(0);
+    }
+  });
+
+  it('stops setting up the component if the host responds after the deadline', async () => {
+    vi.useFakeTimers();
+    const f = fakePage();
+    const release = holdMedia(f.page);
+    const failed = expect(openComponentSurface(f.page, opts({ scheme: 'dark' }), new AbortController().signal)).rejects.toThrow(
+      'its window took too long to open'
+    );
+    await vi.advanceTimersByTimeAsync(SURFACE_MS + 1);
+    await failed;
+    const count = f.sent.length;
+    expect(f.sent.at(-1)?.method).toBe('Emulation.setEmulatedMedia');
+    release();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(f.sent).toHaveLength(count);
+    expect(f.listeners.size).toBe(0);
   });
 
   it('passes on only what the frame said through its world, with the origin it said it from', async () => {

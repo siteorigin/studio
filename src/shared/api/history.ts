@@ -60,6 +60,8 @@ export interface HistoryInfo {
     kept?: string[];
     /** The live-session guest who made this step, by the name the host let them in under (#765). */
     guestName?: string;
+    /** Display name of a connected agent. Never used to authorize changes. */
+    agentName?: string;
     /** The View as preview this step was made in (#5206): while it is on, only its own steps are undone or redone. */
     preview?: string;
     /** On an AI run's step, how many components it changed in place: each pictured before and after it (#3477). */
@@ -339,6 +341,19 @@ export interface VersionItemTarget {
   designOwner?: string | null;
 }
 
+/** What a step in History is held to: the History it was chosen from. */
+export interface HistoryStepExpectation {
+  revision?: number;
+  /** How many changes the step takes. */
+  count?: number;
+  /** RestoreReviewed.agent. */
+  agent?: RestoreReviewed['agent'];
+  /** For work from outside this connection or a change to project files.
+   * Check without moving first, then
+   * recheck the approved range and back up the site before Undo. */
+  agentReview?: 'check' | 'approved';
+}
+
 /** What a saved version's review saw, which a restore of the whole version holds to. */
 export interface RestoreReviewed {
   files: string[];
@@ -349,6 +364,8 @@ export interface RestoreReviewed {
    * none), as Restore was pressed (#5438): another taking the site since, even with the same documents, is `stale`.
    */
   designOwner?: string | null;
+  /** Connected agents respect locks and author-only decisions in both modes. */
+  agent?: 'editor' | 'developer';
 }
 
 export interface RestoreVersionItemResult {

@@ -106,7 +106,8 @@ export default {
   'general.languageSystem': '系統預設',
   'general.languageFailed': '無法儲存語言，因此 SiteOrigin Studio 仍使用原來的語言。請再試一次。',
   'general.developerMode': '開發人員模式',
-  'general.developerModeHint': '顯示程式碼元件和原始碼檢視，適合熟悉編輯 Svelte 的人。程式碼在儲存前會經過檢查。',
+  'general.developerModeHint':
+    '顯示程式碼元件和原始碼檢視，供熟悉 Svelte 的使用者編輯。已連線的代理程式也能編輯元件。代理程式變更程式碼檔案或執行專案測試前，Studio 會先詢問你。',
   'general.codeEditor': '程式碼編輯器',
   'general.codeEditorHintApp': '程式碼工作區會在 {app} 中開啟檔案和專案資料夾。',
   'general.codeEditorHintSystem':
@@ -116,6 +117,26 @@ export default {
   'general.codeEditorChoose': '選擇…',
   'general.codeEditorUseSystem': '使用系統預設',
   'general.codeEditorFailed': '無法選擇程式碼編輯器。請再試一次。',
+  'general.groupAgents': 'AI 代理程式',
+  'general.agentAccess': '允許這部電腦上的 AI 代理程式連線',
+  'general.agentAccessHint':
+    '請只連線至信任的代理程式。代理程式可以開啟受信任的專案，直接編輯專案，並將內容傳送給服務提供者。發布前 Studio 會先詢問你。網站編輯可以復原，檔案、客戶備註或元件庫的變更則無法復原。關閉此選項會中斷所有代理程式的連線。',
+  'general.agentNone': '沒有代理程式連線。',
+  'general.agentConnected': '已連線：{names}。',
+  'general.agentSetup': '選擇代理程式',
+  'general.agentSetupName': '代理程式連線設定',
+  'general.agentOff': '請先在應用程式設定開啟 AI 功能，才能允許連線。',
+  'general.aiFeatures': 'AI 功能',
+  'general.aiFeaturesHint':
+    '關閉後，Studio 會停止助理、中斷外部代理程式的連線，並停止向 AI 服務提供者傳送要求。金鑰和模型會保留。之後需要重新允許代理程式連線。',
+  'general.agentClaude': '在專案資料夾開啟終端機並執行這個指令，然後重新啟動 Claude Code。',
+  'general.agentPowerShell': '在專案資料夾使用 PowerShell 7.3 或更新版本執行這個指令，然後重新啟動 Claude Code。',
+  'general.agentCodex': '在 Codex 的 config.toml 檔案末端加入這些表格，然後重新啟動 Codex。若已有 siteorigin-studio 表格，請予以取代。',
+  'general.agentJson': '若用戶端使用 mcpServers，請將這段 JSON 複製到新的設定檔，或將 siteorigin-studio 項目加入現有清單。',
+  'general.agentOffUnsaved': 'Studio 無法儲存這項變更。重新啟動 Studio 後，代理程式可能會重新連線。請在結束前再試一次。',
+  'general.agentUnsaved': 'Studio 無法儲存代理程式存取設定。請檢查開關後再試一次。',
+  'general.agentRetry': '再試一次',
+  'general.agentFailed': 'SiteOrigin Studio 無法為代理程式開啟連線。請關閉此選項後再重新開啟。',
   'general.gitSnapshots': 'Git 快照',
   'general.gitSnapshotsHint':
     '儲存的版本也會使用 SiteOrigin Studio 內建的 Git，在專案內的 Git 儲存庫中保留整個網站的快照。還原其中一個快照會找回它的頁面、設定和媒體。',

@@ -704,3 +704,31 @@ describe('the site’s authors (#4332)', () => {
     expect(author(names(createStarterState('business', 'Quill Harbour', false), false))).toEqual([]);
   });
 });
+
+it('honours each emphasis boundary and each occurrence in an assistant replacement', async () => {
+  const { state } = project();
+  const page = state.pages[state.site.homePageId];
+  const spans = (a: string, b: string) => [{ text: a, strong: true }, { text: ' ' + b + ' or ' + a + ' ' }, { text: b, em: true }];
+  page.nodes.n_members = { id: 'n_members', kind: 'text', rich: true, tag: 'p', text: [{ type: 'p', spans: spans('Blue', 'Moon') }] };
+  page.rootIds.push('n_members');
+  const { session, host, applied } = await hostFor(state);
+  const before = structuredClone(session.state);
+  const replace = (replacement: string) => call(host, 'replace_site_text', { query: 'Blue Moon', replacement });
+  const blocked = await replace('Membership');
+  expect(blocked.ok).toBe(false);
+  expect(JSON.stringify(blocked)).toMatch(/formatting/);
+  expect(applied).toHaveLength(0);
+  const swapped = await replace('Moon Blue');
+  expect(swapped.ok).toBe(false);
+  expect(JSON.stringify(swapped)).toMatch(/formatting/);
+  expect(applied).toHaveLength(0);
+  const done = await replace('Yellow Star');
+  expect(done).toMatchObject({ ok: true, replaced: 2, fieldsChanged: 1 });
+  const expected = structuredClone(before);
+  const node = expected.pages[page.id].nodes.n_members;
+  if (node.kind !== 'text') throw new Error('Expected paragraph');
+  node.text = [{ type: 'p', spans: spans('Yellow', 'Star') }];
+  expect(session.state).toEqual(expected);
+  await session.undo();
+  expect(session.state).toEqual(before);
+});

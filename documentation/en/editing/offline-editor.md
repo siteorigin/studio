@@ -20,6 +20,8 @@ aliases:
 
 **Studio One** is SiteOrigin's own AI for editing your projects. It runs on your computer, so it works without a connection and what you write stays there unless you agree to send a question online. It's free, with no account or key. It comes in three sizes, Small, Standard and Large, each fine-tuned from a Qwen3.5 model for editing websites. Try it on a heading, a paragraph or a button.
 
+You can also [connect your own AI agent](help:editing.ai-agents) to inspect the site and ask Studio One for help with individual tasks.
+
 Studio One edits projects. It doesn't run Welcome's **Ask AI** column, which uses your own API key or a [local model server](help:ai.local-models).
 
 ## Download a local model and start a new chat {#download}

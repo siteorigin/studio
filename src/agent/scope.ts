@@ -33,6 +33,8 @@ import {
 } from '@engine/tree';
 import { dependentsOf } from '@engine/definitions';
 import { anchorFollowers, named, type AnchorFollowers } from '@engine/anchor-links';
+import { selectedListText } from '@shared/list-text';
+import { groupedChoices, namedItemEdits, type ItemChoice } from './item-choice';
 import { treeFor } from '@shared/model';
 import { normalizeRoute } from '@shared/routes';
 import { maskMentions } from '@shared/chat-mentions';
@@ -71,6 +73,10 @@ export interface PartAuthority {
 export interface CodePartTexts {
   sourceHash: string;
   paths: string[];
+  /** The item whose one text field was hit on the canvas, verified against the part’s source. */
+  pickedItem?: string;
+  /** A second verified item field, tied to the complete values the author requested. */
+  pairedEdit?: { prop: string; fields: Record<string, string> };
   imageAlts?: string[];
   /** Properties whose presence also decides what shows outside the part: a change may not empty or fill them. */
   keep?: string[];
@@ -78,6 +84,53 @@ export interface CodePartTexts {
   perItem?: string[];
   /** The other parts its code shows only inside it (#2739): their styles stay inside the part. */
   parts?: string[];
+}
+
+type ReadParts = (
+  source: string
+) => Promise<Record<string, Omit<CodePartTexts, 'sourceHash' | 'pickedItem' | 'pairedEdit'> & { itemMarkers?: string[] }> | null>;
+
+/** Verify the marker against the component's source before granting
+ * access to a field. A DOM attribute alone is insufficient. */
+export async function pickedItemText(
+  state: ProjectState,
+  ref: ElementRef | null | undefined,
+  bind: string,
+  read: ReadParts,
+  request?: string
+) {
+  const hit = selectedListText(state, ref, bind);
+  if (!hit) return;
+  const { source, partId, prop, field, itemId, text } = hit;
+  const all = await read(source).catch(() => null);
+  const part = all && Object.hasOwn(all, partId) ? all[partId] : null;
+  const path = prop + '.' + field;
+  if (!part?.itemMarkers?.includes(path) && !(part?.perItem?.includes(prop) && part.paths.includes(path))) return;
+  const texts: CodePartTexts = { sourceHash: sourceHash(source), paths: [path], pickedItem: itemId };
+  const list = hit.def.properties[prop];
+  const fields = request && list?.type === 'list' ? namedItemEdits(list, field, request) : undefined;
+  if (fields && part.perItem?.includes(prop)) {
+    const paths = Object.keys(fields).map((key) => prop + '.' + key);
+    if (paths.every((key) => part.paths.includes(key) && part.itemMarkers?.includes(key))) {
+      texts.paths = paths;
+      texts.pairedEdit = { prop, fields };
+    }
+  }
+  return { prop, field, itemId, text, texts };
+}
+
+/** Resolve a code part from the component's source, never from field names supplied by an agent. */
+export async function readCodePart(source: string, partId: string, read: ReadParts): Promise<CodePartTexts> {
+  const all = await read(source).catch(() => null);
+  const part = all && Object.hasOwn(all, partId) ? all[partId] : null;
+  return {
+    sourceHash: sourceHash(source),
+    paths: part?.paths ?? [],
+    imageAlts: part?.imageAlts ?? [],
+    keep: part?.keep ?? [],
+    perItem: part?.perItem ?? [],
+    parts: part?.parts ?? []
+  };
 }
 
 /** Whether SiteOrigin Studio's `has()` says a value is there (runtime util.js): text with more than spaces, a non-empty list, a set link or picture. */
@@ -296,6 +349,7 @@ export function codePartReach(
 ): PartReach {
   if (!texts || !part.partId || def.kind !== 'code' || typeof def.source !== 'string' || sourceHash(def.source) !== texts.sourceHash)
     return NOTHING;
+  if (texts.pickedItem && part.itemId !== texts.pickedItem) return NOTHING;
   const props = new Set<string>();
   const itemFields = new Map<string, Set<string>>();
   for (const written of texts.paths) {
@@ -525,6 +579,15 @@ function outsidePart(
         : op.value && typeof op.value === 'object' && !Array.isArray(op.value)
           ? Object.keys(op.value)
           : [];
+      const pair = part.texts?.pairedEdit;
+      if (
+        pair &&
+        (op.prop !== pair.prop ||
+          op.field !== undefined ||
+          sent.length !== Object.keys(pair.fields).length ||
+          !sent.every((f) => Object.hasOwn(pair.fields, f) && (op.value as Record<string, unknown>)[f] === pair.fields[f]))
+      )
+        return 'Update both requested fields on the selected item together, using the author’s exact words.';
       return sent.every((f) => fields.has(f)) ? null : `${op.type} changes fields of the item that the selected part does not show.`;
     }
     case 'instance.listInsert':
@@ -936,6 +999,9 @@ const PAGE_SETTINGS = new Set([
 
 /** What a page's run may also do, granted by the tool call that sends the batch: never by the model. */
 export interface AuthorityGrants {
+  /** An app question about a grouped heading. The choice is a single
+   * complete edit. Neither the selection nor any later call is widened. */
+  itemChoice?: { request: string; choice: ItemChoice };
   /** The menu links to the page that the page tool compiled, because the call asked for them (addToHeaderNav,
    *  addToFooterNav). Only these exact insertions reach the shared header and footer. */
   navigation?: EditOperation[];
@@ -1146,6 +1212,23 @@ export function authorityCheck(
   authority: Authority,
   grants: AuthorityGrants = {}
 ): string | null | ((draft: ProjectState, op: EditOperation) => string | null) {
+  if (grants.itemChoice) {
+    const { request, choice } = grants.itemChoice;
+    const offered = groupedChoices(state, authority, request);
+    if (
+      ops.length === 1 &&
+      sameOp(ops[0], choice.operation) &&
+      offered?.choices.some(
+        (c) =>
+          c.position === choice.position &&
+          c.label === choice.label &&
+          c.previous === choice.previous &&
+          sameOp(c.operation, choice.operation)
+      )
+    )
+      return null;
+    return 'The chosen item no longer matches this change. Select the item again.';
+  }
   if (authority.kind === 'site') return null;
   // The author's own private notes and to-do list are no part of the website, so no scope limits them (#2272).
   if (privateGrantCovers(ops, grants)) return null;
@@ -1596,14 +1679,32 @@ const PART_OF_PAGE =
 
 /** What follows “page” when it is the thing made: nothing, or words saying what it is for. “Add a page banner” makes a banner. */
 const WHOLE_PAGE =
-  /^\s*(?:$|[,:"“”'’()]|(?:for|with|about|called|named|titled|to|that|where|which|and|in|at|on|using|like|so|please|under|inside|too|as well|\p{L}+ing)\b)/iu;
+  /^\s*(?:$|[,:"“”'’()]|(?:for|with|without|about|called|named|titled|headed|to|that|where|which|and|but|in|at|on|using|like|so|please|under|inside|too|as well|\p{L}+ing)\b)/iu;
 
-/** Whether a request asks for a page that is not there yet: “Create a Visit page with opening hours”, “add a new page”. */
-export function asksForNewPage(text: string): boolean {
+export interface NewPageRequest {
+  route?: string;
+  menu?: 'header' | 'footer';
+}
+
+// Show a menu field for an explicit link to this new page. Keep a mention of
+// the menu, a negative instruction or a choice for later out of the shortcut.
+function newPageMenu(tail: string): NewPageRequest['menu'] {
+  if (/\b(?:never|not|without|don['’]t|unless|if|later|instead)\b/iu.test(tail)) return;
+  const match =
+    /(?:\b(?:and|then)|[,.;!])\s+(?:(?:also|please)\s+)?(?:link (?:to )?(?:it|the new page) (?:from|in|on)|(?:add|include|put) (?:it|the new page) (?:to|in)) (?:the |our )?(header|footer)(?: (?:menu|navigation|nav))?[.!]?\s*$/iu.exec(
+      tail
+    );
+  const name = match?.[1].toLowerCase();
+  return name === 'header' || name === 'footer' ? name : undefined;
+}
+
+/** A request for a page that is not there yet. Bind an address only when it follows the page being made. */
+export function requestedNewPage(text: string): NewPageRequest | undefined {
   // Each instruction on its own: “Add a hero and keep the rest of the page unchanged” makes no page.
   const clauses = text.split(
     /[.;!?\n]|(?:,\s*(?:and\s+|then\s+)?|\b(?:and|then|but)\s+)(?=(?:(?:then|also|please)\s+)?(?:create|add|make|build|set|start|draft|keep|leave|change|move|remove|delete|update|put|link|write|use|do|don['’]t|hide|show|edit|fix|rename)\b)/iu
   );
+  let result: NewPageRequest | undefined;
   for (const clause of clauses)
     for (const m of clause.matchAll(
       /(?<!\b(?:not|never|don['’]t|without)\s+(?:\w+\s+)?)\b(?:create|add|make|build|set\s+up|start|draft)\s+(?:me\s+|us\s+)?(?:an?|another|one)\b([^.;!?\n]{0,60}?)(?<![-\w])page(?![-\w])/giu
@@ -1613,9 +1714,17 @@ export function asksForNewPage(text: string): boolean {
         !/\b(?:the|this|that|its|our|my)\s+$|\b(?:of|with)\s+(?:the|this|our|my)\b/iu.test(m[1]) &&
         WHOLE_PAGE.test(clause.slice(m.index + m[0].length)) &&
         !PART_OF_PAGE.test(clause.slice(m.index + m[0].length))
-      )
-        return true;
-  return false;
+      ) {
+        // A second page in the brief needs a separate address. Look at the
+        // uncut text so a query or a file extension cannot become a slug.
+        if (result) return {};
+        const tail = text.slice(text.indexOf(clause) + m.index + m[0].length);
+        const address = /^\s+(?:at|for)\s+(\/(?!\/)[\p{L}\p{M}\p{N}_%/-]*)(?=$|\s|[,;!)]|\.(?:\s|$))/iu.exec(tail);
+        result = address ? { route: normalizeRoute(address[1]) } : {};
+        const menu = newPageMenu(tail);
+        if (menu) result.menu = menu;
+      }
+  return result;
 }
 
 /**

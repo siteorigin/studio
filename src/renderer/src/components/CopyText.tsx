@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Check, Copy } from 'lucide-react';
+import { useI18n } from '../lib/i18n';
 import { Tooltip } from './Tooltip';
 
 /**
@@ -18,6 +19,7 @@ export function CopyText({
   className?: string;
   compact?: boolean;
 }) {
+  const { t } = useI18n('app');
   const [copied, setCopied] = useState<boolean | 'failed'>(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   /** Counts each copy and each new text: a copy's outcome is said only while it is the latest, and the text unchanged. */
@@ -43,18 +45,19 @@ export function CopyText({
       if (timer.current) clearTimeout(timer.current);
       timer.current = setTimeout(() => setCopied(false), ms);
     };
-    void navigator.clipboard?.writeText(text).then(
+    if (!navigator.clipboard) return said('failed', 4000);
+    void navigator.clipboard.writeText(text).then(
       () => said(true, 2400),
       () => said('failed', 4000)
     );
   };
-  const words = copied === true ? 'Copied' : copied ? 'Couldn’t copy' : 'Copy';
+  const words = copied === true ? t('copy.done') : copied ? t('copy.failed') : t('copy.action');
   const button = (
     <button
       type="button"
       className={`btn btn-sm btn-ghost copy-text${compact ? ' compact' : ''}${className ? ` ${className}` : ''}`}
       onClick={copy}
-      aria-label={`Copy ${what}`}
+      aria-label={t('copy.label', { what })}
     >
       {copied === true ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
       {!compact && words}
@@ -64,7 +67,7 @@ export function CopyText({
     <>
       {compact ? <Tooltip label={words}>{button}</Tooltip> : button}
       <span className="sr-only" role="status">
-        {copied === true ? `${what} copied.` : copied ? `${what} couldn’t be copied.` : ''}
+        {copied === true ? t('copy.success', { what }) : copied ? t('copy.problem', { what }) : ''}
       </span>
     </>
   );

@@ -29,7 +29,7 @@ export type BuilderNotesApi = {
   /** Mark a note done, or open it again. */
   resolve(opening: string, id: string, resolved: boolean): Promise<LiveNoteResult>;
   /** Change the text of a note the host wrote (#4036); a guest's note is refused. */
-  edit(opening: string, id: string, text: string): Promise<LiveNoteResult>;
+  edit(opening: string, id: string, text: string, previous?: string): Promise<LiveNoteResult>;
   /** Delete a note; `onlyResolved`, only while it is still resolved as the delete is made (Clear resolved, #4033). */
   delete(opening: string, id: string, onlyResolved?: boolean): Promise<LiveNoteResult>;
 };

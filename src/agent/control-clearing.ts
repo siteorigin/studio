@@ -10,6 +10,7 @@ import type { PartVariable, ProjectState } from '@shared/types';
 import { controlLoss, lossWords } from '@engine/layout-controls';
 import { partVariable, variableKey } from '@shared/part-variables';
 import { walkOperations } from '@pipeline/apply';
+import type { ControlCleared } from './tool-confirmation';
 import type { ToolHost, ToolOutcome } from './tools';
 import { toolError } from './result';
 
@@ -32,6 +33,7 @@ export async function confirmControlClearing(
   if (!ops.some(clears) || expectedRevision !== host.revision() || host.outsideReach?.(ops)) return null;
   const names: string[] = [];
   const lines: string[] = [];
+  const controls: ControlCleared[] = [];
   let refusedAnyway = false;
   let reached = 0;
   // Each is weighed against the project as the operations before it in the batch leave it.
@@ -47,6 +49,13 @@ export async function confirmControlClearing(
     const part = Object.keys(def.parts).find((p) => partVariable(def, p, variableKey(o.variable)));
     const name = `“${(part && partVariable(def, part, variableKey(o.variable))?.label) || o.variable}”`;
     names.push(name);
+    controls.push({
+      name,
+      component: def.name,
+      places: loss.places,
+      placements: loss.placements,
+      ...(next ? { range: { min: next.min, max: next.max } } : {})
+    });
     lines.push(
       next
         ? `${name} in “${def.name}” would take ${next.min} to ${next.max}. It is set ${lossWords(loss)} to a value it would no longer take, which goes back to its starting value.`
@@ -62,7 +71,9 @@ export async function confirmControlClearing(
   const question = `Clear what placements set for ${names.join(' and ')}?`;
   const detail = lines.join('\n\n');
   const offered = [CONTROL_VALUES_KEEP, CONTROL_VALUES_CLEAR];
-  const answer = await (host.confirm ? host.confirm(question, offered, detail) : host.ask(`${question}\n${detail}`, offered));
+  const answer = await (host.confirm
+    ? host.confirm(question, offered, detail, { kind: 'clearControls', controls })
+    : host.ask(`${question}\n${detail}`, offered));
   if (host.signal?.aborted) return toolError('CANCELLED', 'Canceled', { recoverable: false });
   if (answer === CONTROL_VALUES_CLEAR) return null;
   return toolError(

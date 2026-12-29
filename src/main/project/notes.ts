@@ -84,13 +84,14 @@ export class NotesStore {
    * text is held to what a new note's is; a guest's note is never rewritten, nor is a change that would take the notes
    * past MAX_NOTES_BYTES. An unchanged text writes nothing.
    */
-  edit(id: string, text: unknown, authorize?: NotesAuthorize): Promise<NotesChange> {
+  edit(id: string, text: unknown, authorize?: NotesAuthorize, previous?: string): Promise<NotesChange> {
     const kept = normalizeNoteText(text);
     if (!kept) return Promise.resolve({ ok: false, message: noteTextRefusal(text) });
     return this.change((notes) => {
       const note = notes.find((n) => n.id === id);
       if (!note) return GONE;
       if (note.authorRole !== 'host') return 'A note a guest wrote can’t be edited.';
+      if (previous !== undefined && note.text !== previous) return 'The note has changed since you read it. Read it again before editing.';
       if (note.text === kept) return notes;
       const next = notes.map((n) => (n === note ? { ...n, text: kept } : n));
       // Held to the cap, or to where the list already is when reopening notes has taken it a byte a note past it, so a

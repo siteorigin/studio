@@ -3743,6 +3743,14 @@ export function wideOnlyStyle(prop: string, value: unknown, wideColumns = false)
   return prop === 'columns' && n > 1;
 }
 
+/** Whether the element's own value for All sizes reaches this size in the generated CSS. */
+export function allSizesReach(prop: string, value: unknown, scope: ResponsiveScope, wideColumns?: boolean): boolean {
+  // A value kept off phones is written for tablet and up only.
+  return (
+    value !== undefined && (scope === 'base' || !wideOnlyStyle(prop, value, wideColumns) || screenBucketAppliesAt('tabletAndUp', scope))
+  );
+}
+
 /** Whether a source of styles sets column sizes for All sizes that the stylesheet writes (see `withColumnSizes`). */
 export function columnSizesForAllSizes(styles: ResponsiveStyles | undefined): boolean {
   const template = styles?.base?.gridTemplate;

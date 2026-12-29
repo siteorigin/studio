@@ -229,6 +229,12 @@ describe('queued follow-up messages (#1998, #4540)', () => {
     );
     // Another card of the same repeated list, or another part of the same element, is another target.
     const card = { ...running, selection: { ...heading, itemPath: ['i1'] } };
+    const selected = { ...running, selectionText: 'items.price#i1' };
+    expect(steerRefusal({ ...selected }, 'edit', selected)).toBeNull();
+    expect(steerRefusal({ ...selected, selectionText: 'items.price#i2' }, 'edit', selected)).toBe(
+      'It is about something other than what the request running is about.'
+    );
+    expect(steerRefusal(running, 'edit', selected)).toBe('It is about something other than what the request running is about.');
     expect(steerRefusal(card, 'edit', running)).toBe('It is about something other than what the request running is about.');
     expect(steerRefusal({ ...running, selection: { ...heading, itemPath: ['i2'] } }, 'edit', card)).not.toBeNull();
     expect(steerRefusal({ ...running, selection: { ...heading, partId: 'title' } }, 'edit', running)).not.toBeNull();

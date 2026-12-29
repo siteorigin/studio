@@ -79,6 +79,19 @@ try {
     await apply([{ type: 'instance.setVariant', owner, nodeId, axis: 'layout', variant: layout }], `${heading} layout`);
   }
 
+  step('a client review can picture the one-column carousel before later slides enter the frame');
+  const widths = [
+    { label: 'Phone', width: 390 },
+    { label: 'Desktop', width: 1280 }
+  ];
+  const review = await win.evaluate((widths) => window.builder.project.captureReviewEdition({ routes: ['/'], widths }), widths);
+  assert.equal(review.ok, true, review.message);
+  assert.deepEqual(
+    review.edition.captures.map(({ route, width, status }) => ({ route, width, status })),
+    widths.map(({ width }) => ({ route: '/', width, status: 'captured' })),
+    JSON.stringify(review.edition.captures)
+  );
+
   // The shipped Carousel is code. The inspector's list reveal edits a managed design, so exercise that editor
   // behavior with a small scrollable list while keeping the shipped Carousel for the exported visitor checks.
   const [{ definitionId: editableDef }] = await apply(

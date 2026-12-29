@@ -3880,7 +3880,8 @@ describe('publishing a full site (#2522, #2524)', () => {
       ok: false,
       code: 'secret',
       message: '.netlify/v1/server/chunks/api.js holds one of your secrets. Take it out, then publish again.',
-      warnings: []
+      // The starter's pictures still to choose, counted as Project health counts them.
+      warnings: ['6 images have not been chosen yet and show placeholders.']
     });
     expect(JSON.stringify(r)).not.toContain(TOKEN);
     expect(leaking.host.servers).toEqual([]);

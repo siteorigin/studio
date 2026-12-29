@@ -34,12 +34,16 @@ export function replacementDraft(name: string, args: string): string | undefined
     typeof field !== 'string' ||
     !/^(?:heading|headline|title|lead|intro|subheading|supportingText|body|text|description|paragraph\d*|caption|(?:\w+\.)?alt)$/.test(
       field
-    ) ||
-    typeof text !== 'string' ||
-    text.length > 2000 ||
-    /[<>\p{Cf}\u0000-\u0008\u000b-\u001f]|https?:\/\//iu.test(text)
+    )
   )
     return;
+  return draftText(text);
+}
+
+/** Plain, copyable text may appear on a result card. A direct request to
+ * see the author's words unsaved uses the same limits as a recovered draft. */
+export function draftText(text: unknown) {
+  if (typeof text !== 'string' || text.length > 2000 || /[<>\p{Cf}\u0000-\u0008\u000b-\u001f]|https?:\/\//iu.test(text)) return;
   return text.trim() || undefined;
 }
 

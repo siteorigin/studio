@@ -64,6 +64,7 @@ import { beginTextEdit, commitEdit, committed, editedForm, noteChanged, PLACE_TE
 import { setChrome } from './chrome.js';
 import { closeLinkEditor, linkChecked } from './link-editor.js';
 import { atWidth, firstScreenShown, picturesHeld, settled } from './layout.js';
+import { MAX_STYLE_FIELDS } from '../../shared/inspect-styles.ts';
 import { inspect } from './inspect.js';
 import { surroundingsOf } from './surroundings.js';
 import { computedOf } from './computed.js';
@@ -808,6 +809,12 @@ export function installCommands() {
                 page,
                 ...(targets ? { targets } : {}),
                 ...(m.payload.markup === true && targets ? { markup: true } : {}),
+                ...(m.payload.computed === true && targets
+                  ? {
+                      computed: true,
+                      ...(Array.isArray(m.payload.styleFields) ? { styleFields: m.payload.styleFields.slice(0, MAX_STYLE_FIELDS) } : {})
+                    }
+                  : {}),
                 ...(focus ? { focus } : {})
               });
               // The device setting the page read while it was measured: on a site with a dark palette, the palette it showed

@@ -9,7 +9,8 @@ import type { EditOperation } from '@shared/ops';
 import { createStarterState } from '@catalogue/starters';
 import { applyOperations } from '@pipeline/apply';
 import { digestComponentInspection, inspectionSteps, planComponentInspection, resolveInspectTarget } from '@agent/component-inspection';
-import { cssPx, measureComponent, staticInspector, type StaticMeasurement } from '../../scripts/eval/component-diagnostics';
+import { cssPx } from '@shared/css-pixels';
+import { measureComponent, staticInspector, type StaticMeasurement } from '../../scripts/eval/component-diagnostics';
 
 type Styles = Record<string, Record<string, unknown>>;
 

@@ -86,6 +86,7 @@ const ALLOWED_EVENTS = new Set([
   'packs:changed',
   'theme-catalog:changed',
   'app:downloadProgress',
+  'agents:changed',
   'packs:installProgress',
   'preview:reduced-motion-lost'
 ]);

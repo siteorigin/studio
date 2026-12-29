@@ -57,7 +57,7 @@ import {
   type RichRoutes
 } from '@shared/richtext';
 import { sameValue } from '@shared/same';
-import { collectionRoutes, findEntry, isArchiveGrouping, isTermId } from '@shared/collections';
+import { collectionRoutes, findEntry, isArchiveGrouping, isTermId, siteEntries } from '@shared/collections';
 import { projectAuthors } from '@shared/authors';
 import { archivePages, collectionIndexRoutes, linkRoutes } from '@shared/archives';
 import { readablePath } from '@shared/routes';
@@ -134,12 +134,14 @@ export function withoutUnheldLinks(text: RichText, state: ProjectState, held: Ri
 }
 
 /**
- * The collection index, or a category's or tag's archive (#3140), at `path` (as written, or escaped as a browser copies
- * it), while the website has it: the first page of either, found in one reading of the archive pages.
+ * Resolve a site address to the stable ID a link field stores. Like the editor's picker, this includes drafts
+ * with detail pages. A data-only entry has no address. An archive link names its first page.
  */
-function archiveAt(state: ProjectState, path: string): LinkValue | undefined {
+export function collectionLinkAtPath(state: ProjectState, path: string): LinkValue | undefined {
   if (!path.startsWith('/') || path.startsWith('//')) return undefined;
   const wanted = `/${readablePath(path).replace(/^\/+|\/+$/g, '')}/`.toLowerCase();
+  const detail = siteEntries(state).find((e) => e.route.toLowerCase() === wanted);
+  if (detail) return { type: 'entry', target: detail.entry.id };
   const found = archivePages(state).find((p) => p.page === 1 && p.route.toLowerCase() === wanted);
   if (!found) return undefined;
   // An author's archive (#4339) is a link to the collection naming them.
@@ -205,6 +207,17 @@ function linkCountOf(raw: unknown, label: string): LinkCount | undefined {
   return event ? { event } : {};
 }
 
+// Validate a page or entry link's optional fields even while the agent is waiting for its destination.
+export function pageLinkOptions(
+  l: Partial<LinkValue>,
+  label: string,
+  kind: 'a page' | 'an entry' = 'a page'
+): Pick<LinkValue, 'anchor' | 'query' | 'newTab'> {
+  const anchor = l.anchor ? anchorOf(String(l.anchor).replace(/^#/, ''), label) : '';
+  const query = queryOf(l.query, kind, label);
+  return { ...(anchor ? { anchor } : {}), ...(query ? { query } : {}), ...(l.newTab ? { newTab: true } : {}) };
+}
+
 export function normalizeLink(v: unknown, state: ProjectState, label: string, scope: LinkScope = {}): LinkValue {
   if (v === null || v === undefined || v === '') return { type: 'none', target: '' };
   if (typeof v === 'string') {
@@ -250,27 +263,23 @@ export function normalizeLink(v: unknown, state: ProjectState, label: string, sc
     const page = Object.hasOwn(state.pages, path)
       ? path
       : Object.values(state.pages).find((p) => p.route === route || p.route === `/${route.replace(/^\/|\/$/g, '')}/`)?.id;
-    if (page && hash < 0 && q < 0) return { type: 'page', target: page };
-    if (page)
+    const destination: LinkValue | undefined = page ? { type: 'page', target: page } : collectionLinkAtPath(state, path);
+    if (destination && hash < 0 && q < 0) return destination;
+    if (destination?.type === 'entry' || destination?.type === 'page')
       return normalizeLink(
         {
-          type: 'page',
-          target: page,
+          ...destination,
           ...(hash < 0 ? {} : { anchor: anchorOf(v.slice(hash + 1), label) }),
           ...(q < 0 ? {} : { query: whole.slice(q) })
         },
         state,
         label
       );
-    // Or a collection's index, by its address (the list of posts at /blog/), or one of its terms' archive: neither
-    // with a query.
-    const archive = hash < 0 && q < 0 ? archiveAt(state, path) : undefined;
-    if (archive) return archive;
     // Or of the storefront, while the site is connected to a store.
     const store = hash < 0 && q < 0 && isShopifyConnection(state.site.shopify) && v.startsWith('/') ? storefrontTarget(route) : null;
     if (store) return { type: 'storefront', target: store };
     fail(
-      `${label}: "${v}" is not a page ID, route (with an optional #anchor), the address of a collection's index, entry:<entry ID>, /rss.xml (the site's RSS feed), storefront:<page> (a connected Shopify store's), https URL, mailto:, tel: or #anchor.`
+      `${label}: "${v}" is not a page ID, route (with an optional #anchor), a collection or entry address, entry:<entry ID>, /rss.xml (the site's RSS feed), storefront:<page> (a connected Shopify store's), https URL, mailto:, tel: or #anchor.`
     );
   }
   if (typeof v !== 'object') fail(`${label}: expected a link object.`);
@@ -395,22 +404,17 @@ export function normalizeLink(v: unknown, state: ProjectState, label: string, sc
     case 'entry': {
       if (!findEntry(state, target)) fail(`${label}: entry "${target.slice(0, 60)}" does not exist.`);
       // A place in its text to go to (#6187): whether its page has it is Project health's to say, as a page's section is.
-      const anchor = l.anchor ? anchorOf(String(l.anchor).replace(/^#/, ''), label) : '';
-      const query = queryOf(l.query, 'an entry', label);
-      return { type, target, ...(anchor ? { anchor } : {}), ...(query ? { query } : {}), ...(l.newTab ? { newTab: true } : {}) };
+      return { type, target, ...pageLinkOptions(l, label, 'an entry') };
     }
     default:
       fail(`${label}: unknown link type "${type}".`);
   }
   const out: LinkValue = { type, target: type === 'anchor' ? target.replace(/^#/, '') : target };
-  if (l.anchor) {
-    out.anchor = String(l.anchor).replace(/^#/, '');
-    if (!/^[A-Za-z][\w-]*$/.test(out.anchor)) fail(`${label}: "${out.anchor.slice(0, 40)}" is not a valid anchor.`);
+  if (type === 'page') Object.assign(out, pageLinkOptions(l, label));
+  else {
+    if (l.anchor) out.anchor = anchorOf(String(l.anchor).replace(/^#/, ''), label);
+    if (l.newTab) out.newTab = true;
   }
-  // A page's query goes with it as an entry's does (#6136): a listing's reference on a viewing request, say.
-  const query = type === 'page' ? queryOf(l.query, 'a page', label) : '';
-  if (query) out.query = query;
-  if (l.newTab) out.newTab = true;
   // A relationship describes another site: kept on a web address only, so a change of link type lets it go. Only the
   // three an author declares are stored, as a list; anything else (a new tab's security tokens, the site's to add, or
   // a hand edit) is read for what it can say and never refuses the edit, which may not even be about this link.

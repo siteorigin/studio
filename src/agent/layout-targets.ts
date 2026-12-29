@@ -3,27 +3,13 @@
  * back to measure just those elements and what is inside them. Each is checked against the page here, and passed on
  * to the editor as the element reference its preview frame finds (see the renderer's descOf).
  */
-import { z } from 'zod';
+import type { LayoutTarget } from './layout-args';
 import type { ElementRef, ProjectState } from '@shared/types';
 import { SHELL_PARTS, partsShown } from '@shared/page-shell';
-import { collectionIndexAt, publishedEntryAt } from '@shared/inspect-target';
+import { collectionIndexAt, previewedEntry, publishedEntryAt } from '@shared/inspect-target';
 import { hasArchiveLayout } from '@shared/archives';
 import { placementItems, repeatedPartList } from '@shared/item-styles';
 import { findParent } from '@engine/tree';
-
-/** How many elements one call measures at most. */
-export const MAX_LAYOUT_TARGETS = 10;
-
-/** A finding's ref as the model sends it back; what it adds to explain a finding (match, definition) is not needed. */
-export const LAYOUT_TARGET = z.object({
-  // The same shape as every other owner, so a grammar can share it; only a page's own, an entry's layout (on an entry's
-  // page), an index layout (on its index) or its header or footer resolves.
-  owner: z.object({ kind: z.enum(['page', 'shell', 'component', 'template', 'archive']), id: z.string() }),
-  nodeId: z.string(),
-  partId: z.string().optional(),
-  itemId: z.string().optional()
-});
-export type LayoutTarget = z.infer<typeof LAYOUT_TARGET>;
 
 const own = <T>(map: Record<string, T> | undefined, key: string): T | undefined => (map && Object.hasOwn(map, key) ? map[key] : undefined);
 
@@ -82,7 +68,7 @@ export function resolveLayoutTargets(
 ): { ok: true; targets: ElementRef[] } | { ok: false; message: string } {
   const page = own(state.pages, pageId);
   // A published collection entry's page (by its address) shows its collection's entry layout, and every shared part.
-  const entry = page ? null : publishedEntryAt(state, pageId);
+  const entry = page ? null : pageId.startsWith('en_') ? previewedEntry(state, pageId) : publishedEntryAt(state, pageId);
   // So does a collection's index (#2850), with its index layout when it has one of its own.
   const index = page || entry ? null : collectionIndexAt(state, pageId);
   const parts = entry || index ? SHELL_PARTS : partsShown(page);

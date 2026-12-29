@@ -2,15 +2,26 @@
 // An inspection the editor asks for: layout, readability, rhythm and the elements it names, in one report
 // ---------------------------------------------------------------------------
 
+import {
+  BOX_STYLES,
+  CONTAINER_STYLES,
+  ELEMENT_STYLES,
+  FLEX_STYLES,
+  GRID_STYLES,
+  MAX_COMPUTED_STYLE_LENGTH
+} from '../../shared/inspect-styles.ts';
 import { bridge } from './state.js';
 import { shownPath } from './navigation.js';
-import { descOf, findAll, rectOf, textPreview } from './dom.js';
+import { CODE_ROOT_CLASS, descOf, findAll, ownBoxOf, rectOf, textPreview } from './dom.js';
 import { imagePath, imageReport, previewState } from './layout.js';
-import { childrenOf, drawn, findingDesc, MAX_ISSUES, pickIssues, readability, stackGaps } from './readability.js';
+import { pictureOf } from './picture.js';
+import { textFlowOf } from './text-flow.js';
+import { childrenOf, drawn, parentOf, findingDesc, MAX_ISSUES, pickIssues, readability, stackGaps } from './readability.js';
 import { MAX_REPORT_CHARS, rhythm } from './rhythm.js';
 import { errors } from './reporting.js';
 import { spaceAround, spaceReader } from './space-around.js';
 import { visibleGridColumns } from './spacing.js';
+import { rowReport, targetElements } from './capture-geometry.js';
 
 /**
  * Measure the page. Images get until `deadline` to be requested again; the readability checks stop at
@@ -83,9 +94,12 @@ export async function inspect(deadline, readableBy = deadline + 1500, opts = {})
   const placeholders = [...document.querySelectorAll('.so-img--placeholder')].filter((el) => !within || within(el)).length;
   if (placeholders) issues.push({ kind: 'image-placeholder', message: `${placeholders} image placeholder(s) have no image chosen.` });
   const preview = previewState();
+  // Draft pages share the component mount. A page inspection names its tree and root IDs,
+  // so it gets the same checks as the saved route even at a temporary address.
+  const component = preview && !opts.page;
   // A page has one h1; a component shown on its own is not a page.
   const h1 = document.querySelectorAll('h1').length;
-  if (h1 !== 1 && !preview) issues.push({ kind: 'heading-structure', message: `The page has ${h1} h1 headings (expected 1).` });
+  if (h1 !== 1 && !component) issues.push({ kind: 'heading-structure', message: `The page has ${h1} h1 headings (expected 1).` });
   // An <a> without href is a placeholder (a menu link with nowhere to go yet), not a link to name.
   // A link is named by its text, aria-label, aria-labelledby, title, or a descendant image alt or labelled svg;
   // content under aria-hidden gives no name.
@@ -108,7 +122,7 @@ export async function inspect(deadline, readableBy = deadline + 1500, opts = {})
     if ((!within || within(a)) && !linkNamed(a)) issues.push({ kind: 'empty-link', ...at(a), message: 'A link has no accessible name.' });
   // The readability checks measure pages of the site: a component shown on its own has sample content in a
   // made-up page, with nothing there an edit could address, unless the AI asks for it to check the design itself.
-  const readable = preview && !opts.readability ? null : readability(vw, readableBy, within);
+  const readable = component && !opts.readability ? null : readability(vw, readableBy, within);
   // One list per kind, in the order found, so the cap keeps a finding of every kind.
   const byKind = new Map();
   for (const i of issues) {
@@ -131,7 +145,7 @@ export async function inspect(deadline, readableBy = deadline + 1500, opts = {})
   // Advice on how the sections follow one another, for a page of the site with more than one; a component shown on
   // its own has no page around it.
   // Advice about the whole page, so never for chosen elements.
-  const notes = !preview && opts.page && !found ? rhythm(vw, opts.page, readableBy + 500) : null;
+  const notes = opts.page && !found ? rhythm(vw, opts.page, readableBy + 500) : null;
   // Which top-level sections of the page's tree rendered ("page:<id>|<node>", "template:<collection id>|<node>" on a
   // collection entry's page, or "archive:<collection id>|<node>" on a collection's index), so the editor can tell a
   // stale page load.
@@ -162,12 +176,14 @@ export async function inspect(deadline, readableBy = deadline + 1500, opts = {})
     ...(notes ? { rhythm: notes } : {}),
     runtimeErrors: errors.slice(-10),
     runtimeErrorCount: errors.length,
-    ...(found ? { targets: found.map((els) => targetReport(els, opts.markup === true, spacing)) } : {}),
+    ...(found
+      ? { targets: found.map((els, i) => (Array.isArray(opts.targets[i]?.members) ? rowReport(els) : targetReport(els, opts, spacing))) }
+      : {}),
     ...(preview ? { preview } : {}),
     ...(opts.gaps ? stackReport(readableBy + 500) : {})
   };
   // Optional evidence for inspect_component only, measured after all checks.
-  if (preview?.mounted && opts.readability) {
+  if (component && preview.mounted && opts.readability) {
     const sample = componentGrids(readableBy + 500);
     if (sample.length) report.gridColumns = sample;
   }
@@ -245,6 +261,9 @@ export function* textsUnder(sources) {
 
 /** The elements a descriptor finds, or none when it cannot be looked up (a malformed part or slot name). */
 function safeFindAll(desc) {
+  // A row is an exact group. If its markers cannot be checked, fail
+  // the measurement instead of reporting a row with no matches.
+  if (Array.isArray(desc.members)) return [...targetElements(desc)];
   try {
     return findAll(desc);
   } catch {
@@ -268,6 +287,40 @@ function withoutLayouts(targets) {
   }
 }
 
+// A code placement is wrapped for the editor. Its root takes the styles, while rectOf
+// measures the whole placement. Without a marked root, only trust a single box.
+function styleTarget(el, contents) {
+  if (!contents || !Element.prototype.hasAttribute.call(el, 'data-so-code')) return el;
+  const root = ownBoxOf(el);
+  if (root === el) return null;
+  if (root.classList.contains(CODE_ROOT_CLASS)) return root;
+  for (const child of childrenOf(el)) if (child !== root && getComputedStyle(child).display !== 'none') return null;
+  return getComputedStyle(root).display === 'contents' ? null : root;
+}
+
+// A fixed selection of resolved properties. Never copy the entire declaration, image URLs or custom
+// properties. A font stack or resolved grid can be long even on an otherwise small page.
+function computedStyles(s, requested) {
+  const fields = [...ELEMENT_STYLES];
+  if (requested) fields.push(...BOX_STYLES);
+  if (/grid|flex/.test(s.display)) fields.push(...CONTAINER_STYLES);
+  if (s.display.includes('grid')) fields.push(...GRID_STYLES);
+  if (s.display.includes('flex')) fields.push(...FLEX_STYLES);
+  const result = {};
+  for (const field of fields) {
+    if (requested && !requested.includes(field)) continue;
+    const value = s[field];
+    if (typeof value !== 'string') continue;
+    result[field] = value.length > MAX_COMPUTED_STYLE_LENGTH ? value.slice(0, MAX_COMPUTED_STYLE_LENGTH - 1) + '…' : value;
+  }
+  return result;
+}
+
+// A frame under app zoom can hand back 395.49997 for a centred 395.5px
+// edge. Remove only the sub-thousandth pixel noise before rounding the
+// location or size to the whole CSS pixels the inspector reports.
+const boxPixel = (n) => Math.round(Math.round(n * 1024) / 1024);
+
 /**
  * What a narrowed inspection says about one element asked for: each place it rendered, with the box it fills (in
  * CSS pixels from the top left of the page, null when it lays out no box), the size of its content (scrollWidth and
@@ -277,7 +330,22 @@ function withoutLayouts(targets) {
  */
 const SCROLL_WIDTH = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollWidth').get;
 const SCROLL_HEIGHT = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollHeight').get;
-function targetReport(els, markup, spacing) {
+// An entrance below the fold is transparent while waiting for the reader to scroll.
+// Its box already participates in layout. Keep it distinct from both a visible box
+// and an element that the author has hidden at this width.
+function waitingForEntrance(el, style) {
+  if (
+    style.opacity !== '0' ||
+    style.animationName !== 'so-appear-wait' ||
+    !Element.prototype.matches.call(el, '[data-appear][data-appear-state="waiting"]') ||
+    !Element.prototype.checkVisibility?.call(el, { visibilityProperty: true, contentVisibilityAuto: true })
+  )
+    return false;
+  const parent = parentOf(el);
+  return !parent || drawn(parent);
+}
+
+function targetReport(els, { markup, computed, styleFields }, spacing) {
   let omittedLayouts = 0;
   const layoutOf = (el, i) => {
     if (i >= MAX_TARGET_LAYOUTS || Date.now() > spacing.deadline) {
@@ -306,19 +374,28 @@ function targetReport(els, markup, spacing) {
       const r = rectOf(el);
       const box = r
         ? {
-            x: Math.round(r.x + window.scrollX),
-            y: Math.round(r.y + window.scrollY),
-            width: Math.round(r.width),
-            height: Math.round(r.height)
+            x: boxPixel(r.x + window.scrollX),
+            y: boxPixel(r.y + window.scrollY),
+            width: boxPixel(r.width),
+            height: boxPixel(r.height)
           }
         : null;
-      const contents = getComputedStyle(el).display === 'contents';
+      const style = getComputedStyle(el);
+      const contents = style.display === 'contents';
       const visible = shows(el, r);
+      const target = computed && i < MAX_TARGET_LAYOUTS && styleTarget(el, contents);
+      const resolved = target && (target === el ? style : getComputedStyle(target));
+      const picture = target && visible && pictureOf(target, resolved);
+      const textFlow = target && visible && !picture && textFlowOf(target, spacing.deadline);
       // Through the prototype: a form's control named "scrollWidth" would hide the form's own.
       return {
         box,
         scrollWidth: contents ? (box ? box.width : 0) : SCROLL_WIDTH.call(el),
         scrollHeight: contents ? (box ? box.height : 0) : SCROLL_HEIGHT.call(el),
+        ...(!visible && box?.width && box.height && resolved && waitingForEntrance(target, resolved) ? { waitingForEntrance: true } : {}),
+        ...(resolved && styleFields?.length !== 0 ? { computed: computedStyles(resolved, styleFields) } : {}),
+        ...(picture ? { picture } : {}),
+        ...(textFlow ? { textFlow } : {}),
         // A question about the page's content takes no spacing.
         ...(markup ? { markup: tagCounts(el) } : box ? layoutOf(el, i) : {}),
         visible
