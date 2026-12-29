@@ -25,7 +25,7 @@ export const GUIDE_CATEGORIES: ReadonlyArray<{
     prefixes: ['site.']
   },
   { id: 'seo', articles: ['seo.overview'], prefixes: ['seo.', 'health.'] },
-  { id: 'ai', articles: ['ai.setup', 'ai.chat', 'editing.offline-editor', 'editing.page-folder'], prefixes: ['ai.'] },
+  { id: 'ai', articles: ['ai.setup', 'ai.chat', 'editing.offline-editor', 'editing.ai-agents', 'editing.page-folder'], prefixes: ['ai.'] },
   { id: 'deliver', articles: ['editing.publishing', 'publishing.choose-a-host'], prefixes: ['publishing.'] },
   { id: 'together', articles: ['history.versions', 'editing.sharing'], prefixes: ['history.', 'together.'] },
   { id: 'importing', articles: ['importing.wordpress'], prefixes: ['importing.'] },
