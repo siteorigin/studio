@@ -623,8 +623,7 @@ describe('links and buttons', () => {
     expect(() => validateState(s)).not.toThrow();
   });
 
-  // Release gap: placeholderImageCount counts image nodes only, so it sees none of the release's placeholder images.
-  it.fails('counts only images that render as placeholders', () => {
+  it('counts only images that render as placeholders', () => {
     // Logo strip items without a logo show a wordmark, and testimonial and team portraits are optional: none count.
     expect(placeholderImageCount(fresh())).toBe(6);
     const s = fresh();

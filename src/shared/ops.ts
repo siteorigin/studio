@@ -3379,6 +3379,7 @@ export const OPERATION_SCHEMAS = operationSchemas({
   'component.createCode': () =>
     z.object({
       type: z.literal('component.createCode'),
+      definitionId: z.string().optional().describe('Internal: lets one batch create a component and place it. Not offered to the model.'),
       name: z.string().min(1).max(60),
       description: z.string().max(300).optional(),
       source: z.string().max(MAX_COMPONENT_SOURCE),

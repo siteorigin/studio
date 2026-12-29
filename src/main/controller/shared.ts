@@ -21,6 +21,16 @@ export const READ_ONLY = 'This project is read-only.';
 /** What a publish keeps of the website it sends (#2649), taken as the project is copied. */
 export type PublishCapture = Pick<PublishRecord, 'print' | 'authored' | 'history'> & { milestone?: ExportedVersion };
 
+/** What a Git push keeps while the publication is staged, sent and recorded. */
+export interface GitPublication {
+  checked?: number;
+  held: Array<() => void>;
+  sent?: PublishCapture;
+  live?: ProjectState;
+  day?: string;
+  warnings: string[];
+}
+
 /**
  * Why a review capture or a website export was called off when the author stopped it (Controller.stopReviewCapture,
  * Controller.stopExport), not its project closing.

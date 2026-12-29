@@ -298,6 +298,7 @@ export function useDialogFocus(ref: React.RefObject<HTMLElement | null>, onClose
  * it, except with `dismissOnBackdrop={false}`: a dialog over work in progress, whose close would cancel that
  * work, ends only by its own buttons, Escape, or the close button. While `busy`, Escape does nothing, unless
  * `onBusyEscape` says what it does instead: call the work off, leaving the dialog open (a website export, #1891).
+ * `onEscape` is what Escape does, in place of closing, while something is opened over the dialog's content (#7077).
  * `closeLabel` names the close button when closing does more than close (New project's setup: "Cancel setup").
  */
 /**
@@ -317,6 +318,7 @@ export function Modal({
   describedBy,
   busy,
   onBusyEscape,
+  onEscape,
   dismissOnBackdrop = true,
   actions,
   closeLabel = 'Close',
@@ -334,6 +336,8 @@ export function Modal({
   describedBy?: string;
   busy?: boolean;
   onBusyEscape?: () => void;
+  /** What Escape does instead of closing, while the dialog shows something opened from it (one picture of a round, large): goes back. */
+  onEscape?: () => void;
   dismissOnBackdrop?: boolean;
   /** Controls in the header, before Close (the code workspace's toolbar). */ actions?: ReactNode;
   closeLabel?: string;
@@ -345,7 +349,8 @@ export function Modal({
   const close = () => !busy && onClose();
   const handoff = useContext(DialogHandoff);
   // Escape closes the dialog, whatever step it shows: a dialog that changes its content in place is still one dialog.
-  const onKeyDown = useDialogFocus(ref, () => (busy ? onBusyEscape?.() : onClose()), handoff ?? opener);
+  // Only what is opened over that content for a look (`onEscape`) is left first.
+  const onKeyDown = useDialogFocus(ref, () => (busy ? onBusyEscape?.() : (onEscape ?? onClose)()), handoff ?? opener);
   // A dialog is on screen whatever opened it: one opened from a hidden panel (lib/hideable) still reads the store as
   // it is now.
   return createPortal(

@@ -496,7 +496,7 @@ describe('the starter’s sample contact details in Project health', () => {
       ['warning', 'SAMPLE_CONTACT', 'address']
     ]);
     expect(warned[0].message).toMatch(
-      /^Sample email address: hello@example\.com came with the starter and is still on the website \(.+, and in Site settings, under Published by\)/
+      /^Sample email address: hello@example\.com came with your theme and is still on the website \(.+, and in Site settings, under Published by\)/
     );
     expect(sampleDiagnostics(groups, [SAMPLE_CONTACT.email]).map(sampleKeyOf)).toEqual(['phone', 'address']);
     expect(sampleDiagnostics(groups, [SAMPLE_CONTACT.phone, SAMPLE_CONTACT.address]).map(sampleKeyOf)).toEqual(['email']);

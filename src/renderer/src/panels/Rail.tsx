@@ -1,6 +1,8 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { Tooltip, TooltipProvider } from '../components/Tooltip';
 import { insertDragging } from '../lib/insert-drag';
+import { openInContent } from '../lib/actions';
+import { indexShown } from '../lib/index-shown';
 import { keepingPages } from '../lib/small-window-pages';
 import { entryTableTakesSidebar, railPress, railSelection, sidebarBesideTable, viewChoice } from '../lib/workspace';
 import { getState, setState, useStore } from '../store';
@@ -116,6 +118,9 @@ export function Rail({ tabs }: { tabs: readonly (typeof LEFT_TABS)[number][] }) 
                     onClick={() => {
                       const s = getState();
                       if (t.id === s.leftTab && entryTableTakesSidebar(s)) return setState(sidebarBesideTable);
+                      // Content from a collection's index is that collection's entries, never the article open last.
+                      const shown = t.id === 'posts' && s.leftTab !== 'posts' ? indexShown(s) : null;
+                      if (shown) return void openInContent(shown);
                       keepingPages(() => setState(railPress(getState(), t.id)));
                     }}
                   >

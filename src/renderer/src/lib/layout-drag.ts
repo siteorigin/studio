@@ -5,10 +5,10 @@
  */
 import { TABLET_AND_UP, responsiveScopesAt } from '@shared/responsive-scopes';
 import { parseRatioPair } from '@shared/ratio';
-import type { InstanceNode, ProjectState, ResponsiveScope, StyleValue } from '@shared/types';
+import type { ProjectState, ResponsiveScope, StyleValue } from '@shared/types';
 import { CONTAINER_SCOPES } from '@shared/types';
 import { STYLE_PROP_MAP, cascadeStyles, gridTemplateShares, styleToCss, tokenVar, type StyleLayer } from '@shared/styles';
-import { designLayers } from '@shared/variants';
+import { placementLayers } from '@shared/variants';
 import type { FrameLayout, FrameRect, FrameSides } from './payload';
 import type { ColumnGridLayout } from './column-grid';
 import { colsText, snapSplit, snapWidth } from './grid-snap';
@@ -941,16 +941,8 @@ export function targetLayers(state: ProjectState, target: SpacingTarget): StyleL
   if (!target.partId) return [{ styles: target.styles, strength: 1 }];
   const node = treeFor(state, target.owner)?.nodes[target.nodeId];
   if (node?.kind !== 'instance') return [];
-  const inst = node as InstanceNode;
-  const def = Object.hasOwn(state.components, inst.definitionId) ? state.components[inst.definitionId] : undefined;
-  if (!def) return [];
-  const part = Object.hasOwn(def.parts, target.partId) ? def.parts[target.partId] : undefined;
-  const nodeId = part?.nodeId ?? (target.partId === 'root' ? def.tree?.rootIds[0] : undefined);
-  const layers: StyleLayer[] = nodeId ? designLayers(def, nodeId, inst.variants) : [];
-  // One card's own styles beat the placement's for every card.
-  layers.push({ styles: target.itemId ? inst.overrides?.[target.partId] : target.styles, strength: 3, wideColumns: true });
-  if (target.itemId) layers.push({ styles: target.styles, strength: 4, wideColumns: true });
-  return layers;
+  const def = Object.hasOwn(state.components, node.definitionId) ? state.components[node.definitionId] : undefined;
+  return def ? placementLayers(def, node, target.partId, target.styles, target.itemId) : [];
 }
 
 /**

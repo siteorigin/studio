@@ -112,16 +112,6 @@ await shot('rest', '.modal [data-testid="export-pages"]');
 // contact details are listed in it outright.
 await openPublishChecks(modal);
 await shot('checks-open', '.modal #publish-checks-body [data-testid="export-sample-email"]', BOTH, { reveal: true });
-// One of them opened to show where it appears.
-await modal
-  .getByTestId('export-sample-email')
-  .getByRole('button', { name: /places? on/ })
-  .click();
-await shot('samples-where', '.modal [data-testid="export-sample-email"] li', LIGHT);
-await modal
-  .getByTestId('export-sample-email')
-  .getByRole('button', { name: /places? on/ })
-  .click();
 await win.locator('.modal-body').evaluate((el) => (el.scrollTop = 0));
 await modal.getByRole('radio', { name: 'ZIP file', exact: true }).click();
 await shot('format-zip', '.modal [role="radio"][aria-checked="true"]:has-text("ZIP file")', LIGHT);
@@ -300,9 +290,6 @@ await openDialog();
 await modal.getByTestId('export-unexported').waitFor();
 await shot('unexported', '.modal [data-testid="export-unexported"]', LIGHT, { reveal: true });
 
-// ---- Client review: its own dialog (#5931), captured by client-review.mjs; here, only the row that leads to it ----
-await modal.locator('.export-client-review').scrollIntoViewIfNeeded();
-await shot('client-review-row', '.modal .export-client-review', LIGHT);
 await closeDialog();
 
 // ---- Stress: many pages and drafts with long titles, and a small window ----
@@ -403,8 +390,11 @@ await pause(300);
 // ---- Every sample detail kept on purpose: the review settles to one line ----
 await openDialog();
 await openPublishChecks(modal);
-for (let left = await modal.getByRole('button', { name: 'Keep it' }).count(); left > 0; left--) {
-  await modal.getByRole('button', { name: 'Keep it' }).first().click();
+for (let left = await modal.getByRole('button', { name: /^Keep / }).count(); left > 0; left--) {
+  await modal
+    .getByRole('button', { name: /^Keep / })
+    .first()
+    .click();
   await pause(200);
 }
 await modal.getByTestId('export-samples-kept').waitFor();

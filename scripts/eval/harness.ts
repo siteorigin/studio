@@ -6,7 +6,8 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import type { AiEvent, ChatContext, ChatMessage, ProviderId } from '@shared/api';
+import type { AiEvent, ChatContext, ChatMessage, ChatQuestion, ProviderId } from '@shared/api';
+import type { ToolErrorCode } from '@shared/ops';
 import type { ElementRef, ProjectState } from '@shared/types';
 import { createStarterState } from '@catalogue/starters';
 import { validateState } from '@pipeline/validate';
@@ -16,7 +17,7 @@ import { OpenAIAdapter } from '@agent/openai';
 import { PROVIDER_MODELS } from '@agent/models';
 import { isTeacherTarget, studentModel, teacherCapabilities, TEACHER_TARGETS, type TeacherTarget } from '@agent/teacher';
 import { isLocalStudent, type LocalStudent } from '@shared/ai-students';
-import type { AgentModelAdapter, CanonicalItem, CanonicalModelRequest, ModelCapabilities, ModelEvent } from '@agent/types';
+import type { AgentModelAdapter, CanonicalModelRequest, ModelCapabilities, ModelEvent, ToolCall } from '@agent/types';
 import { ProjectSession } from '../../src/main/project/session';
 import { compileProject } from '../../src/main/compile';
 import { loadBundledPacks } from '../../src/main/packs/installed';
@@ -44,6 +45,10 @@ export interface GradeContext {
 export type ScriptTurn = (req: CanonicalModelRequest) => ModelEvent[];
 export type ReplayProfile = 'frontier' | TeacherTarget;
 
+/** Only scripted device replays can confirm these exact changes to the starter. */
+export type ScriptedReview =
+  { kind: 'link' | 'remove'; detail: string } | { kind: 'list-description'; detail: string; description: string };
+
 export interface EvalCase {
   /** Stable forever: reports are compared by this ID. Change `version` when the prompt or grading changes. */
   id: string;
@@ -59,6 +64,7 @@ export interface EvalCase {
   live?: { turns: number; growthTokensPerTurn?: number };
   /** Answers to questions the assistant asks, in order. After these it is told to use its judgement. */
   answers?: string[];
+  scriptedReviews?: ScriptedReview[];
   setup?(state: ProjectState): void;
   /**
    * The route of the page the request is sent from with "This page" chosen in the composer, so the run may change only
@@ -170,6 +176,7 @@ export interface CaseTrace {
   adapter: string;
   model: string;
   prompt: string;
+  reviews?: { question: string; answer: string }[];
   turns: Array<{ text: string; toolCalls: TraceToolCall[] }>;
   outcome: Pick<CaseResult, 'pass' | 'score' | 'status' | 'checks' | 'validationErrors' | 'compileErrors'>;
 }
@@ -225,7 +232,7 @@ export function scriptedRun(profile: string): { options: RunOptions; capabilitie
       adapterName: `scripted-${profile}`,
       model,
       provider: profile === 'frontier' ? 'openai' : profile === 'siteorigin' ? 'siteorigin' : 'local',
-      ...(isLocalStudent(profile) ? { onDevice: profile } : {}),
+      ...(isLocalStudent(profile) ? { onDevice: profile, scriptedReviews: true } : {}),
       adapter: (c, state) => new ScriptedAdapter(c.script(state, profile), capabilities)
     },
     capabilities
@@ -244,8 +251,8 @@ class RecordingAdapter implements AgentModelAdapter {
   invalidOps = 0;
   scopeViolations = 0;
   readonly trace: Array<{ text: string; toolCalls: TraceToolCall[] }> = [];
-  private seen = new Set<CanonicalItem>();
-  private byCall = new Map<string, TraceToolCall>();
+  // Repeated IDs from a provider must not overwrite an earlier call or its result.
+  private byCall = new WeakMap<ToolCall, TraceToolCall>();
 
   constructor(private inner: AgentModelAdapter) {}
 
@@ -253,24 +260,16 @@ class RecordingAdapter implements AgentModelAdapter {
     return this.inner.capabilities();
   }
 
-  private observe(items: CanonicalItem[]) {
-    for (const it of items) {
-      if (it.kind !== 'tool_result' || this.seen.has(it)) continue;
-      this.seen.add(it);
-      const entry = this.byCall.get(it.callId);
-      if (entry) {
-        entry.result = it.content;
-        entry.isError = !!it.isError;
-      }
-      if (!it.isError) continue;
-      const code = errorCode(it.content);
-      if (code === 'SCOPE_MISMATCH') this.scopeViolations++;
-      else if (code === 'INVALID_ARGUMENT' || code === 'VALIDATION_FAILED') this.invalidOps++;
-    }
+  observe(call: ToolCall, content: string, error?: ToolErrorCode) {
+    const entry = this.byCall.get(call);
+    if (!entry) return;
+    entry.result = content;
+    entry.isError = error !== undefined;
+    if (error === 'SCOPE_MISMATCH') this.scopeViolations++;
+    else if (error === 'INVALID_ARGUMENT' || error === 'VALIDATION_FAILED') this.invalidOps++;
   }
 
   async *streamTurn(req: CanonicalModelRequest, signal: AbortSignal): AsyncIterable<ModelEvent> {
-    this.observe(req.items);
     this.turns++;
     for await (const ev of this.inner.streamTurn(req, signal)) {
       if (ev.type === 'done') {
@@ -292,21 +291,11 @@ class RecordingAdapter implements AgentModelAdapter {
           this.outputTokens += estimateTokens(ev.text) + ev.toolCalls.reduce((n, c) => n + estimateTokens(c.arguments), 0);
         }
         const calls = ev.toolCalls.map((c) => ({ name: c.name, arguments: c.arguments }));
-        ev.toolCalls.forEach((c, i) => this.byCall.set(c.id, calls[i]));
+        ev.toolCalls.forEach((c, i) => this.byCall.set(c, calls[i]));
         this.trace.push({ text: ev.text, toolCalls: calls });
       }
       yield ev;
     }
-  }
-}
-
-/** The error code of a failed tool result. */
-function errorCode(content: string): string | null {
-  try {
-    const v = JSON.parse(content) as { ok?: boolean; error?: { code?: string } };
-    return v.ok === false ? (v.error?.code ?? null) : null;
-  } catch {
-    return null;
   }
 }
 
@@ -321,14 +310,33 @@ export interface RunOptions {
   provider?: ProviderId;
   /** Pin the run to SiteOrigin Studio's own weights, including the editor's recipient and tool checks. */
   onDevice?: LocalStudent;
+  /** Reproduce only the case's fixed author decisions. Live adapters leave this off. */
+  scriptedReviews?: boolean;
   /** Builds the adapter for one case. The fake adapter uses the case's script. */
   adapter(c: EvalCase, state: () => ProjectState): AgentModelAdapter;
   /** A run that takes longer than this is stopped and graded as it stands. */
   timeoutMs?: number;
-  onCase?(result: CaseResult): void;
+  onCase?(result: CaseResult, trace: CaseTrace): void;
 }
 
 const errorsOf = (list: Array<{ severity: string; message: string }>) => list.filter((d) => d.severity === 'error').map((d) => d.message);
+
+/** A generic text answer declines the editor's review. Recognise only these dialogs,
+ * in order, with the same full change list that the scripted author agreed to. */
+export function answerReview(q: ChatQuestion, expected?: ScriptedReview): string | undefined {
+  if (!q.own || q.widen || q.formRouting || q.proposedCopy || !q.detail || q.choices.length !== 2) return;
+  const [keep, allow] = q.choices;
+  const approved = (kind: ScriptedReview['kind']) => (expected?.kind === kind && expected.detail === q.detail ? allow : keep);
+  if (
+    q.text === 'To include a description, reply with its exact words in quotes. Choose Apply changes for the title alone.' &&
+    keep === 'Keep the original' &&
+    allow === 'Apply changes'
+  )
+    return expected?.kind === 'list-description' && expected.detail === q.detail ? '“' + expected.description + '”' : keep;
+  if (q.text === 'Change where this link goes?' && keep === 'Keep the link' && allow === 'Change the link') return approved('link');
+  if (q.text === 'Remove this content from the site?' && keep === 'Keep the content' && allow === 'Remove content')
+    return approved('remove');
+}
 
 export async function runCase(c: EvalCase, opts: RunOptions): Promise<{ result: CaseResult; trace: CaseTrace }> {
   const dir = mkdtempSync(join(tmpdir(), 'so-eval-'));
@@ -340,11 +348,13 @@ export async function runCase(c: EvalCase, opts: RunOptions): Promise<{ result: 
     const baselineValidate = new Set(errorsOf(validateState(before)));
     const recorder = new RecordingAdapter(opts.adapter(c, () => session.state));
     const answers = [...(c.answers ?? [])];
+    const reviews: NonNullable<CaseTrace['reviews']> = [];
     let last: ChatMessage | undefined;
     let asked: string | null = null;
     let busy = false;
     const orch: Orchestrator = new Orchestrator({
       session: () => session,
+      onToolResult: (call, content, error) => recorder.observe(call, content, error),
       adapter: async () => ({ adapter: recorder, model: opts.model, provider: opts.provider ?? 'openai', onDevice: opts.onDevice }),
       emit: (e: AiEvent) => {
         if (e.kind !== 'message' || !e.message) return;
@@ -354,7 +364,10 @@ export async function runCase(c: EvalCase, opts: RunOptions): Promise<{ result: 
           const id = q.id;
           asked = id;
           queueMicrotask(() => {
-            orch.answer(e.runId, id, answers.shift() ?? 'Use your best judgement.');
+            const choice = opts.onDevice && opts.scriptedReviews ? answerReview(q, c.scriptedReviews?.[reviews.length]) : undefined;
+            const answer = choice ?? answers.shift() ?? 'Use your best judgement.';
+            if (q.own) reviews.push({ question: q.text, answer });
+            orch.answer(e.runId, id, answer);
             asked = null;
           });
         }
@@ -455,6 +468,7 @@ export async function runCase(c: EvalCase, opts: RunOptions): Promise<{ result: 
       adapter: opts.adapterName,
       model: opts.model,
       prompt: c.prompt,
+      ...(reviews.length ? { reviews } : {}),
       turns: recorder.trace,
       outcome: { pass: result.pass, score: result.score, status: result.status, checks, validationErrors, compileErrors }
     };
@@ -498,7 +512,7 @@ export async function runSuite(
     const { result, trace } = await runCase(c, opts);
     results.push(result);
     traces.push(trace);
-    opts.onCase?.(result);
+    opts.onCase?.(result, trace);
   }
   return {
     report: {

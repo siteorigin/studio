@@ -66,7 +66,7 @@ const SITE_CHANGED = 'The site changed while the draft was written, so nothing w
 const RENAMED = 'The site was renamed while the draft was written, so nothing was changed. Try again.';
 const SITE_SAME = 'Everything the draft wrote has been changed since, so nothing was changed.';
 const ALL_YOURS = 'Everything the AI could rewrite on your site has your own words now.';
-const OPENING_ONLY = 'Only your home page’s opening still has the starter’s words.';
+const OPENING_ONLY = 'Only your home page’s opening still has the theme’s words.';
 const OPENING_YOURS = 'Your home page’s opening has your own words now, so it is left as it is.';
 const NOTHING_NEW = 'The AI had nothing new to write for your site, so nothing was changed. Try again, or say more about your business.';
 const AI_TURNED_OFF = 'AI features were turned off as the draft arrived, so nothing was changed.';
@@ -757,7 +757,7 @@ export function PersonalizeCard() {
       <div className="personalize-body">
         <p className="personalize-lead">
           {wholeSite
-            ? `A few questions about ${state.site.name}, and the AI model on this computer rewrites the starter’s sample words across your site. Sections you have changed stay as they are. Nothing is sent online.`
+            ? `A few questions about ${state.site.name}, and the AI model on this computer rewrites the theme’s sample words across your site. Sections you have changed stay as they are. Nothing is sent online.`
             : `Two questions about ${state.site.name}, and the AI model on this computer writes your home page’s opening. Nothing is sent online.`}
         </p>
         <label className="personalize-question">

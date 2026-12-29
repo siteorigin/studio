@@ -57,6 +57,7 @@ import { isStylePropRef } from '@shared/styles';
 import { propBindingSchema } from '@shared/bindings';
 import { requiredGap } from '@shared/required';
 import { sampleDefaultProblem } from '@shared/sample-defaults';
+import { placeholderFromProblem } from '@shared/visitor-text';
 import { CONDITIONAL_DEFAULT_TYPES, MAX_PROP_RULES, conditionShapeProblem, conditionalValueProblem } from '@shared/prop-rules';
 import { publishedProblem } from '@shared/table-cells';
 import { fail, findParent } from './tree';
@@ -284,6 +285,9 @@ export function normalizePropSchema(raw: unknown, state: ProjectState, name: str
     if (problem) fail(`${label}: ${problem}.`);
     out.sampleDefault = true;
   }
+  // The visitor text the component shows while this is empty (StringProp.placeholderFrom).
+  const placeholder = placeholderFromProblem({ type, format: r.format, placeholderFrom: r.placeholderFrom }, inList);
+  if (placeholder) fail(`${label}: ${placeholder}.`);
   // A table shown to visitors in full (TableProp.published); false is the same as leaving it out.
   const published = publishedProblem({ type, published: r.published });
   if (published) fail(`${label}: ${published}.`);
@@ -296,6 +300,7 @@ export function normalizePropSchema(raw: unknown, state: ProjectState, name: str
         if (r.format !== 'date') fail(`${label}: format must be date.`);
         out.format = 'date';
       }
+      if (r.placeholderFrom !== undefined) out.placeholderFrom = r.placeholderFrom;
       out.default = '';
       break;
     }

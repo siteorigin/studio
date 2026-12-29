@@ -166,6 +166,8 @@ export function registerLiveRequests() {
   handle('notes:list', (opening: unknown) => controller.listNotes(opening));
   handle('notes:add', (opening: unknown, draft: unknown) => controller.addNote(opening, draft));
   handle('notes:resolve', (opening: unknown, id: unknown, resolved: unknown) => controller.resolveNote(opening, id, resolved));
-  handle('notes:edit', (opening: unknown, id: unknown, text: unknown) => controller.editNote(opening, id, text));
+  handle('notes:edit', (opening: unknown, id: unknown, text: unknown, previous?: string) =>
+    controller.editNote(opening, id, text, previous)
+  );
   handle('notes:delete', (opening: unknown, id: unknown, onlyResolved: unknown) => controller.deleteNote(opening, id, onlyResolved));
 }

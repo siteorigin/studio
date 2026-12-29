@@ -13,7 +13,7 @@ import { applyOperations } from '@pipeline/apply';
 import { SHOPIFY_UNCONNECTED, coreValidation, shopUnconnectedNote, validateState, websiteShopProblems } from '@pipeline/validate';
 import { ValidationCache } from '@engine/validation-cache';
 import { isShopSection } from '@engine/shop-sections';
-import { healthNotes, publishChecksText } from '@shared/export-summary';
+import { healthNotes, publishChecksSummary } from '@shared/export-summary';
 import { destinationForDiagnostic, destinationLabel, noteState } from '../../src/renderer/src/lib/destinations';
 
 const MOCK: ShopifyConnection = { connectionId: 'demo', provider: 'shopify', mode: 'mock', shopDomain: 'mock.shop', apiVersion: '2026-10' };
@@ -265,7 +265,7 @@ describe('the one note before a publish and after an export (#5881)', () => {
     expect(stops.filter((x: { at: string }) => x.at === 'shop')).toEqual([{ at: 'shop', kind: 'review' }]);
     expect(contentFacts({ ...r, held: 'coming-soon', sourceSyncs: [] }, []).shop).toBe(false);
     expect(
-      publishChecksText({
+      publishChecksSummary({
         forms: 2,
         sampleContacts: [],
         search: false,
@@ -278,8 +278,8 @@ describe('the one note before a publish and after an export (#5881)', () => {
         seo: 0,
         other: 0,
         samples: 0
-      }).lead
-    ).toBe('Visitors can’t send 2 forms. The shop has no store connected.');
+      })
+    ).toEqual({ review: 2, optional: 0, advisory: true });
   });
 
   it('is not counted again with Project health’s warnings, which still count a draft’s', () => {

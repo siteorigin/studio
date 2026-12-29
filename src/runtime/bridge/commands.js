@@ -64,6 +64,7 @@ import { beginTextEdit, commitEdit, committed, editedForm, noteChanged, PLACE_TE
 import { setChrome } from './chrome.js';
 import { closeLinkEditor, linkChecked } from './link-editor.js';
 import { atWidth, firstScreenShown, picturesHeld, settled } from './layout.js';
+import { MAX_STYLE_FIELDS } from '../../shared/inspect-styles.ts';
 import { inspect } from './inspect.js';
 import { surroundingsOf } from './surroundings.js';
 import { computedOf } from './computed.js';
@@ -159,7 +160,8 @@ export function installCommands() {
             // see it from one still loading). The editor sends it to every page that reports ready. The test driver reads it.
             document.documentElement.setAttribute('data-so-bridge', bridge.mode);
             // A full-size image a visitor opened in Preview is a modal: it would cover the page being edited.
-            if (bridge.mode === 'edit') for (const viewer of document.querySelectorAll('dialog.so-viewer[open]')) viewer.close();
+            if (bridge.mode === 'edit')
+              for (const viewer of document.querySelectorAll('dialog.so-viewer[open], dialog.shop-viewer[open]')) viewer.close();
             // Preview shows the page as visitors find it: nothing held in a state.
             if (bridge.mode === 'preview' && bridge.forced) setForced(null);
             bridge.hovered = null;
@@ -807,6 +809,12 @@ export function installCommands() {
                 page,
                 ...(targets ? { targets } : {}),
                 ...(m.payload.markup === true && targets ? { markup: true } : {}),
+                ...(m.payload.computed === true && targets
+                  ? {
+                      computed: true,
+                      ...(Array.isArray(m.payload.styleFields) ? { styleFields: m.payload.styleFields.slice(0, MAX_STYLE_FIELDS) } : {})
+                    }
+                  : {}),
                 ...(focus ? { focus } : {})
               });
               // The device setting the page read while it was measured: on a site with a dark palette, the palette it showed

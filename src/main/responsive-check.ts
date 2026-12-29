@@ -31,6 +31,20 @@ export const NOT_OPEN = 'The project this check was asked of is no longer open.'
 export const NO_PAGE = 'There is no such page on the site.';
 export const STOPPED = 'The check was stopped.';
 
+/** Project health and an isolated agent proposal use the same checks. A failed width
+ * still leaves the measurements at the other widths available for review. */
+export async function measureResponsive(inspect: (width: number) => Promise<unknown>) {
+  return Promise.all(
+    RESPONSIVE_VIEWPORTS.map(async (v) => {
+      try {
+        return responsiveWidthResult(v, await inspect(responsiveWidth(v)));
+      } catch (e) {
+        return responsiveWidthResult(v, { error: e instanceof Error ? e.message : String(e) });
+      }
+    })
+  );
+}
+
 export function createResponsiveChecks(deps: ResponsiveCheckDeps): ResponsiveChecks {
   /** The check running for each opening (only the open project's, in practice). */
   const running = new Map<string, AbortController>();
@@ -43,14 +57,7 @@ export function createResponsiveChecks(deps: ResponsiveCheckDeps): ResponsiveChe
       running.set(opening, stop);
       const live = () => !stop.signal.aborted && deps.opening() === opening;
       try {
-        const widths = await Promise.all(
-          RESPONSIVE_VIEWPORTS.map((v) =>
-            deps.inspect(pageId, responsiveWidth(v), live, stop.signal).then(
-              (report) => responsiveWidthResult(v, report),
-              (e: unknown) => responsiveWidthResult(v, { error: e instanceof Error ? e.message : String(e) })
-            )
-          )
-        );
+        const widths = await measureResponsive((width) => deps.inspect(pageId, width, live, stop.signal));
         // Called off meanwhile, its answer is no one's: what it measured may be of a project, or a check, since replaced.
         if (stop.signal.aborted) return { ok: false, message: STOPPED, stopped: true };
         if (deps.opening() !== opening) return { ok: false, message: NOT_OPEN, stopped: true };

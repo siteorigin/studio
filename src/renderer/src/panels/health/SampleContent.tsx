@@ -668,7 +668,7 @@ export function SampleContent({
         <div className="sample-retire">
           <p className="sample-retire-note">
             {whole &&
-              'Every section on this page and its search settings are still as the starter made them, so the whole page is sample content. '}
+              'Every section on this page and its search settings are still as the theme made them, so the whole page is sample content. '}
             {acts && 'Taking a page out of the menu leaves it on the website.'}
           </p>
           {acts && (
@@ -805,7 +805,7 @@ export function SampleContent({
           {item.fields.length > 0 && (
             <span className="sample-what sample-fields">
               <span className="sr-only">. </span>
-              Still from the starter:{' '}
+              Still from the theme:{' '}
               {item.fields.map((f, i) => {
                 const to = entry?.kind === 'entry' ? reachable(sampleFieldDestination(state, entry, f.at), role, state) : null;
                 return (
@@ -880,7 +880,7 @@ export function SampleContent({
     <section className="health-group quiet health-samples" aria-labelledby={headId} data-group="samples">
       <div className="health-group-head">
         <h3 id={headId} tabIndex={-1} data-autofocus={focusOnOpen || undefined}>
-          Sample content <span className="health-count">{total}</span>
+          Sample content <span className="health-count">{plural(total, 'item')}</span>
         </h3>
         <span className="health-group-tools">
           {keeps && total > 1 && (
@@ -899,7 +899,7 @@ export function SampleContent({
       <p className="health-note">
         <SquarePen aria-hidden="true" />
         <span>
-          Words, photos and collection entries the website still includes from the starter or a section’s design.{' '}
+          Words, photos and collection entries the website still includes from the theme or a section’s design.{' '}
           {!role
             ? readOnly
               ? 'You can replace or keep them once the project is editable.'
@@ -931,7 +931,7 @@ export function SampleContent({
                     {AREA_ICONS[a.kind]}
                     <span className="sample-area-name">{a.name}</span>
                     {a.where && <span className="sample-area-where">{a.where}</span>}
-                    <span className="health-count">{a.count}</span>
+                    <span className="health-count">{plural(a.count, 'item')}</span>
                   </button>
                 </h4>
                 {/* An open place of one item has that item's own Keep. */}

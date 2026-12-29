@@ -1,10 +1,12 @@
 /** An attempt at a request, from its opening to its result: the run loop, one request to the model a step. */
+import { turnSteers } from '@shared/api';
 import { newId } from '@shared/ids';
 import { answerQuestion, judgeEdit } from './orchestrator-answers';
 import type { RunAttempt } from './orchestrator-attempt';
 import { runCalls } from './orchestrator-calls';
+import { answerSelectedSpacing, chooseGroupedText, chooseComponentText, chooseListText } from './orchestrator-edits';
 import { hearSteers, readSteerBranches } from './orchestrator-context';
-import { type Round, concludeAfterSteers, ended, leave, nextStep, revertAndFinish, stopAsAsked } from './orchestrator-ending';
+import { type Round, concludeAfterSteers, ended, endUnusedRun, leave, nextStep, revertAndFinish, stopAsAsked } from './orchestrator-ending';
 import { routeFirstStep } from './orchestrator-groups';
 import { openAttempt } from './orchestrator-opening';
 import { type StepReply, judgeFailure, streamStep, takeReply } from './orchestrator-stream';
@@ -43,6 +45,12 @@ async function runSteps(attempt: RunAttempt): Promise<void> {
   }
 }
 
+function finishChoice(attempt: RunAttempt, chosen: { status: 'completed' | 'no-changes' | 'failed'; summary: string }) {
+  return chosen.status === 'completed'
+    ? concludeReply(attempt, chosen.summary)
+    : ended(endUnusedRun(attempt, chosen.status, chosen.summary));
+}
+
 /** One step: hear the author, fit the request to the window, send it, and act on the reply. */
 async function runStep(attempt: RunAttempt): Promise<Round> {
   const { signal, deps } = attempt;
@@ -51,9 +59,32 @@ async function runStep(attempt: RunAttempt): Promise<Round> {
   if (signal.aborted) throw new Error('Canceled');
   if (attempt.keepAsked) return ended(stopAsAsked(attempt));
   hearSteers(attempt);
+  if (attempt.localExcerpt && turnSteers(attempt.msg).length) attempt.localExcerpt = undefined;
+  if (attempt.turns === 1 && attempt.ad.onDevice && attempt.selected) {
+    const response = await answerSelectedSpacing(attempt);
+    if (signal.aborted) throw new Error('Canceled');
+    if (attempt.keepAsked) return ended(stopAsAsked(attempt));
+    if (response)
+      return concludeAfterSteers(attempt, response, () => {
+        attempt.msg.text = response;
+        return ended(endUnusedRun(attempt, 'no-changes', response));
+      });
+  }
+  if (attempt.turns === 1 && attempt.authority.kind === 'selection' && attempt.authority.part?.partId) {
+    const chosen = await chooseGroupedText(attempt);
+    if (chosen) return finishChoice(attempt, chosen);
+  }
 
   const fitted = fitStep(attempt);
   if (!fitted) return nextStep(attempt);
+  if (attempt.turns === 1 && attempt.current.mode === 'selection') {
+    const chosen = await chooseListText(attempt);
+    if (chosen) return finishChoice(attempt, chosen);
+  }
+  if (attempt.turns === 1 && attempt.current.mode === 'definition') {
+    const chosen = await chooseComponentText(attempt);
+    if (chosen) return finishChoice(attempt, chosen);
+  }
   if (attempt.turns === 1 && !attempt.routerAsked) {
     attempt.routerAsked = true;
     // The pre-turn tool router (#5501), once, on the first request as it would go out: what it reads is what the
@@ -75,6 +106,18 @@ async function runStep(attempt: RunAttempt): Promise<Round> {
   const step = addressStep(attempt, fitted);
   const tooLong = endIfTooLong(attempt, step);
   if (tooLong) return ended(tooLong);
+  const excerpt = attempt.localExcerpt;
+  if (excerpt && !attempt.mutated) {
+    const problem = excerpt.unavailable(attempt.items, attempt.session.revision);
+    if (problem) return ended(endUnusedRun(attempt, 'no-changes', problem));
+    if (excerpt.offset !== null && step.tools.length === 1 && step.tools[0].name === 'read_collection_entry') {
+      const toolCalls = [
+        { id: newId('call'), name: 'read_collection_entry', arguments: JSON.stringify({ ...excerpt.target, offset: excerpt.offset }) }
+      ];
+      attempt.items.push({ kind: 'assistant', text: '', toolCalls });
+      return runCalls(attempt, step, { toolCalls }, (text) => concludeReply(attempt, text));
+    }
+  }
   // For a uniquely identified page or section the first menu can consist
   // solely of read_page with all IDs fixed. Read it after the scope grant
   // through the usual tool checks. Keep the call/result pair for the model

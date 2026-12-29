@@ -16,6 +16,8 @@ import {
   type CallOptions,
   type HostCommit,
   type Oid,
+  pushChecks,
+  type PushChecks,
   type PushReply,
   type RemoteComparison,
   type RemoteHead,
@@ -25,7 +27,7 @@ import { DEFAULT_PUBLISH_BRANCH, publishBranchRef, publishRefOk } from '@shared/
 import type { DeploymentReceipt } from './binding';
 import type { RemoteCredential } from './credentials';
 
-export interface PushRequest {
+export interface PushRequest extends PushChecks {
   /** The approved repository address (approveEndpoint), exactly as approved. */
   endpoint: string;
   /** The remote binding the push is made for: opaque, never sent. */
@@ -38,11 +40,6 @@ export interface PushRequest {
   credentials: (endpoint: string) => Promise<RemoteCredential | null>;
   /** The user's saved secrets and keys: none may be in what is sent, in this publication or an earlier one. */
   secrets?: readonly string[];
-  /**
-   * The host's commit a publication made over its own history is pushed over (#3896), as the author was shown it: the
-   * push goes only while the host's branch is there. Left out for every other push.
-   */
-  over?: Oid;
   signal?: AbortSignal;
 }
 
@@ -76,13 +73,7 @@ export interface RemotePushTransport {
 
 /** What the transport needs of the push worker's client. */
 export interface RemoteGit {
-  push(
-    root: string,
-    target: RemoteTarget,
-    commit: Oid,
-    secrets: readonly string[],
-    opts?: CallOptions & { over?: Oid }
-  ): Promise<PushReply>;
+  push(root: string, target: RemoteTarget, commit: Oid, secrets: readonly string[], opts?: CallOptions & PushChecks): Promise<PushReply>;
   remoteTip(target: RemoteTarget, opts?: CallOptions): Promise<Oid | null>;
   compareRemote(root: string, target: RemoteTarget, opts?: CallOptions): Promise<RemoteComparison>;
   remoteHead(target: Omit<RemoteTarget, 'ref'>, opts?: CallOptions): Promise<RemoteHead>;
@@ -114,15 +105,11 @@ export function httpsGitTransport(git: RemoteGit, opts: { lookupMs?: number; fet
     async push(root, request) {
       if (typeof request.commit !== 'string' || !OID_RE.test(request.commit))
         throw new GitError('invalid', 'A push needs the commit to send.');
+      const checks = pushChecks(request);
       const target = await targetOf(request);
       const call = request.signal ? { signal: request.signal } : {};
       try {
-        if (request.over !== undefined && (typeof request.over !== 'string' || !OID_RE.test(request.over)))
-          throw new GitError('invalid', 'A push over the host’s branch needs the commit it was checked at.');
-        const r = await git.push(root, target, request.commit, request.secrets ?? [], {
-          ...call,
-          ...(request.over !== undefined ? { over: request.over } : {})
-        });
+        const r = await git.push(root, target, request.commit, request.secrets ?? [], { ...call, ...checks });
         return { commit: request.commit, uploaded: r.uploaded, reconciled: false, receipt: null };
       } catch (e) {
         // Stopped by the caller, before or while it looks, it stays unknown: the next push settles it.

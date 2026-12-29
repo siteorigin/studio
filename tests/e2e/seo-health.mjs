@@ -391,10 +391,11 @@ const due = modal.getByTestId('export-health-due');
 const optional = modal.getByTestId('publish-checks-optional-list');
 const preflight = optional.getByTestId('export-health-summary');
 // The project's own warnings lead, as warnings (#4050), on a line of their own beside what visitors would meet; the
-// search and sharing findings are counted after them, apart, under Optional (#5946).
+// search and sharing findings are counted after them, apart, under Optional (#5946), less the Public URL's, which has a
+// note of its own there (#7064).
 await eventually(async () => {
-  assert.match(await due.innerText(), /^\d+ warnings? in Project health\.\s*Review warnings$/);
-  assert.match(await preflight.innerText(), /^6 search and sharing suggestions( and \d+ more notes?)?\./);
+  assert.match(await due.innerText(), /^Warnings\s*,\s*\d+\s*Review warnings\s*\d+ warnings? in Project health\.$/);
+  assert.match(await preflight.innerText(), /^5 search and sharing suggestions( and \d+ more notes?)?\./);
 });
 assert.equal(await optional.getByTestId('export-health-due').count(), 0, 'the warnings are not counted as optional');
 assert.equal(
@@ -405,7 +406,7 @@ assert.equal(
 assert.doesNotMatch(await modal.innerText(), /won’t stop the export/);
 // The findings themselves, and their ways to the fix, are in Project health.
 assert.equal(await modal.getByText('No public site URL is set.').count(), 0, 'no finding is listed in the dialog');
-assert.equal(await preflight.getByRole('button', { name: 'Go to Public URL' }).count(), 0, 'the summary sends findings to Project health');
+assert.equal(await due.getByRole('button', { name: 'Go to Public URL' }).count(), 0, 'the summary sends findings to Project health');
 assert.equal(await modal.getByRole('button', { name: 'Go to Public URL' }).count(), 1, 'the Public URL checklist offers its own shortcut');
 const siteCard = modal.getByRole('button', { name: /Website files, ready to upload/ });
 assert.equal(await siteCard.getAttribute('aria-disabled'), null, 'the website export is still available');
@@ -428,7 +429,7 @@ mkdirSync(exportsDir, { recursive: true });
 await win.locator('.toolbar').getByRole('button', { name: 'Publish', exact: true }).click();
 await win.getByRole('tab', { name: 'Export files' }).click();
 await openPublishChecks(modal);
-await preflight.filter({ hasText: /\b6 search and sharing suggestions/ }).waitFor();
+await preflight.filter({ hasText: /\b5 search and sharing suggestions/ }).waitFor();
 await answerChoosers(app, [{ dialog: 'open', selection: 'folder', paths: [exportsDir] }]);
 await siteCard.click();
 const result = modal.locator('.export-result');
@@ -437,11 +438,11 @@ assert.match(await result.innerText(), /^Exported \d+ pages/, `the website expor
 assert.ok(existsSync(join(exportsDir, 'riverside-studio-site', 'kiln-hire', 'index.html')), 'the website was written, Kiln hire with it');
 await closeDialog();
 
-step('the count leads to the public URL through Project health; once it is saved, the export counts one fewer');
+step('the count leads to the public URL through Project health; once it is saved, its note goes and the count stays');
 await win.locator('.toolbar').getByRole('button', { name: 'Publish', exact: true }).click();
 await win.getByRole('tab', { name: 'Export files' }).click();
 await openPublishChecks(modal);
-await preflight.getByRole('button', { name: 'Review in Project health' }).click();
+await optional.getByRole('button', { name: 'Review in Project health' }).click();
 await row('No public site URL is set.').getByRole('button', { name: 'Go to Public URL' }).click();
 await modal.waitFor({ state: 'detached' });
 await eventually(async () => assert.equal(await isFocused(urlField), true, 'the Public URL field has focus'));
@@ -453,8 +454,9 @@ await win.locator('.toolbar').getByRole('button', { name: 'Publish', exact: true
 await win.getByRole('tab', { name: 'Export files' }).click();
 await openPublishChecks(modal);
 await eventually(async () => {
-  assert.match(await due.innerText(), /^\d+ warnings? in Project health\.\s*Review warnings$/);
+  assert.match(await due.innerText(), /^Warnings\s*,\s*\d+\s*Review warnings\s*\d+ warnings? in Project health\.$/);
   assert.match(await preflight.innerText(), /^5 search and sharing suggestions( and \d+ more notes?)?\./);
+  assert.equal(await modal.getByTestId('export-public-url-note').count(), 0);
 });
 await closeDialog();
 

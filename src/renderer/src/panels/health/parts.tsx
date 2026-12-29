@@ -94,6 +94,7 @@ export function HealthGroup({
   tone,
   anchor,
   note,
+  action,
   focusOnOpen,
   after,
   children
@@ -103,16 +104,27 @@ export function HealthGroup({
   tone?: Tone;
   anchor?: string;
   note?: ReactNode;
+  /** One way on for the whole group, at its heading's end. */ action?: ReactNode;
   /** Its heading takes focus when the dialog opens at it. */ focusOnOpen?: boolean;
   /** After the list, not in it (a live region, say). */ after?: ReactNode;
   children: ReactNode;
 }) {
   const id = useId();
+  const head = (
+    <h3 id={id} tabIndex={-1} data-autofocus={focusOnOpen || undefined}>
+      {title} {count !== undefined && <span className="health-count">{count}</span>}
+    </h3>
+  );
   return (
     <section className={`health-group${tone ? ` ${tone}` : ''}`} aria-labelledby={id} data-group={anchor}>
-      <h3 id={id} tabIndex={-1} data-autofocus={focusOnOpen || undefined}>
-        {title} {count !== undefined && <span className="health-count">{count}</span>}
-      </h3>
+      {action ? (
+        <div className="health-group-head">
+          {head}
+          {action}
+        </div>
+      ) : (
+        head
+      )}
       {note && <p className="health-note">{note}</p>}
       <ul className="health-list">{children}</ul>
       {after}

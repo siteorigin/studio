@@ -372,6 +372,16 @@ export type ReviewCaptureStep =
 /** What saving an edition's offline sheet (#1134) came to: the file written, or why there is none (no message: the chooser was closed). */
 export type ReviewSheetResult = { ok: true; path: string; message: string } | { ok: false; message?: string };
 
+/** How a round's picture is asked for (#7077): the top of the page, small, for the round's table, or the whole picture as it was taken. */
+export type ReviewPictureSize = 'thumbnail' | 'full';
+
+/**
+ * One picture of an edition (#7077): a small JPEG as a data URL, or the PNG's own bytes; or why it cannot be shown (it
+ * was never taken, or it is not the picture the edition was captured with any more).
+ */
+export type ReviewPictureResult =
+  { ok: true; size: 'thumbnail'; url: string } | { ok: true; size: 'full'; png: Uint8Array } | { ok: false; message: string };
+
 /** A tablet's width, offered beside the defaults. */
 export const TABLET_REVIEW_WIDTH: ReviewWidth = { label: 'Tablet', width: 834 };
 

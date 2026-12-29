@@ -966,7 +966,7 @@ describe.skipIf(!browserInstalled)('Get started beside the Pages list (#1316)', 
         await page.locator('.modal').waitFor();
         expect(await at(page)).toEqual(['contact:email', 'review', 'BUTTON']);
         // Each kept on purpose: focus goes on to the next, and the step is ticked with the last.
-        const keep = page.locator('.modal [data-item^="contact:"]').getByRole('button', { name: 'Keep it' });
+        const keep = page.locator('.modal [data-item^="contact:"]').getByRole('button', { name: /^Keep / });
         for (let left = 3; left > 0; left--) {
           expect(await keep.count()).toBe(left);
           // Every one is needed: the step is still to do while any is left.
@@ -1166,7 +1166,7 @@ describe.skipIf(!browserInstalled)('Get started beside the Pages list (#1316)', 
         await review(page).focus();
         await page.keyboard.press('Enter');
         await page.locator(`.modal ${sampled}`).waitFor();
-        expect(await page.evaluate<string>('document.activeElement.textContent')).toBe(`Sample content ${found.length}`);
+        expect(await page.evaluate<string>('document.activeElement.textContent')).toBe(`Sample content ${found.length} items`);
         // Closed without going anywhere: back on the way to it, not on the status bar's Project health count.
         await page.evaluate(
           `document.body.insertAdjacentHTML('beforeend', '<div class="status-bar"><button class="problems">No problems</button></div>')`

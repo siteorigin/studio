@@ -24,6 +24,7 @@ import {
   unusedShopifyPlace,
   type EmptyShopifyChoice
 } from '@engine/shopify-bindings';
+import type { ToolConfirmation } from './tool-confirmation';
 import type { ToolHost, ToolOutcome } from './tools';
 import { applyFailure, toolError } from './result';
 
@@ -225,8 +226,8 @@ const INSTALL = 'Install them';
 const KEEP_ENDPOINTS = 'Don’t install';
 const allows = (answer: string, allow: string) => answer === allow || TYPED_YES.test(answer);
 /** The app's own question, with what it would do shown beneath it (ToolHost.confirm). */
-const confirm = (host: ToolHost, question: string, choices: string[], detail?: string) =>
-  host.confirm ? host.confirm(question, choices, detail) : host.ask(question, choices);
+const confirm = (host: ToolHost, question: string, choices: string[], facts: ToolConfirmation, detail?: string) =>
+  host.confirm ? host.confirm(question, choices, detail, facts) : host.ask(question, choices);
 
 /** What the author declined in each run, by what they were asked: never asked again in that run. */
 const declinedIn = new WeakMap<ToolHost, Set<string>>();
@@ -319,7 +320,7 @@ async function connectDemo(a: z.infer<typeof CONNECT_SHOPIFY_DEMO_ARGS>, host: T
   const question = from
     ? `Switch the site from the ${from} demo store to the ${store.name} demo store (${store.domain}), as the AI asks? The products and collections the site’s components show from ${from} show nothing until they are chosen again from ${store.name}.`
     : `Connect the site to the ${store.name} demo store (${store.domain}) from Mock.shop, as the AI asks? Its products are Shopify’s samples and its checkout is not real. You can connect your own store in Site settings > Shopify at any time.`;
-  const answer = await confirm(host, question, [CONNECT, KEEP_STORE]);
+  const answer = await confirm(host, question, [CONNECT, KEEP_STORE], { kind: 'demo', from, name: store.name, domain: store.domain });
   if (host.signal?.aborted) return toolError('CANCELLED', 'Canceled', { recoverable: false });
   if (!allows(answer, CONNECT)) {
     asked.add(key);
@@ -586,7 +587,11 @@ export function runInspectUnresolvedShopify(a: z.infer<typeof INSPECT_UNRESOLVED
         ? connection
           ? "Choose each again from the connected store: read it with list_shopify_catalogue, then, where they are offered, bind_shopify_product or bind_shopify_collection with its target (a question changes nothing: tell the author). One with a place and no target (in a collection layout, or a component's starting value) is chosen again by the author in Site settings > Shopify."
           : 'No store is connected, so none of them can show anything: connect one first.'
-        : "Every product and collection the site's components show is from the connected store."
+        : !uses.length
+          ? (connection ? '' : 'No store is connected. ') + 'No site components reference products or collections.'
+          : connection
+            ? "Every product and collection the site's components show is from the connected store."
+            : 'No store is connected. The current layout leaves the existing store references unused.'
     }
   };
 }
@@ -639,7 +644,13 @@ async function installEndpoints(host: ToolHost): Promise<ToolOutcome> {
       ].join('\n')
     )
     .join('\n\n');
-  const answer = await confirm(host, question, [INSTALL, KEEP_ENDPOINTS], detail || undefined);
+  const answer = await confirm(
+    host,
+    question,
+    [INSTALL, KEEP_ENDPOINTS],
+    { kind: 'install', domain: connection.shopDomain, files, variables: plan.variables },
+    detail || undefined
+  );
   if (host.signal?.aborted) return toolError('CANCELLED', 'Canceled', { recoverable: false });
   if (!allows(answer, INSTALL)) {
     asked.add('install');

@@ -65,6 +65,8 @@ export interface AgentEndpointDeps {
   stillAllowed(): boolean;
   /** The preview server's loopback origin, `http://127.0.0.1:<port>`, or null while it is not running. */
   preview(): string | null;
+  /** Wait for newly added routes without sending a second request. */
+  previewReady(files: string[]): Promise<boolean>;
   /** Start the preview again: its server reads the declarations only as it starts. */
   restartPreview(): void;
   fetch?: typeof fetch;
@@ -318,6 +320,7 @@ export function createAgentEndpoints(deps: AgentEndpointDeps): EndpointToolHost 
           ok: false,
           message: 'Write the address plainly, in letters, numbers and - . _ ~, with no %-escapes; put anything else in the query.'
         };
+      let files: string[];
       try {
         // Every endpoint of the project's that could answer, wherever it is: SvelteKit picks one, which must be among
         // the site's API endpoints this request may test (a route in a group above /api/ is not).
@@ -336,6 +339,7 @@ export function createAgentEndpoints(deps: AgentEndpointDeps): EndpointToolHost 
             ok: false,
             message: `No endpoint of the site answers at ${pathname}.${api.length ? ` Its endpoints: ${api.map((e) => e.route).join(', ')}.` : ' It has none yet.'}`
           };
+        files = answering.map((e) => e.file);
         const outside = answering.find((e) => !isApiEndpointFile(e.file));
         if (outside)
           return {
@@ -352,6 +356,14 @@ export function createAgentEndpoints(deps: AgentEndpointDeps): EndpointToolHost 
           retry: true,
           message: 'The preview is not running yet (it starts again after variables are declared). Send the request again in a moment.'
         };
+      if (!(await deps.previewReady(files)) || origin !== deps.preview())
+        return {
+          ok: false,
+          retry: true,
+          message: 'The preview has not loaded the endpoint yet. No request was sent. Wait for the preview to finish updating.'
+        };
+      const stopped = await deps.blocked(false);
+      if (stopped) return { ok: false, message: stopped };
       // Its own: never the Endpoints panel's request, which the panel calls off by itself.
       const job = new AbortController();
       const stop = () => job.abort();
@@ -395,8 +407,8 @@ export function createAgentEndpoints(deps: AgentEndpointDeps): EndpointToolHost 
       for (const j of want?.json ?? []) {
         const v = json ? valueAt(parsed, j.path) : undefined;
         checks.push({
-          check: `${j.path} is ${j.type}`,
-          passed: v !== undefined && kindOf(v) === j.type,
+          check: 'equals' in j ? `${j.path} equals the expected value` : `${j.path} is ${j.type}`,
+          passed: v !== undefined && ('equals' in j ? v === j.equals : kindOf(v) === j.type),
           found: !json ? 'not JSON' : v === undefined ? 'missing' : kindOf(v)
         });
       }

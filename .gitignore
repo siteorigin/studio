@@ -99,3 +99,6 @@ dist/
 !/resources/packs-dev/*/
 /resources/packs/.*
 /resources/packs-dev/.*
+
+# Local Studio work
+/runbooks/

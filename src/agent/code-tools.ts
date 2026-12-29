@@ -10,6 +10,7 @@ import { handleOf } from '@engine/layout-controls';
 import { applyFailure, toolError, type ResultOutcome, type ToolOutcome } from './result';
 import type { TOOL_ARGS } from './tool-args';
 import type { ToolHost } from './tool-host';
+import { sourceReadProblem } from './source-args';
 
 /**
  * Send warnings with the result that saved the code so the next step can address them.
@@ -85,12 +86,46 @@ function themeCodeCopy(
   };
 }
 
-/** read_source: a code component’s source, a range of lines at a time. */
+/** Use the same literal, non-overlapping matches as a patch. A minified
+ * component can be one long line. Keep the text exact, with no ellipsis
+ * inserted into code the caller may use in a replacement. */
+function sourceMatches(source: string, find: string, offset: number) {
+  const matches = [];
+  let total = 0;
+  for (let pos = source.indexOf(find); pos >= 0; pos = source.indexOf(find, pos + find.length)) {
+    if (total++ < offset || matches.length >= 8) continue;
+    const lineStart = pos ? source.lastIndexOf('\n', pos - 1) + 1 : 0;
+    const after = pos + find.length;
+    const newline = source.indexOf('\n', after);
+    const lineEnd = newline === -1 ? source.length : newline;
+    // A selector often starts a rule. If one side has little context,
+    // spend the rest of the window on the declarations on the other.
+    const length = find.length + 240;
+    let start = Math.max(lineStart, Math.min(pos - 120, lineEnd - length));
+    let end = Math.min(lineEnd, start + length);
+    // Move outwards if an edge would split a pair of UTF-16 code units.
+    if ((source.codePointAt(start - 1) ?? 0) > 0xffff) start--;
+    if ((source.codePointAt(end - 1) ?? 0) > 0xffff) end++;
+    matches.push({
+      line: source.slice(0, pos).split('\n').length,
+      column: pos - lineStart + 1,
+      text: source.slice(start, end),
+      ...(start > lineStart ? { clippedStart: true } : {}),
+      ...(end < lineEnd ? { clippedEnd: true } : {})
+    });
+  }
+  const next = offset + matches.length;
+  return { total, offset, matches, ...(next < total ? { nextOffset: next } : {}) };
+}
+
+/** read_source: a code component’s source, in line ranges or short search results. */
 export function readSource(
   a: z.infer<(typeof TOOL_ARGS)['read_source']>,
   state: ProjectState,
   host: ToolHost
 ): ToolOutcome | ResultOutcome {
+  const problem = sourceReadProblem(a);
+  if (problem) return toolError('INVALID_ARGUMENT', problem);
   const def = Object.hasOwn(state.components, a.definitionId) ? state.components[a.definitionId] : undefined;
   if (!def) return toolError('INVALID_ARGUMENT', 'Unknown component.');
   if (def.kind !== 'code')
@@ -103,14 +138,18 @@ export function readSource(
         note: 'This is a managed component. Its source is generated: read_component with structure shows its design, and operations edit it. A copy can be converted to code with component.convertToCode.'
       }
     };
-  const lines = (def.source ?? '').split('\n');
+  const source = def.source ?? '';
+  const hash = sourceHash(source);
+  if (a.hash && a.hash !== hash)
+    return toolError('STALE_REVISION', 'The source changed. Call read_source again without hash or offset.', { revision: host.revision() });
+  const lines = source.split('\n');
   const start = (a.startLine ?? 1) - 1;
   const end = Math.min(lines.length, a.endLine ?? start + 400);
   const editable = def.owner === 'project';
   // A patch replaces the whole property schema with the code, so the code that can be patched is read with it; a
   // theme's code says how to get a copy that can.
   const manifest = editable
-    ? start === 0
+    ? start === 0 && !a.find
       ? { properties: def.properties, propertiesHash: propertiesHash(def.properties), ...layoutControls(def) }
       : {}
     : themeCodeCopy(state, def, host);
@@ -120,11 +159,15 @@ export function readSource(
       definitionId: def.id,
       revision: host.revision(),
       editable,
-      hash: sourceHash(def.source ?? ''),
+      hash,
       totalLines: lines.length,
-      startLine: start + 1,
-      endLine: end,
-      source: lines.slice(start, end).join('\n'),
+      ...(a.find
+        ? sourceMatches(source, a.find, a.offset ?? 0)
+        : {
+            startLine: start + 1,
+            endLine: end,
+            source: lines.slice(start, end).join('\n')
+          }),
       ...manifest
     }
   };

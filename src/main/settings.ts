@@ -82,6 +82,7 @@ const DEFAULTS: SettingsFile = {
     developerMode: false,
     externalEditor: { kind: 'system' },
     gitSnapshots: false,
+    agentAccess: false,
     liveRelayUrl: null,
     shortcuts: DEFAULT_SHORTCUTS,
     dictation: DEFAULT_DICTATION_SETTINGS,
@@ -284,6 +285,8 @@ export async function loadSettings(): Promise<SettingsFile> {
     if (typeof cache.settings.liveRelayUrl !== 'string' || !cache.settings.liveRelayUrl.trim()) cache.settings.liveRelayUrl = null;
     // Only a hand-edited true turns Git snapshots on: anything else is the default, off.
     cache.settings.gitSnapshots = cache.settings.gitSnapshots === true;
+    // Nor does anything else let agents connect.
+    cache.settings.agentAccess = cache.settings.ai.enabled === true && cache.settings.agentAccess === true;
     // An editor that is not a usable choice is the system's default.
     cache.settings.externalEditor = storedEditor(cache.settings.externalEditor);
     // A language the editor isn't shown in (hand-edited, or one no longer shipped) is this computer's.
@@ -381,6 +384,7 @@ export function settingsPatch(raw: unknown): SettingsPatch {
   take(raw, patch, 'language', isEditorLanguage);
   take(raw, patch, 'developerMode', bool);
   take(raw, patch, 'gitSnapshots', bool);
+  take(raw, patch, 'agentAccess', bool);
   take(raw, patch, 'liveRelayUrl', any);
   take(raw, patch, 'externalEditor', any);
   if (isRecord(raw.shortcuts)) {
@@ -478,6 +482,10 @@ export async function updateSettings(raw: SettingsPatch): Promise<AppSettings> {
     const { gitSnapshots: _refused, ...rest } = patch;
     patch = rest;
   }
+  if ('agentAccess' in patch && typeof patch.agentAccess !== 'boolean') {
+    const { agentAccess: _refused, ...rest } = patch;
+    patch = rest;
+  }
   // The editor goes back to the system's default this way; an application is chosen only through setExternalEditor,
   // which checks it is one, so nothing the editor window sends can name a program to start.
   if ('externalEditor' in patch) {
@@ -500,6 +508,9 @@ export async function updateSettings(raw: SettingsPatch): Promise<AppSettings> {
   const models = { ...prev.models, ...(patch.ai?.models ?? {}) };
   const dictation = { ...s.settings.dictation, ...(patch.dictation ?? {}) };
   s.settings = { ...s.settings, ...patch, shortcuts, dictation, ai: withLocalModel({ ...prev, ...(patch.ai ?? {}), models, local }) };
+  // Turning AI back on must never silently re-admit an external client.
+  if (!s.settings.ai.enabled) s.settings.agentAccess = false;
+  const saving = s.settings;
   s.settings.ai.local.contextWindow = localContextWindow(s.settings.ai.local.contextWindow);
   if (developerModeLocked()) s.settings.developerMode = false;
   const languageChange = patch.language !== undefined ? ++languageChanges : null;
@@ -508,6 +519,8 @@ export async function updateSettings(raw: SettingsPatch): Promise<AppSettings> {
   try {
     await saveSettings();
   } catch (e) {
+    // A failed opt-in never opens the gateway. A failed opt-out keeps it closed for this session.
+    if (s.settings === saving && patch.agentAccess === true) s.settings.agentAccess = false;
     // A shortcut that could not be saved is not taken up: the keys go back to the last ones on disk, as Settings still
     // shows them (unless a later change has set others since, whose own save decides).
     if (s.settings.shortcuts === shortcuts) s.settings.shortcuts = savedShortcuts;

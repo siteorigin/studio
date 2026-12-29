@@ -40,7 +40,7 @@ const LOST = 'The AI model on this computer stopped before it finished. Your ans
 const CHANGED = 'The home page changed while the draft was written, so nothing was changed. Try again.';
 const CLOSED = 'The project was closed before the draft was written.';
 const OPENING_CHANGED = 'Your home page’s opening has your own words now, so it is left as it is.';
-const NOTHING = 'Nothing on the site still has only the starter’s words, so there is nothing to rewrite.';
+const NOTHING = 'Nothing on the site still has only the theme’s words, so there is nothing to rewrite.';
 
 export type Personalizer = ReturnType<typeof createPersonalizer>;
 

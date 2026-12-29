@@ -433,7 +433,7 @@ await pause(1200);
   await real();
   // Read-only: the dialog stays open on a project that turns read-only, its sample contact review unable to keep anything.
   await readOnly();
-  // It has no read-only note of its own: Keep it, unavailable, is all that says so.
+  // It has no read-only note of its own: Keep, unavailable, is all that says so.
   if (await dialog.isVisible().catch(() => false))
     await shot('export-read-only', dialog, ['.export-blocker, .export-review-keep:disabled']);
   else skip('export-read-only', 'the Export dialog closes when the project turns read-only');

@@ -191,13 +191,15 @@ export function registerEditingRequests() {
     return controller.aiBusy() ? aiHolds('redo') : learnHistory('redo', () => controller.redo(guard));
   });
   // What History showed: the revision it stood at and how many changes the step takes.
-  const shown = (v: unknown): v is { revision: number; count: number } => {
+  const shown = (v: unknown): v is { revision: number; count: number; agentReview?: 'check' | 'approved' } => {
     const o = v as Record<string, unknown> | null;
     return !!o && typeof o === 'object' && Number.isInteger(o.revision) && Number.isInteger(o.count);
   };
   handle('project:stepHistory', (entryId: unknown, direction: unknown, expected: unknown, key: unknown) =>
     typeof entryId === 'string' && (direction === 'undo' || direction === 'redo') && shown(expected) && typeof key === 'string'
-      ? learnHistory('history', () => controller.stepHistory(entryId, direction, expected, key))
+      ? expected.agentReview === 'check'
+        ? controller.stepHistory(entryId, direction, expected, key)
+        : learnHistory('history', () => controller.stepHistory(entryId, direction, expected, key))
       : {
           ok: false,
           revision: controller.session?.revision ?? 0,
@@ -236,7 +238,7 @@ export function registerEditingRequests() {
   );
   handle('project:removeSavedStyle', (id: unknown) => controller.removeSavedStyle(String(id ?? '')));
   handle('project:saveComponentToLibrary', (id: unknown, opening: unknown, replaces?: unknown) =>
-    typeof id === 'string' && typeof opening === 'string' && (replaces === undefined || typeof replaces === 'string')
+    typeof id === 'string' && typeof opening === 'string' && (replaces === undefined || replaces === null || typeof replaces === 'string')
       ? controller.saveComponentToLibrary(id, opening, undefined, replaces)
       : { ok: false, message: 'That component is no longer in this project.' }
   );

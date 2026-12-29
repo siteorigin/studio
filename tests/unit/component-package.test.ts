@@ -1313,6 +1313,20 @@ describe('component packages: export and import (#371)', () => {
     };
     const wrongMark = await importInto(dest, writePackage(JSON.stringify({ ...good, definitions: [marked] })));
     expect(wrongMark.error?.message).toMatch(/is damaged: its property "hours" is marked wrongly: published must be true, or left out/);
+    // So is the visitor text a text box shows while it is empty (#7058).
+    const unknownText = {
+      ...marked,
+      properties: { button: { type: 'string', label: 'Button', default: '', placeholderFrom: 'formSubmitted' } }
+    };
+    const wrongText = await importInto(dest, writePackage(JSON.stringify({ ...good, definitions: [unknownText] })));
+    expect(wrongText.error?.message).toMatch(/its property "button" is marked wrongly: placeholderFrom must name a piece of visitor text/);
+    const label = { type: 'string', label: 'Label', default: '', placeholderFrom: 'formSubmit' };
+    const nestedText = {
+      ...marked,
+      properties: { button: { type: 'object', label: 'Button', fields: { label }, default: { label: '' } } }
+    };
+    const wrongField = await importInto(dest, writePackage(JSON.stringify({ ...good, definitions: [nestedText] })));
+    expect(wrongField.error?.message).toMatch(/its property "button" is marked wrongly: only a component's own text property/);
     // Nor is a list's field ever marked, a table as one too: the projection never reads one there.
     const rows = {
       type: 'list',

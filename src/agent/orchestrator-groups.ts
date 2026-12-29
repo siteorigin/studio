@@ -7,8 +7,9 @@ import { buttonReadHint, preservedButton } from './local-buttons';
 import { itemPositionHint, listRewrite, namedList, quotedItem } from './local-items';
 import { copyOnly, requestedCopy, requestedOpening, starterRewrite } from './paragraph';
 import { quotedPassages, quotedReplacement } from './quoted-text';
+import { selectionSpacing } from './selection-spacing';
 import { buttonRequest, phoneStackRequest } from './selection';
-import { projectReadWindow, repeatedProjectReads } from './read-guard';
+import { projectReadWindow, repeatedProjectReads, repeatsProjectReadCycle, revisitedProjectReads } from './read-guard';
 import {
   headingEdit,
   latestSectionRead,
@@ -26,7 +27,7 @@ import { updateBriefTool } from './brief-tools';
 import { definitionTarget } from './definition';
 import { recordedEditorContext } from './editor-message';
 import { retrieveExamples } from './examples';
-import { canEditContracts } from './scope';
+import { canEditContracts, pageLabel } from './scope';
 import { updateTasksTool } from './task-tools';
 import {
   COMPONENT_BUILD_GROUPS,
@@ -62,6 +63,7 @@ import {
   wireOrder
 } from './tools';
 import type { ToolDefinition } from './types';
+import { currentPhoneReview, phoneMenu } from './local-component-repairs';
 import { redirectsToPage } from '@shared/redirects';
 import { draftTools } from './variations';
 import type { RunAttempt } from './orchestrator-attempt';
@@ -215,8 +217,14 @@ function firstSections(attempt: RunAttempt) {
 export function wordsOpen(attempt: RunAttempt, g: ToolGroup): boolean {
   const { teacher, groupAsked } = attempt;
   if (g === 'page_manage' && attempt.removalTarget) return true;
+  // Its own list tool, or a small model restyles and blanks the items it was asked to take out.
+  if (g === 'selection_fields' && groupAsked[g] && attempt.ad.onDevice && !teacher) return true;
   // Keep the local editing menu small until there is a change to check.
   // Then offer requested checks without spending a turn on request_tools.
+  if ((g === 'checks' || g === 'advanced_styles') && attempt.phoneReview) {
+    const review = currentPhoneReview(attempt);
+    if (review && (g === 'checks' || (review.offer?.revision === attempt.session.revision && !attempt.mutated))) return true;
+  }
   if (g === 'checks' && attempt.mutated && attempt.ad.onDevice && !teacher) return groupAsked.checks;
 
   return (
@@ -234,7 +242,7 @@ export function branchOpen(attempt: RunAttempt, g: ToolGroup): boolean {
 
 /**
  * The group a whole-site request's editor view is directly about, open from its first step whatever its words
- * (#5496): the SEO view's search settings, the open post's entries and the open collection layout's layouts. Read
+ * (#5496): the search settings of the SEO view and of a collection's index, the open post's entries and the open collection layout's layouts. Read
  * against the run's reach now, so a run the author lets reach the whole site part way through opens it then.
  */
 export function viewOpen(attempt: RunAttempt, g: ToolGroup): boolean {
@@ -243,7 +251,7 @@ export function viewOpen(attempt: RunAttempt, g: ToolGroup): boolean {
   if (attempt.authority.kind !== 'site') return false;
   switch (g) {
     case 'seo':
-      return !!userMsg.context?.seo;
+      return !!userMsg.context?.seo || !!userMsg.context?.listing;
     case 'collection_entries':
       return !!userMsg.context?.post;
     case 'collection_layouts':
@@ -326,6 +334,46 @@ function withLibraryTools(attempt: RunAttempt, t: RunTools, open: (g: ToolGroup)
     : t;
 }
 
+/** A reference page is never the new page's destination. Use the same
+ * tools in group probes so that section details and page options stay reachable. */
+function newPageTools(attempt: RunAttempt, available: RunTools, open: (g: ToolGroup) => boolean): RunTools | undefined {
+  const { localNewPage, stubsNamed, startState, session } = attempt;
+  if (
+    !localNewPage ||
+    available.mode !== 'site' ||
+    turnSteers(attempt.msg).length ||
+    !available.tools.some((t) => t.name === 'upsert_page_with_sections')
+  )
+    return;
+  // Restore the usual menu after the first write. If the editor asks
+  // the model to finish a new stub, aim the retry at that page alone.
+  const [incomplete] = stubsNamed.size === 1 ? stubsNamed : [];
+  const finish = incomplete && !Object.hasOwn(startState.pages, incomplete) ? session.state.pages[incomplete] : undefined;
+  if (attempt.mutated && !finish) return;
+  const route = finish?.route ?? localNewPage.route;
+  // After one complete reference, let the model use that information.
+  // Page options still open the full reference material when needed.
+  const hasReference =
+    !finish && (route || localNewPage.menu) && !open('page_options') && latestSectionRead(attempt.items ?? [])?.wholePage;
+  const description = finish
+    ? 'Finish the new page at the given address. Send the missing sections with their text in props.'
+    : hasReference
+      ? 'Create the new page with all sections in order. Put each section’s text in props. For more references request page_options.'
+      : 'Create the new page in one call. Use a new slug and include all sections.';
+  const tools = available.tools
+    .filter(
+      (t) => t.name === 'upsert_page_with_sections' || (ASK_TOOLS.includes(t.name as ToolName) && !(hasReference && t.name === 'read_page'))
+    )
+    .map((t) => {
+      if (t.name !== 'upsert_page_with_sections') return t;
+      const properties = t.parameters.properties as Record<string, unknown>;
+      const parameters = route ? { ...t.parameters, properties: { ...properties, slug: { type: 'string', enum: [route] } } } : t.parameters;
+      return { ...t, brief: description, description, parameters };
+    });
+  const buildingPage = finish ? { route, finish: { pageId: finish.id, label: pageLabel(finish.title) } } : localNewPage;
+  return { ...available, buildingPage, tools };
+}
+
 /** The run's tools with each tool group open as `open` says. */
 function buildTools(attempt: RunAttempt, open: (g: ToolGroup) => boolean): RunTools {
   const {
@@ -378,6 +426,7 @@ function buildTools(attempt: RunAttempt, open: (g: ToolGroup) => boolean): RunTo
             capabilities: attempt.toolCaps,
             openGroup: open,
             firstSections: firstSections(attempt),
+            pageMenu: !attempt.mutated && !turnSteers(attempt.msg).length ? attempt.localNewPage?.menu : undefined,
             codeEnabled,
             // Contract edits are visual changes to managed components: offered whenever the run may change a component's
             // design (the whole site, a component edited everywhere, or a selection inside one), with or without
@@ -454,6 +503,8 @@ function buildTools(attempt: RunAttempt, open: (g: ToolGroup) => boolean): RunTo
       session.state
     )
   );
+  const builder = newPageTools(attempt, available, open);
+  if (builder) return builder;
   // These actions come from read_page, not request_tools. Keep the hint
   // identical in the current menu and in each group probe so read_page stays
   // in the stable prefix when a group opens.
@@ -700,6 +751,31 @@ function focusedSelection(attempt: RunAttempt, actual: RunTools): RunTools | und
     return;
   const state = attempt.session.state;
   const request = attempt.userMsg.text;
+  const single = actual.tools.find((t) => t.name === 'set_selected_style');
+  const spacing = single && selectionSpacing(state, attempt.selected, request, attempt.session.revision);
+  if (spacing) {
+    const one = (value: string) => ({ type: 'string', enum: [value] });
+    const description =
+      'Set the selected section at the requested size. For a relative value Studio chooses the adjacent spacing step from this site.';
+    return {
+      ...actual,
+      selectionFocus: spacing,
+      tools: [
+        {
+          ...single,
+          brief: description,
+          description,
+          parameters: {
+            type: 'object',
+            properties: { scope: one(spacing.scope), property: one(spacing.property), value: one(spacing.value) },
+            required: ['scope', 'property', 'value'],
+            additionalProperties: false
+          }
+        },
+        ...actual.tools.filter((t) => t.name === 'request_clarification' || t.name === 'request_wider_scope')
+      ]
+    };
+  }
   const button = actual.tools.some((t) => t.name === 'set_selected_button') && buttonRequest(state, attempt.selected, request);
   const focus = button
     ? { name: 'set_selected_button' as const, button }
@@ -791,6 +867,15 @@ export function runTools(attempt: RunAttempt): RunTools {
   const actual = buildTools(attempt, (g) => groupOpen(attempt, g));
   // The first menu is assembled before writeRequest populates attempt.ctx.
   const context = attempt.userMsg.context;
+  // Component Studio's isolated preview is not available in Ask. Keep
+  // only reads the current design already offers for an explicit review.
+  if (attempt.componentReviewOnly) {
+    const tools = actual.tools.filter(
+      (t) => t.name === 'inspect_component' || t.name === 'read_source' || ASK_TOOLS.includes(t.name as ToolName)
+    );
+    const read = { ...actual, tools };
+    return phoneMenu(attempt, read) ?? read;
+  }
   if (
     attempt.ask &&
     attempt.ad?.onDevice &&
@@ -831,20 +916,52 @@ export function runTools(attempt: RunAttempt): RunTools {
       };
     }
   }
+  const excerpt = attempt.localExcerpt;
+  if (excerpt && actual.mode === 'entry') {
+    if (excerpt.offset !== null) return { ...actual, tools: actual.tools.filter((t) => t.name === 'read_collection_entry') };
+    if (excerpt.intent === 'suggest') return { ...actual, tools: [] };
+    const read = actual.tools.filter((t) => t.name === 'read_collection_entry' || t.name === 'request_clarification');
+    if (excerpt.intent === 'read' || attempt.mutated) return { ...actual, tools: read };
+    const { collectionId, entryId } = excerpt.target;
+    const custom = excerpt.intent === 'custom';
+    const description = custom
+      ? 'Change only this post’s excerpt as requested. Preserve the entire article.'
+      : 'Choose the single sentence that best describes the subject named in the title. Save the exact sentence, including its punctuation, as the excerpt.';
+    const parameters = requiredFields({
+      collectionId: { type: 'string', enum: [collectionId] },
+      entryId: { type: 'string', enum: [entryId] },
+      excerpt: custom
+        ? excerpt.clear
+          ? { type: 'string', enum: [''] }
+          : { type: 'string', minLength: 1, maxLength: 320 }
+        : { type: 'string', enum: excerpt.sentences }
+    });
+    const tools: ToolDefinition[] = actual.tools
+      .filter((t) => t.name === 'upsert_collection_entry')
+      .map((t) => ({ ...t, description, brief: description, parameters }));
+    if (custom) tools.push(...read);
+    return { ...actual, tools };
+  }
   const limited = focusedSelection(attempt, actual);
   if (limited) return limited;
-  if (attempt.localBrandColor && actual.mode === 'site' && !turnSteers(attempt.msg).length) {
+  const offer = attempt.localBrand;
+  if (offer && actual.mode === 'site' && !turnSteers(attempt.msg).length) {
     const brand = actual.tools.find((t) => t.name === 'update_site_brand');
     if (brand) {
-      const description = 'Change the brand color and its derived shades. Keep the existing light backgrounds and other colors.';
-      const parameters = requiredFields({ brandColor: { type: 'string', enum: [attempt.localBrandColor] } });
-      const tools = actual.tools.filter((t) => ASK_TOOLS.includes(t.name as ToolName));
-      if (!attempt.mutated) tools.unshift({ ...brand, description, brief: description, parameters });
-      return { ...actual, tools };
+      const description = offer.palette
+        ? 'Change the brand color and its derived shades. Keep the existing light backgrounds and other colors.'
+        : 'Apply the supplied site details together in one call.';
+      const fields = Object.entries(offer.values).map(([name, value]) => [name, { type: 'string', enum: [value] }]);
+      const tools = offer.palette ? actual.tools.filter((t) => ASK_TOOLS.includes(t.name as ToolName)) : [];
+      if (!attempt.mutated)
+        tools.unshift({ ...brand, description, brief: description, parameters: requiredFields(Object.fromEntries(fields)) });
+      return { ...actual, tools, localBrand: offer };
     }
   }
   // The guard keeps the original read receipts even when the prompt budget
   // has shortened one. Only the next local request needs this reminder.
+  const phone = phoneMenu(attempt, actual);
+  if (phone) return phone;
   const last = attempt.items?.at(-1);
   if (
     attempt.toolCaps.sectionEdits &&
@@ -852,10 +969,16 @@ export function runTools(attempt: RunAttempt): RunTools {
     !attempt.delegation &&
     last?.kind === 'tool_result' &&
     !last.isError &&
-    attempt.recentReadResults.size >= 2 &&
-    repeatedProjectReads(projectReadWindow(attempt.items, new Map(attempt.recentReadResults))) >= 2
-  )
-    actual.repeatedRead = true;
+    attempt.recentReadResults.size >= 2
+  ) {
+    const reads = projectReadWindow(attempt.items, new Map(attempt.recentReadResults), attempt.recentReadResults.size);
+    const repeated = repeatedProjectReads(reads) >= 2 || repeatsProjectReadCycle(reads, 2);
+    if (repeated || (attempt.ad.onDevice && !attempt.teacher && revisitedProjectReads(reads, 2))) actual.repeatedRead = true;
+    // Pause a single repeated lookup for one step while creating a page.
+    // Keep a batch of references available until the normal cycle limit.
+    if (actual.buildingPage && repeated && last.name === 'read_page' && reads.at(-2)?.kind === 'assistant')
+      actual.tools = actual.tools.filter((t) => t.name !== 'read_page');
+  }
   if (
     attempt.toolCaps.pageEvidence &&
     attempt.ask &&
@@ -870,7 +993,11 @@ export function runTools(attempt: RunAttempt): RunTools {
     const { describer: _describer, ...kept } = actual;
     return { ...kept, tools: actual.tools.filter((t) => REBUILD_TOOLS.includes(t.name as ToolName)), rebuild: attempt.rebuild };
   }
-  if ((actual.mode === 'site' || actual.mode === 'page') && actual.tools.some((t) => t.name === 'upsert_page_with_sections')) {
+  if (
+    !actual.buildingPage &&
+    (actual.mode === 'site' || actual.mode === 'page') &&
+    actual.tools.some((t) => t.name === 'upsert_page_with_sections')
+  ) {
     const authority = sectionEditAuthority(attempt);
     if (authority?.kind === 'site') actual.sharedLinks = true;
     const read = sectionRead(attempt);

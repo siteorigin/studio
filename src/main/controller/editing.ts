@@ -10,6 +10,7 @@ import type {
   SavedInsertPlace,
   SavedInsertResult,
   RestoreVersionItemResult,
+  HistoryStepExpectation,
   RestoreReviewed,
   RestoreVersionResult,
   StorageInfo,
@@ -472,12 +473,7 @@ export class EditingCoordinator {
    * opening of the project History was shown for: a choice left over from a project that has since closed never
    * reaches another one.
    */
-  stepHistory(
-    entryId: string,
-    direction: 'undo' | 'redo',
-    expected: { revision?: number; count?: number },
-    key: string
-  ): Promise<ApplyResult> {
+  stepHistory(entryId: string, direction: 'undo' | 'redo', expected: HistoryStepExpectation, key: string): Promise<ApplyResult> {
     if (!this.context.session || !key || this.peers.lifecycle.workspaceKey !== key)
       return Promise.resolve({
         ok: false,

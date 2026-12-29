@@ -73,6 +73,6 @@ export function withMeasuredScheme(report: unknown, scheme: PaletteScheme | unde
   if ((report as { error?: unknown }).error) return scheme ? { ...report, scheme } : report;
   const { colorScheme, ...rest } = report as Record<string, unknown>;
   if (!scheme) return rest;
-  if (colorScheme !== scheme) return { error: `The preview did not show the page in its ${scheme} colors.`, scheme };
+  if (colorScheme !== scheme) return { error: `The preview did not show the page in its ${scheme} colors.`, scheme, schemeMismatch: true };
   return { ...rest, scheme };
 }

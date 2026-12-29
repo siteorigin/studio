@@ -1958,7 +1958,7 @@ step('#817, #884: a site exports with nothing to fix only once the dialog lists 
   // The receipt (#6865): the verdict and the file, then what to see to and what else is worth checking.
   const outcome = dialog.locator('.export-done');
   // #884: what the dialog lists to fix before the export is said with its result, never contradicted by "Nothing to fix."
-  const counted = (await dialog.getByTestId('export-health-summary').locator('span').first().innerText()).trim();
+  const counted = (await dialog.getByTestId('export-health-summary').innerText()).trim();
   assert.match(counted, /^3 search and sharing suggestions\b/, `the blank site has no publisher, description or sharing image: ${counted}`);
   const listed = /In Project health:\s+3 search and sharing suggestions\b/;
   await intoFolder();

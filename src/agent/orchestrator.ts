@@ -1,5 +1,6 @@
 import { RunAttempt, type AttemptControl, type AttemptOwner, type Handoff } from './orchestrator-attempt';
 import { runAttempt } from './orchestrator-loop';
+import { answerOnly } from './quoted-text';
 import { carryCaptures, readParts, requestMessageOf, shapeRefusal, targetRefusal } from './orchestrator-admission';
 import { branchDirections, tryVariations, type FanOutOwner, type SharedStartupBrief } from './orchestrator-variations';
 import {
@@ -595,6 +596,12 @@ export class Orchestrator extends ConversationStore {
     if (off) return off;
     const parts = readParts(text, context, session, delegation, recipient);
     if (!parts.ok) return parts;
+    // The composer can still be in Edit when the author explicitly asks
+    // for an explanation only. Use the ordinary read-only path, including
+    // the tool checks and the transcript used for a retry. Component
+    // Studio keeps its own read tools for checking designs in isolation.
+    if (context.mode !== 'ask' && !delegation && !variation && !context.task && !context.component && answerOnly(text))
+      context = { ...context, mode: 'ask', scope: undefined };
     const { mentions, intended } = parts;
     const runId = newId('run');
     const { userMsg, stored } = requestMessageOf(text, context, parts);

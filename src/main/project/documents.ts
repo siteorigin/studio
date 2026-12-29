@@ -214,6 +214,14 @@ function textOf(doc: object, kept: WeakMap<object, string> = texts, stored: () =
   return text;
 }
 
+/** Compare files by path and content. An editor adds them in creation
+ * order and a full read can return them in directory order. */
+export function sameDocs(a: ReadonlyMap<string, string>, b: ReadonlyMap<string, string>): boolean {
+  if (a.size !== b.size) return false;
+  for (const [path, text] of a) if (b.get(path) !== text) return false;
+  return true;
+}
+
 /** Serialize the canonical documents. Keys are project-relative paths. */
 export function stateToDocs(state: ProjectState): Map<string, string> {
   const docs = new Map<string, string>();

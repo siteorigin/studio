@@ -31,7 +31,9 @@ export interface ComponentInspector {
   run(
     req: { steps: ComponentPreviewStep[]; measure?: ComponentPreviewMeasure },
     signal: AbortSignal,
-    current: () => boolean
+    current: () => boolean,
+    /** A draft's files belong to this batch alone. Concurrent checks keep their own source. */
+    prepare?: ComponentBatchDeps['prepare']
   ): Promise<ComponentPreviewResult[]>;
   /** Call off every batch under way, and destroy every window. */
   dispose(): void;
@@ -82,14 +84,14 @@ export function createComponentInspector(opts: ComponentInspectorOptions): Compo
       });
 
   return {
-    run(req, signal, current) {
+    run(req, signal, current, prepare = opts.prepare) {
       const stop = AbortSignal.any([signal, ending.signal]);
       return runComponentBatch(
         req,
         {
           revision: opts.revision,
           preview: opts.preview,
-          prepare: opts.prepare,
+          prepare,
           release: opts.release,
           get timing() {
             return opts.timing;

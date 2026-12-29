@@ -2696,6 +2696,18 @@ describe.skipIf(!browserInstalled)('chat messages render only when they change (
     expect(await page.evaluate("so.calls('ai.send')")).toEqual([]);
   });
 
+  it('shows a copyable draft after an unchanged edit without an issue or retry', async () => {
+    await page.evaluate("so.ended('no-changes', 'edit')");
+    await page.evaluate("so.result({ ask: false, summary: 'Nothing changed.', replacementDraft: '£52' })");
+    const turn = page.locator('[data-message-id="m_live"]');
+    const draft = turn.locator('.result-draft');
+    expect(await draft.locator('p').textContent()).toBe('£52');
+    expect(await draft.getByRole('button', { name: 'Copy draft' }).isVisible()).toBe(true);
+    expect(await turn.getByRole('button', { name: /Undo all|Edit and try again/ }).count()).toBe(0);
+    await page.evaluate("so.result({ ask: true, replacementDraft: '£52' })");
+    expect(await draft.count()).toBe(0);
+  });
+
   it('keeps a failed replacement separate from the site and composer, with a plain copy action', async () => {
     const text = '**Next steps**\n\n[Meet us](https://example.com/)';
     await page.evaluate("so.ended('failed')");

@@ -6,7 +6,8 @@
  * pixels leave the app. Pure but for what `deps` gives, so it is tested without Electron.
  */
 import type { InspectLayoutOptions } from '@shared/api';
-import type { ProjectState } from '@shared/types';
+import type { ElementRef, ProjectState } from '@shared/types';
+import type { ListTarget } from './capture-area';
 import type { PaletteScheme } from '@shared/color-scheme';
 import { descOf } from '@shared/model';
 import {
@@ -24,7 +25,10 @@ import {
  * `pageId`: a page's or an entry's ID, or a published entry's or a collection index's address (see measuredTree).
  * `targets`: only these elements are measured; `focus`: only findings on these elements are listed.
  */
-export type LayoutRequest = { requestId: string; pageId: string; width: number } & InspectLayoutOptions;
+export type LayoutOptions = Omit<InspectLayoutOptions, 'targets'> & {
+  targets?: Array<ElementRef | ListTarget>;
+};
+export type LayoutRequest = { requestId: string; pageId: string; width: number } & LayoutOptions;
 
 /**
  * What a page is measured as when it is not the open project's page in the preview (#5176): a variation's draft, its
@@ -157,8 +161,18 @@ export async function inspectLayoutPage(req: LayoutRequest, deps: LayoutDeps): P
   // The address the first load was asked at, once the preview had published it: a page moved since is measured by a later
   // check, not by a second load of an address where the preview may still serve another page (an entry's old one).
   let routeAt: string | undefined;
+  let mountedPath: string | undefined;
+  // A proposal is served from its own temporary address. A sibling snapshot can have exactly the same sections.
+  const wrongPage = (r: unknown) => {
+    const report = r as { path?: string; error?: string } | null;
+    if (mountedPath !== undefined) return !report?.error && typeof report?.path === 'string' && report.path !== mountedPath;
+    return elsewhere(state(), req.pageId, r);
+  };
   // Prepared again as the preview publishes, the load is asked at the address it was last given.
-  let report = await measure(req, 1, deps, (route) => (routeAt = route));
+  let report = await measure(req, 1, deps, (route, url) => {
+    routeAt = route;
+    if (deps.pageUrl) mountedPath = new URL(url).pathname;
+  });
   // A second look shows the same palette as the first, whatever the canvas switched to meanwhile.
   const measuredIn = (report as { scheme?: unknown } | null)?.scheme;
   if (measuredIn === 'light' || measuredIn === 'dark') req = { ...req, scheme: measuredIn };
@@ -169,26 +183,24 @@ export async function inspectLayoutPage(req: LayoutRequest, deps: LayoutDeps): P
   const unfound = (r: unknown) =>
     Array.isArray((r as { targets?: unknown } | null)?.targets) &&
     (r as { targets: Array<{ elements?: unknown[] } | null> }).targets.some((t) => !t?.elements?.length);
-  const behind = (r: unknown) =>
-    elsewhere(state(), req.pageId, r) ||
-    indexMismatch(state(), req.pageId, r) ||
-    missingSections(state(), req.pageId, r).length ||
-    missingImages(state(), req.pageId, r).length ||
-    staleImages(state(), req.pageId, r).length ||
-    unfound(r);
-  if (behind(report) || failedImages(report)) {
+  // A cold frame can answer before its palette takes effect. Recheck it once, discarding all evidence from the
+  // unconfirmed palette. An ordinary failure (for example a timeout) does not get a second deadline.
+  const mismatch = (report as { schemeMismatch?: unknown } | null)?.schemeMismatch === true;
+  const unreliable =
+    mismatch ||
+    failedImages(report) ||
+    wrongPage(report) ||
+    indexMismatch(state(), req.pageId, report) ||
+    missingSections(state(), req.pageId, report).length > 0 ||
+    missingImages(state(), req.pageId, report).length > 0 ||
+    staleImages(state(), req.pageId, report).length > 0;
+  if (unreliable || unfound(report)) {
     const first = report;
-    const absentOnly =
-      !failedImages(report) &&
-      !elsewhere(state(), req.pageId, report) &&
-      !indexMismatch(state(), req.pageId, report) &&
-      missingSections(state(), req.pageId, report).length === 0 &&
-      missingImages(state(), req.pageId, report).length === 0 &&
-      staleImages(state(), req.pageId, report).length === 0;
-    await deps.pause(RETRY_MS);
+    // A fresh frame can take the palette immediately. Only a stale preview needs time to catch up.
+    if (!mismatch) await deps.pause(RETRY_MS);
     report = await measure(req, 2, deps);
     // Asked again only because an element rendered nowhere: a second load that fails leaves the first one's answer.
-    if (absentOnly && (!report || typeof report !== 'object' || (report as { error?: unknown }).error)) report = first;
+    if (!unreliable && (!report || typeof report !== 'object' || (report as { error?: unknown }).error)) report = first;
   }
   const missing = missingSections(state(), req.pageId, report);
   const now = measuredTree(state(), req.pageId);
@@ -198,7 +210,7 @@ export async function inspectLayoutPage(req: LayoutRequest, deps: LayoutDeps): P
   if (
     (now && routeAt !== undefined && now.route !== routeAt) ||
     (page && missing.length && missing.length === page.rootIds.length) ||
-    elsewhere(state(), req.pageId, report) ||
+    wrongPage(report) ||
     indexMismatch(state(), req.pageId, report) ||
     missingImages(state(), req.pageId, report).length ||
     staleImages(state(), req.pageId, report).length
@@ -207,6 +219,7 @@ export async function inspectLayoutPage(req: LayoutRequest, deps: LayoutDeps): P
   // Deleted, or left without a page, while it was measured: nothing could tell whose page the load showed.
   if (state() && !page && !(report as { error?: unknown } | null)?.error) report = { error: NO_SUCH_PAGE };
   if (report && typeof report === 'object') {
+    if (mountedPath !== undefined && 'path' in report && report.path === mountedPath) report.path = routeAt;
     // The section and image address lists are only for these checks; they are not evidence for the AI.
     delete (report as { sections?: unknown }).sections;
     delete (report as { archive?: unknown }).archive;
@@ -220,7 +233,7 @@ export async function inspectLayoutPage(req: LayoutRequest, deps: LayoutDeps): P
 }
 
 /** One load of the page, against the project and preview as they are once it may start. */
-function measure(req: LayoutRequest, attempt: number, deps: LayoutDeps, at?: (route: string) => void): Promise<unknown> {
+function measure(req: LayoutRequest, attempt: number, deps: LayoutDeps, at?: (route: string, url: string) => void): Promise<unknown> {
   return deps.load(attempt, () => {
     const preview = deps.preview();
     const page = measuredTree(deps.state(), req.pageId);
@@ -228,7 +241,7 @@ function measure(req: LayoutRequest, attempt: number, deps: LayoutDeps, at?: (ro
     if (!page) return { answer: { error: NO_SUCH_PAGE } };
     const url = deps.pageUrl ? deps.pageUrl(page.route) : preview + page.route;
     if (url === null) return { answer: { error: 'The preview is not running.' } };
-    at?.(page.route);
+    at?.(page.route, url);
     return {
       url,
       width: req.width,
@@ -239,7 +252,7 @@ function measure(req: LayoutRequest, attempt: number, deps: LayoutDeps, at?: (ro
       command: () => {
         // Elements asked for are found as the canvas finds a selection, against the project as it is now.
         const now = deps.state();
-        const targets = Array.isArray(req.targets) && now ? req.targets.map((t) => descOf(now, t)) : undefined;
+        const targets = Array.isArray(req.targets) && now ? req.targets.map((t) => ('list' in t ? t : descOf(now, t))) : undefined;
         // `focus`: only findings on these elements are listed (validate_project narrowed to them).
         const focus = Array.isArray(req.focus) ? req.focus : undefined;
         // `animations`: an entrance under way is let end, so a box part way in is not measured as overflow.
@@ -251,6 +264,7 @@ function measure(req: LayoutRequest, attempt: number, deps: LayoutDeps, at?: (ro
           ...(deps.timing ? { timing: true } : {}),
           ...(targets ? { targets } : {}),
           ...(req.markup && targets ? { markup: true } : {}),
+          ...(req.computed && targets ? { computed: true, ...(req.styleFields ? { styleFields: req.styleFields } : {}) } : {}),
           ...(focus ? { focus } : {})
         };
       }

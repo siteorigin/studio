@@ -4,6 +4,7 @@
  */
 import type { OpenedDesign } from '@shared/api';
 import type { NoteChange } from '@shared/live/notes';
+import type { DraftIds } from '@shared/ids';
 import type { ProjectState } from '@shared/types';
 import type { EditOperation, ToolError } from '@shared/ops';
 import type { GuestRole } from '@shared/live/limits';
@@ -69,6 +70,8 @@ export interface HistoryEntry {
   kept?: string[];
   /** The live-session guest who made this change, by the name the host let them in under (#765); on an AI step, the guest the AI ran for (#769). */
   guestName?: string;
+  /** Display name of a connected agent. Never used to authorize changes. */
+  agentName?: string;
   /**
    * The View as preview the author made this change in (#5206), by the editor's name for it: while that preview is on,
    * only its own steps are undone or redone, and none of them ever joins a step made outside it.
@@ -304,6 +307,7 @@ export interface GeneratedManifest {
  * and, once a batch lands, the state it leaves and the batch's results, for the draft to take.
  */
 export interface DraftBase {
+  readonly ids?: DraftIds;
   readonly state: ProjectState;
   readonly revision: number;
   landed?: { state: ProjectState; results: unknown[] };
@@ -327,6 +331,8 @@ export interface CommitOptions {
   revertsItems?: { runId: string; keys: string[] };
   /** The live-session guest the change is from (see HistoryEntry.guestName), and their admission (HistoryEntry.guestGrant). */
   guestName?: string;
+  /** Display name of a connected agent. Never used to authorize changes. */
+  agentName?: string;
   guestGrant?: string;
   /** What that admission let the guest do (HistoryEntry.guestAccess), and the edit of theirs this change undoes or redoes (HistoryEntry.guestStep). */
   guestAccess?: GuestAccess;

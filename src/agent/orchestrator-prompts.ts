@@ -15,7 +15,8 @@ import { installedFonts } from '@catalogue/fonts';
 import { projectFontFamilies } from '@shared/fonts';
 import { libraryFamiliesToAdd } from './brand';
 import { type ChatImageRef, type ChatTextFile, type ProviderId } from '@shared/api';
-import { CODE_PROPERTIES_HELP, CODE_TEXT_NOTE, TABLE_CODE_CONTRACT, type EditOperation } from '@shared/ops';
+import { CODE_SOURCE_BASICS, CODE_CANVAS, CODE_MOTION_SHORT } from './code-guidance';
+import { CODE_PROPERTIES_HELP, TABLE_CODE_CONTRACT, type EditOperation } from '@shared/ops';
 import { codeWriterSystem } from './code-writer';
 import { blogOf, headerDefinition, COLLECTION_LIST_FIELDS_SHORT, COLLECTION_BROWSE_SHORT } from './project-prompt-facts';
 import type { ProjectState } from '@shared/types';
@@ -53,6 +54,7 @@ import { hasBrief, withBrief } from './brief';
 import { hasOpenTasks, withTasks } from './task-tools';
 import { PROVIDER_LABELS } from '@shared/turn-model';
 import { MAX_CHAT_IMAGES as MAX_ATTACHED_IMAGES } from '@shared/page-folder';
+import { componentTextNodes } from './component-text';
 import { consultInstructions } from './frontier-consult';
 import { deviceAdviceInstructions } from './device-advice';
 import { checkLocalBaseURL } from '@shared/local';
@@ -91,7 +93,7 @@ export const codeDesignIn = (state: ProjectState, id: string) =>
 
 /** A request's selection: none, or an element reference whose parts can be read. */
 /** What the model is told about the component the author is editing everywhere. */
-export function editingComponent(state: ProjectState, component: { id: string; name: string }) {
+export function editingComponent(state: ProjectState, component: { id: string; name: string }, showText = false) {
   const def = state.components[component.id];
   // A code component is its Svelte source and its properties (#1410).
   if (def?.kind === 'code')
@@ -101,7 +103,22 @@ export function editingComponent(state: ProjectState, component: { id: string; n
       kind: 'code',
       note: 'Edit everywhere: this is a code component, and every placement shows a change to it. Its design is its Svelte source and its properties.'
     };
+  // A compact list gives a small model the actual text node IDs together
+  // with their defaults. Longer or richer fields still need a full read.
+  const lines = showText && def?.tree ? componentTextNodes(def, def.tree).filter((r) => r.field === 'text') : [];
+  const textNodes =
+    lines.length >= 2 && lines.length <= 6
+      ? lines.map((row, i) => ({
+          line: i + 1,
+          nodeId: row.nodeId,
+          tag: row.tag,
+          ...(row.text !== undefined && row.text.length <= 96 ? { text: row.text } : {}),
+          ...(row.binding ? { binding: row.binding } : {}),
+          ...(row.uses ? { uses: row.uses } : {})
+        }))
+      : undefined;
   return {
+    ...(textNodes ? { textNodes } : {}),
     id: component.id,
     name: def?.name ?? component.name,
     // Its top-level node, the component's root, which new content goes inside (a design from an older version may
@@ -459,6 +476,8 @@ export function assignmentKeyFor(name: string, args: string, revision: number): 
       'set_selected_button',
       'set_selected_colors',
       'stack_selected_grid',
+      'edit_definition_node',
+      'style_definition_element',
       'update_selected_props',
       'style_selected_element',
       'edit_selected_list',
@@ -470,6 +489,8 @@ export function assignmentKeyFor(name: string, args: string, revision: number): 
   try {
     const parsed = JSON.parse(args) as {
       action?: string;
+      exposeAsPart?: unknown;
+      hoverPreset?: unknown;
       expectedRevision?: number;
       operations?: Array<{ type?: string; value?: unknown; field?: string; itemId?: string }>;
     };
@@ -493,6 +514,10 @@ export function assignmentKeyFor(name: string, args: string, revision: number): 
         return null;
       return name + ':' + sortedJson(rest);
     }
+    // The design is fixed for this request. Only repeat assignments,
+    // never adding a part or applying a preset over the current rules.
+    if (name === 'edit_definition_node' && parsed.exposeAsPart !== undefined) return null;
+    if (name === 'style_definition_element' && parsed.hoverPreset !== undefined) return null;
     if (name === 'edit_section' && parsed.action !== 'set') return null;
     if (name === 'edit_selected_list' && parsed.action !== 'update') return null;
     if (name === 'edit_selected_table' && !['setCell', 'renameColumn', 'alignColumn', 'setRowKind'].includes(parsed.action ?? ''))
@@ -1064,20 +1089,13 @@ const componentBuildGuidance = (
 - Place it on a page (placeOnPage, or node.insert { definitionId }) only when the user asks for it there; otherwise it waits in the Components panel, under Your components. Finish by saying what you made and what an author can change on each placement.`;
 
 /**
- * What new source must be to compile (the checks compile in runes mode), said before the first draft so it is not
- * learned from a refused one (#1113). In the instructions, since a grammar-constrained model reads no schema descriptions.
- */
-const CODE_SOURCE_BASICS = `Writing a code component's source (component.createCode): it compiles in Svelte 5 runes mode. Take props with let { title = 'Hello' } = $props(); export let, $$props, $$restProps and $: statements are rejected. Keep state that changes in $state(), computed values in $derived() and side effects in $effect(). Handle events with attributes such as onclick={...}, not on:click.`;
-/**
  * Motion written in code (#3512): the motion rulebook (#3499) as it applies to code, and the helpers (#3508,
  * generator/motion.ts) to reach for before an observer, a transition or an animation of its own. Screenshots show
  * motion at rest, so the run's report says its timing was not checked.
  */
 const CODE_MOTION = `Motion in code: reach first for the motion helpers, Svelte actions from import { reveal, revealWords, scrollProgress, marquee } from '../runtime/motion.js'. use:reveal brings an element in as it first scrolls into view: { effect: 'fade' | 'lift' | 'scale', from: 'above', delay: 1 to 3 } (steps, so parts that scroll in together come in one after another); use:reveal={{ stagger: true }} on a short list brings its items in one after another; use:revealWords brings a plain-text heading in word by word; use:scrollProgress sets --so-scroll-progress (0 to 1) for gentle parallax, read by a child's transform (var(--so-scroll-progress, 0)); use:marquee={{ paused }} moves a row of logos past, with a button to pause it. reveal and revealWords play once, at the site's motion speed, and leave what is on screen when the page loads as it is; all four hold still without JavaScript, in print and for a visitor who asks for reduced motion. A first screen that comes in as the page opens (a hero's heading, then its text, then its button) is a CSS animation of opacity and transform written inside @media screen and (prefers-reduced-motion: no-preference), each part's animation-delay about 0.1s after the last, with the site's ease, cubic-bezier(0.22, 1, 0.36, 1). Never write your own IntersectionObserver, hide content until a script shows it (opacity: 0, visibility: hidden, an {#if} set once mounted), or use a Svelte transition, a tween or a CSS animation without a reduced-motion path (@media (prefers-reduced-motion: reduce), or prefersReducedMotion from svelte/motion). Animate opacity and transforms only, travel about 12px, keep fades well under a second, and leave the header, footer, navigation and long-form text still. Fix what codeWarnings in a change's result name. The app checks that a changed component's content shows once its motion settles and with reduced motion, never the timing: when you write motion, say that its timing was not checked.`;
-/** CODE_MOTION in brief, for a small site run widened for a component. */
-const CODE_MOTION_SHORT = `Motion in code: use the helpers from '../runtime/motion.js' (use:reveal with effect, from and delay 1 to 3, or stagger: true for a short list; use:revealWords; use:scrollProgress; use:marquee), never an observer of your own, content hidden until a script shows it, or a transition or animation with no prefers-reduced-motion path. Say that the motion's timing was not checked.`;
 /** How code draws a table property (#3444, #3453) and what data-so-text is for: left out of a small site run widened for a component, which has no room for it. */
-const CODE_SOURCE_GUIDANCE = `${CODE_SOURCE_BASICS} ${TABLE_CODE_CONTRACT} ${CODE_TEXT_NOTE} ${CODE_MOTION}`;
+const CODE_SOURCE_GUIDANCE = `${CODE_SOURCE_BASICS} ${TABLE_CODE_CONTRACT} ${CODE_CANVAS} ${CODE_MOTION}`;
 
 /**
  * The frontier model's system message when a hosted run hands it a component's code (#4923, code-writer.ts): every
@@ -1123,7 +1141,7 @@ function sourcePrompt(code: boolean, constrained: boolean): string {
     return `You help with one code component of a website: editingComponent in <editor_context>. Its Svelte source can only be changed with Developer mode, which is off. Change nothing: say that turning on Developer mode in Settings lets the AI edit its code.
 ${rules}`;
   return `You edit one code component of a website: editingComponent in <editor_context>. Its design is its Svelte source and its properties, and every placement shows each change.
-- read_source returns its source with the revision, hash and propertiesHash a patch needs; read it again after any change, and before a patch when one is refused as stale.
+- read_source returns the revision and hash for a patch. Use find to locate exact code. Read from line 1 for propertiesHash when changing properties. Read again after a change or stale refusal.
 - apply_source_patch changes it, with scope { kind: "component", targetIds: [its id] }: edits that each match exactly once, or the whole source. Pass properties (with expectedPropertiesHash) only to change what authors fill in on each placement; renames carry placements' values to a renamed property.
 - ${CODE_SOURCE_GUIDANCE.replace("Writing a code component's source (component.createCode): it", 'The source')}
 - A patch that does not compile is reported with its errors: fix them in the next patch.
@@ -1405,16 +1423,26 @@ function minimalSplit(
           'Use rewrite_page_copy once. Preserve any exact words the author supplies. When drafting, write for the visitor using just the facts the author gave. The old text identifies fields to replace.'
         ]
       : []),
+    ...(offered('edit_entry_text')
+      ? [
+          'Read the entry, then change its article text with edit_entry_text. For one paragraph use replace with its block number (block 0 is the opening) and only its new words. Use write only for an empty text or a rewrite of all of it. Give savedWords from the result as the length, never your own count.'
+        ]
+      : []),
     ...(!ask && projectHasLocks(state)
       ? ['Content marked locked: true, and everything in it, cannot be changed: leave it, and say the author can unlock it in the editor.']
       : []),
     ...(!ask && offered('upsert_page_with_sections')
       ? [
-          offeredGroups(run.tools.find((t) => t.name === 'request_tools')).includes('page_options')
-            ? run.sharedLinks
-              ? SHARED_LINKS_HINT
-              : PAGE_OPTIONS_HINT
-            : SAMPLE_PRICES_SHORT
+          ...(run.buildingPage && !run.buildingPage.finish
+            ? ['Give the new page one main heading. Set headingLevel to "h1" in its props. Use "h2" for the sections below it.']
+            : []),
+          run.buildingPage?.menu
+            ? `Set ${run.buildingPage.menu === 'header' ? 'addToHeaderNav' : 'addToFooterNav'} to true in the new page call to link it from the ${run.buildingPage.menu}. For other settings request page_options.`
+            : offeredGroups(run.tools.find((t) => t.name === 'request_tools')).includes('page_options')
+              ? run.sharedLinks
+                ? SHARED_LINKS_HINT
+                : PAGE_OPTIONS_HINT
+              : SAMPLE_PRICES_SHORT
         ]
       : []),
     ...(!ask && describerOf(run) ? [describeShort(describerOf(run)!).trim()] : []),

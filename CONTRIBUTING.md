@@ -113,6 +113,22 @@ Other scripts:
 
 Write end-to-end steps with `node:assert/strict` and the helpers in `tests/e2e/harness.mjs` (`eventually` instead of fixed sleeps, `MOD` for Cmd/Ctrl shortcuts), so a broken flow exits non-zero.
 
+## Connecting an external agent to the open project
+
+See [Control the open project with MCP](docs/mcp.md) to connect a client, preview a change and inspect it at phone width. The [author’s guide](documentation/en/editing/ai-agents.md) covers access and review. The [test driver](#driving-the-app-from-codex-or-another-mcp-client) runs a separate copy of Studio.
+
+### Keep the editor and agents in step
+
+The built-in assistant calls the same checked operations directly. Its compact tool set uses the current selection. The external agent supplies stable targets and discovers more contracts on demand. Keep shared behaviour in the editor and assistant operations. The gateway adapts their inputs and results.
+
+- Each batch of site edits goes through the edit pipeline as one Undo step. A proposal is worked out on a copy. Applying it merges by element with whatever happened since. Independent page and section insertions can merge when the reviewed operations still produce the same result. If both changed the same element, Studio names the conflict and keeps the newer work (`src/main/project/session-proposals.ts`).
+- `onlyPages` limits the whole proposal, including later additions. Studio checks it again against the merged documents just before saving.
+- Developer mode, Content mode and locks apply when each call runs and when a proposal lands. An agent's Undo, Redo or restored version leaves locked content alone. Studio asks before an agent changes the author's history.
+- Studio cancels queued edits when the agent disconnects, access is disabled or the project changes. The editor's Stop interrupts a direct edit and rolls it back.
+- Studio asks the author about publishing, permanent deletion, package changes, imported code and project file changes in its own window (`askAuthor` in `src/main/app/agent-gateway.ts`). The answer covers one call. MCP has no operation to answer it. The call returns `running` with `waitingFor: "the user"` and times out after 10 minutes.
+
+A new edit operation, assistant tool or IPC channel fails `tests/unit/agent-gateway-catalogue.test.ts` until it is offered or left out with a reason in `edit-operations.ts`, `agent-tools.ts` or `studio-requests.ts`. Add an ordinary search phrase and a behaviour test. `tests/unit/agent-gateway-cooperation.test.ts` exercises both agents on one project. Run `node tests/e2e/agent-gateway.mjs` against the built app for the full client, preview and export trials.
+
 ## Driving the app from Codex or another MCP client
 
 The test driver the end-to-end scripts use (`tests/driver/`) is also a local MCP server, so Codex or any other MCP client can launch a disposable copy of the built app, look at it and use it as a person would, with no Playwright script. The server is `tests/driver/mcp.ts`: the client starts it and talks to it over stdio, and it is test tooling only, never part of the app or an exported site.

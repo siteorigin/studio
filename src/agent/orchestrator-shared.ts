@@ -37,7 +37,7 @@ import type { ComponentPreviewResult, ComponentPreviewStep } from '@shared/compo
 import type { PreviewControlResult, PreviewControlSettings } from '@shared/preview-control';
 import { type TurnHistory } from '@shared/turns';
 import { type Diagnostic } from '@pipeline/validate';
-import type { AgentModelAdapter } from './types';
+import type { AgentModelAdapter, ToolCall } from './types';
 import type { Route, RouteOptions } from './routing';
 import type { ToolRouter } from './tool-router';
 import type { RunLane } from './run-scheduler';
@@ -121,7 +121,8 @@ export const IMPLICIT_TARGET = new Set([
   'edit_section',
   'rewrite_page_copy',
   'add_section',
-  'move_section'
+  'move_section',
+  'edit_entry_text'
 ]);
 
 export const ALL_OR_NOTHING = new Set([
@@ -139,6 +140,7 @@ export const ALL_OR_NOTHING = new Set([
   'rewrite_page_copy',
   'add_section',
   'move_section',
+  'edit_entry_text',
   'upsert_page_with_sections'
 ]);
 
@@ -640,7 +642,12 @@ export interface OrchestratorDeps {
   /** What the last website export measured of each page's first visit (#1488), for audit_performance; without it the tool says nothing is measured. */
   performance?(): PerformanceStatus | null;
   /** Show and measure a component in isolated previews (see inspect_component); without it the tool says it cannot run. */
-  inspectComponent?(steps: ComponentPreviewStep[], signal?: AbortSignal, scheme?: PaletteScheme): Promise<ComponentPreviewResult[]>;
+  inspectComponent?(
+    steps: ComponentPreviewStep[],
+    signal?: AbortSignal,
+    scheme?: PaletteScheme,
+    draft?: ProjectState
+  ): Promise<ComponentPreviewResult[]>;
   /**
    * Load a page of the preview with motion welcome and with reduced motion, and say whether the content of the
    * placements `targets` shows in each once its motion settles (#3512), ended with `signal`. Without it, a run that
@@ -706,6 +713,8 @@ export interface OrchestratorDeps {
   images?(): AgentImages | null;
   /** Timing spans for the benchmark (scripts/perf, the main process's `perf`); absent or off, they cost nothing. */
   perf?: AgentPerf;
+  /** The benchmark needs the result even when the tool ends the run. Only the model-facing text and error code. */
+  onToolResult?(call: ToolCall, content: string, error?: ToolErrorCode): void;
   /** Learning mode's recorder (#1566), asked as each request is admitted: null or absent while it is off. */
   learning?: () => ChatRecorder | null;
   /** Answers only the current Help question, with explicit permission before a network request. */

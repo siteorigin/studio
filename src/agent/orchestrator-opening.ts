@@ -1,28 +1,41 @@
 /** An attempt's opening: its model, its hold on the project, and the checks that its target is still there. */
 import { themeDefinition } from '@engine/install';
 import { getTree } from '@engine/tree';
-import { sourceHash } from '@pipeline/apply';
 import { contentModeOn } from '@pipeline/content-mode';
 import { localStudentName } from '@shared/ai-students';
-import { type ChatContext, codeModeOff } from '@shared/api';
+import { type ChatContext, codeModeOff, turnSteers } from '@shared/api';
 import { type ArchiveTerm, linkableIndexes } from '@shared/archives';
 import { entryLabel, postEntryNoun } from '@shared/collections';
 import { refExists } from '@shared/model';
 import { rebuildRefusal } from '@engine/theme-rebuild';
+import { newPageAddressProblem } from '@shared/translation-copy';
 import { turnModelTexts } from '@shared/turn-model';
 import type { GraphNode, ProjectState } from '@shared/types';
 import { modelInfo } from './models';
-import { type Authority, liveEntry, liveLayout, requestAuthority, selectionGroupProblem } from './scope';
+import {
+  type Authority,
+  requestedNewPage,
+  liveEntry,
+  liveLayout,
+  pickedItemText,
+  readCodePart,
+  requestAuthority,
+  selectionGroupProblem
+} from './scope';
 import { seoArchive } from './seo-view-context';
 import { teacherFor } from './teacher';
 import { designReferenceScale } from './theme-design-reference';
 import { rebuildBrief } from './theme-rebuild';
 import type { RunAttempt } from './orchestrator-attempt';
-import { askUser } from './orchestrator-questions';
+import { askUser, confirmWrite } from './orchestrator-questions';
+import { localExcerpt } from './local-excerpt';
+import { localBrand } from './local-brand';
 import { quotedItem } from './local-items';
+import { selectedItemReply } from './selected-item';
+import { asksForPagePerItem } from './tool-requests';
 import { withoutQuotedText } from './quoted-text';
 import { setUpAttempt } from './orchestrator-setup';
-import { endBeforeWork, finish } from './orchestrator-ending';
+import { endBeforeWork, endUnusedRun, finish } from './orchestrator-ending';
 import { adCaps, projectDiagnostics } from './orchestrator-project';
 import { UNCHANGED, askDestination } from './orchestrator-prompts';
 import { LIMITS, type RunSession } from './orchestrator-shared';
@@ -77,23 +90,8 @@ async function withCodePartTexts(session: RunSession, authority: Authority): Pro
       ? session.state.components[inst.definitionId]
       : undefined;
   if (def?.kind !== 'code' || def.tree || typeof def.source !== 'string') return authority;
-  const source = def.source;
-  const read = await session.codePartTexts(source).catch(() => null);
-  const own = read && Object.hasOwn(read, authority.part.partId) ? read[authority.part.partId] : null;
-  return {
-    ...authority,
-    part: {
-      ...authority.part,
-      texts: {
-        sourceHash: sourceHash(source),
-        paths: own?.paths ?? [],
-        imageAlts: own?.imageAlts ?? [],
-        keep: own?.keep ?? [],
-        perItem: own?.perItem ?? [],
-        parts: own?.parts ?? []
-      }
-    }
-  };
+  const texts = await readCodePart(def.source, authority.part.partId, session.codePartTexts.bind(session));
+  return { ...authority, part: { ...authority.part, texts } };
 }
 
 /**
@@ -298,7 +296,23 @@ export async function openAttempt(attempt: RunAttempt): Promise<boolean> {
   attempt.startRevision = session.revision;
   attempt.startDiagnostics = projectDiagnostics(attempt);
   attempt.steps = session.historyInfo();
-  attempt.authority = await withCodePartTexts(session, requestAuthority(userMsg.context, session.state));
+  const limit = requestAuthority(sent, session.state);
+  if (sent?.selectionText !== undefined) {
+    const hit =
+      session.codePartTexts &&
+      (await pickedItemText(
+        session.state,
+        sent.selection,
+        sent.selectionText,
+        session.codePartTexts.bind(session),
+        !ask && !attempt.delegation && !ctl.carried && !run.deviceAdvice ? userMsg.text : undefined
+      ));
+    if (!hit || limit.kind !== 'selection' || !limit.part || limit.others?.length) {
+      await endUnusedRun(attempt, 'no-changes', 'Select the words in the list again. Studio could not verify which item you clicked.');
+      return false;
+    }
+    attempt.authority = { ...limit, part: { ...limit.part, itemId: hit.itemId, texts: hit.texts } };
+  } else attempt.authority = await withCodePartTexts(session, limit);
   // Set up from here on in the same tick, so the request is read against the project its authority was read from.
   await setUpAttempt(attempt);
   return prepareLocalScope(attempt);
@@ -320,6 +334,24 @@ function preservedPaletteBrand(words: string) {
   return change[1];
 }
 
+// A small model may still carry out an earlier imperative after the author
+// retracts it. Only act on a final, standalone withdrawal, never on supplied
+// copy, "leave everything else alone" or a request followed by a new edit.
+function withdrawnEdit(request: string) {
+  const last = withoutQuotedText(request, ' @ ')
+    .trim()
+    .replace(/[^\S\n]+/g, ' ')
+    .replace(/[.!…]+$/, '')
+    .replace(/(?:, ?| )(?:please|thanks|thank you)$/i, '')
+    .split(/[.!?;,\n—–]|\s-\s/)
+    .at(-1)!
+    .trim()
+    .replace(/^(?:actually|please|on second thought|no) /i, '');
+  return /^(?:never ?mind|i(?: have|['’]ve)? changed my mind|cancel (?:that|this)|forget that|ignore my (?:last|previous) request|(?:leave|keep) (?:it|this|this one|everything) (?:alone|untouched|unchanged|as it (?:is|was)))$/i.test(
+    last
+  );
+}
+
 // The compact editor can spend many turns looking for a tool its scope
 // cannot offer. Ask through the same grant as request_clarification before
 // inference. The author can keep the existing boundary or grant one page.
@@ -327,7 +359,6 @@ async function prepareLocalScope(attempt: RunAttempt) {
   const { authority, selected, current, session, gateText } = attempt;
   if (
     !attempt.ad.onDevice ||
-    !attempt.toolCaps.sectionEdits ||
     attempt.teacher ||
     attempt.delegation ||
     attempt.ask ||
@@ -336,6 +367,37 @@ async function prepareLocalScope(attempt: RunAttempt) {
     attempt.ctl.carried
   )
     return true;
+  // A component review already has a read-only inspection path.
+  if (attempt.phoneReview?.request !== 'review' && !turnSteers(attempt.msg).length && withdrawnEdit(gateText)) {
+    await endUnusedRun(attempt, 'no-changes', UNCHANGED);
+    return false;
+  }
+  if (!attempt.toolCaps.sectionEdits) return true;
+  if (
+    authority.kind === 'entry' &&
+    current.mode === 'entry' &&
+    !attempt.run.learn &&
+    !turnSteers(attempt.msg).length &&
+    !attempt.userMsg.context?.mentions?.length &&
+    !attempt.userMsg.images?.length &&
+    current.tools.some((t) => t.name === 'read_collection_entry') &&
+    current.tools.some((t) => t.name === 'upsert_collection_entry')
+  ) {
+    const choice = localExcerpt(attempt.userMsg.text, session.state, authority, session.revision);
+    if (typeof choice === 'string') {
+      await endUnusedRun(attempt, 'no-changes', choice);
+      return false;
+    }
+    attempt.localExcerpt = choice;
+  }
+
+  if (authority.kind === 'selection' && selected?.texts?.pickedItem) {
+    const reply = selectedItemReply(session.state, selected, attempt.userMsg.text);
+    if (reply) {
+      await endUnusedRun(attempt, 'no-changes', reply.summary, { replacementDraft: reply.replacementDraft });
+      return false;
+    }
+  }
   const words = withoutQuotedText(gateText);
   const palette =
     !contentModeOn(session.state) &&
@@ -345,19 +407,86 @@ async function prepareLocalScope(attempt: RunAttempt) {
     ) &&
     /\b(?:palette|brand|accent)\b/i.test(words) &&
     /\bcolou?rs?\b|#[\da-f]{6}\b/i.test(words);
-  if (palette && (authority.kind === 'page' || authority.kind === 'site')) {
+  const standalone =
+    !contentModeOn(session.state) &&
+    !attempt.run.learn &&
+    !turnSteers(attempt.msg).length &&
+    !attempt.userMsg.context?.mentions?.length &&
+    !attempt.userMsg.images?.length;
+  const brand = standalone ? localBrand(gateText) : undefined;
+  const details = brand && brand !== 'general' ? brand : undefined;
+  // Whether the author has already let this run reach the whole site.
+  let allowed = false;
+  if ((palette || details) && (authority.kind === 'page' || authority.kind === 'site')) {
     if (authority.kind === 'page') {
-      await askUser(attempt, 'Changing the theme palette affects the whole site. Allow this change beyond the current page?', [], true);
+      const subject = details ? 'the site details' : 'the theme palette';
+      await askUser(attempt, `Changing ${subject} affects the whole site. Allow this change beyond the current page?`, [], true);
       if (attempt.work.aborted) return true;
       if (attempt.authority.kind !== 'site') {
-        await finish(attempt, 'no-changes', 'The palette is unchanged. Changing it requires access to the whole site.');
+        const summary = details
+          ? 'The site details are unchanged. Changing them requires access to the whole site.'
+          : 'The palette is unchanged. Changing it requires access to the whole site.';
+        await endUnusedRun(attempt, 'no-changes', summary);
+        return false;
+      }
+      allowed = true;
+    }
+    // “Write to” could mean sending a message. Only the owner can decide
+    // whether the address belongs in the site's public contact details.
+    if (details?.confirmEmail) {
+      const declined = await confirmWrite(
+        attempt,
+        'brand',
+        `Apply these changes and use “${details.confirmEmail}” as the site's public contact email? Studio won't send a message.`,
+        'Use on site',
+        'showing that email on the site',
+        true
+      );
+      if (attempt.work.aborted) return true;
+      if (declined) {
+        await endUnusedRun(attempt, 'no-changes', UNCHANGED);
         return false;
       }
     }
     attempt.requested.add('brand');
-    attempt.localBrandColor = preservedPaletteBrand(words);
-    // The narrow form has no request_tools menu. Keep preview checks available.
-    if (attempt.localBrandColor) attempt.requested.add('checks');
+    const brandColor = palette && preservedPaletteBrand(words);
+    if (brandColor) {
+      attempt.localBrand = { values: { brandColor }, palette: true };
+      // The narrow form has no request_tools menu. Keep preview checks available.
+      attempt.requested.add('checks');
+    } else if (details) attempt.localBrand = { values: details.values };
+  } else if (authority.kind === 'site' && brand) attempt.requested.add('brand');
+  // No tool of a page's own makes another page: without this the model looks for one until it is stopped.
+  const newPage = !contentModeOn(session.state) && requestedNewPage(words);
+  if (authority.kind === 'page' && !allowed && newPage) {
+    const here = Object.hasOwn(session.state.pages, authority.pageId) ? session.state.pages[authority.pageId].title : '';
+    await askUser(attempt, `Creating a page needs access beyond ${here ? `the “${here}” page` : 'this page'}. Allow it?`, [], true);
+    if (attempt.work.aborted) return true;
+    if (attempt.authority.kind !== 'site') {
+      await endUnusedRun(attempt, 'no-changes', 'No page was created. Add one yourself in Pages, or choose Whole site and ask again.');
+      return false;
+    }
+  }
+  if (
+    newPage &&
+    standalone &&
+    attempt.authority.kind === 'site' &&
+    !attempt.howToAsked &&
+    !brand &&
+    !palette &&
+    !attempt.removalTarget &&
+    !asksForPagePerItem(words)
+  ) {
+    const { route } = newPage;
+    if (route) {
+      const problem = newPageAddressProblem(session.state, route);
+      if (problem) {
+        const lead = problem.includes(route) ? 'No page was created.' : `No page was created at ${route}.`;
+        await endUnusedRun(attempt, 'no-changes', `${lead} ${problem}`);
+        return false;
+      }
+    }
+    attempt.localNewPage = newPage;
   }
   if (
     authority.kind === 'selection' &&
@@ -378,7 +507,7 @@ async function prepareLocalScope(attempt: RunAttempt) {
     );
     if (attempt.work.aborted) return true;
     if (attempt.authority.kind === 'selection') {
-      await finish(attempt, 'no-changes', 'No item changed. Select the individual item in Inspector to edit its text.');
+      await endUnusedRun(attempt, 'no-changes', 'No item changed. Select the individual item in Inspector to edit its text.');
       return false;
     }
   }

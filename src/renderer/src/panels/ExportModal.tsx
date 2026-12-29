@@ -18,7 +18,6 @@ import {
   CircleAlert,
   CircleCheck,
   Copy,
-  FileImage,
   FolderCode,
   GitBranch,
   Globe,
@@ -65,18 +64,7 @@ import {
 import { useOffline } from '../lib/connection';
 import { contentMode } from '../lib/content-mode';
 import { authorSnapshot } from '../lib/view-as-snapshot';
-import {
-  Facts,
-  Modal,
-  Segmented,
-  Spinner,
-  SwitchRow,
-  Tabs,
-  claimDialogFocus,
-  dialogOpener,
-  ignoreHeldKey,
-  openSection
-} from '../components/ui';
+import { Facts, Modal, Segmented, Spinner, SwitchRow, Tabs, claimDialogFocus, ignoreHeldKey, openSection } from '../components/ui';
 import { Disclosure, DisclosureMark } from '../components/Disclosure';
 import { ExportPath, splitExportPath } from './ExportPath';
 import { ExportFile, exportFileDescription } from './ExportFile';
@@ -92,9 +80,8 @@ import {
 import { treeFor } from '@shared/model';
 import { goToRefused, settleEdits } from '../lib/leave';
 import { afterEditsSettle, refusedTarget, unfinishedDraftNote, type Refocusable } from '../lib/pending';
-import type { SampleContactGroup, SampleIdentityField } from '@shared/find-content';
-import { neverPublished, reviewBeforePublishing, sampleGroups, sampleWhere, unkeptSamples } from '../lib/sample-review';
-import { openContentMatch } from './FindReplace';
+import type { SampleContactGroup } from '@shared/find-content';
+import { neverPublished, reviewBeforePublishing, sampleGroups, unkeptSamples } from '../lib/sample-review';
 import {
   API_ACTION_STATIC_CODE,
   LOCAL_URL_CODE,
@@ -122,13 +109,14 @@ import { showProjectNotes, showProjectTasks } from '../lib/project-tasks';
 import { openNotes } from '../lib/notes';
 import { refreshNotes } from '../lib/notes-feed';
 import { unexportedSentences } from '../lib/unexported';
-import { GO_TO_SITE_DETAILS, openEditorDestination, openPublisherField, SITE_SECTION_NAMES } from '../lib/open-destination';
+import { ADD_IN_SITE_SETTINGS, openEditorDestination, openPublisherField, SITE_SECTION_NAMES } from '../lib/open-destination';
 import { siteSectionShown } from '../lib/site-settings';
 import {
   browserCheckByHand,
   browserCheckHeadline,
   browserCheckOpen,
   dialogFixLines,
+  dueText,
   failedExportLayout,
   failedExportPage,
   editableExtrasText,
@@ -139,8 +127,7 @@ import {
   nothingToFix,
   pagesSummaryText,
   publishedOnlyDraftsText,
-  publishChecksText,
-  sampleItemsText,
+  publishChecksSummary,
   SEO_UNCHECKED,
   siteOwnRoutes,
   storePagesOf,
@@ -268,7 +255,7 @@ const EMPTY_READINESS: ReadinessContent = {
   protectedNotes: NO_NOTES,
   sourceSyncs: NO_SYNCS
 };
-/** What Publish changes may stop at inside the Before you publish fold: the fold opens to show it. */
+/** What Publish changes may stop at inside the Website checks fold: the fold opens to show it. */
 const IN_CHECKS: ReadonlySet<PublishFocus> = new Set<PublishFocus>([
   'forms',
   'search',
@@ -497,60 +484,15 @@ function PageLists({ published, drafts }: { published: PageDoc[]; drafts: PageDo
 const IDENTITY = { kind: 'site', field: 'identity' } as const;
 /** Where the status line of a site that isn't Public leads (#2616): Who can see the site, in Site visibility. */
 const SITE_VISIBILITY = { kind: 'site', field: 'visibility' } as const;
-const IDENTITY_NAMES: Record<SampleIdentityField, string> = { email: 'Email', telephone: 'Telephone', address: 'Address' };
 const SAMPLE_KIND_NAMES: Record<SampleContactGroup['kind'], string> = { email: 'Email', phone: 'Phone', address: 'Address' };
 const sentenceStart = (t: string) => `${t[0]?.toUpperCase() ?? ''}${t.slice(1)}`;
-
-/**
- * A sample detail's places, by the page or shared part that shows them, in reading order: as Find and replace groups
- * them (#5946), each with its fields named from the page down. Site settings' Published by is a place of its own.
- */
-function samplePlaces(
-  g: SampleContactGroup
-): Array<{ key: string; name: string; rows: Array<{ id: string; path: string; open: () => void; spoken: string }> }> {
-  const places = new Map<
-    string,
-    { key: string; name: string; rows: Array<{ id: string; path: string; open: () => void; spoken: string }> }
-  >();
-  for (const m of g.matches) {
-    const f = m.field;
-    const key = `${f.owner.kind}:${'id' in f.owner ? f.owner.id : ''}`;
-    const name = f.owner.kind === 'shell' ? `Shared ${f.owner.id}` : f.where;
-    const path =
-      f.section === f.where || f.label === f.section || f.label.startsWith(`${f.section} › `) ? f.label : `${f.section} › ${f.label}`;
-    const place = places.get(key) ?? { key, name, rows: [] };
-    place.rows.push({ id: m.id, path, open: () => void openContentMatch(f), spoken: '' });
-    places.set(key, place);
-  }
-  if (g.identity) {
-    const path = `Published by › ${IDENTITY_NAMES[g.identity]}`;
-    places.set('site', {
-      key: 'site',
-      name: 'Site settings',
-      rows: [{ id: 'identity', path, open: () => openEditorDestination(IDENTITY), spoken: '' }]
-    });
-  }
-  // Two pages with one title, and two fields with one path on a page, are told apart by their order, in what is shown
-  // and what is spoken alike.
-  const all = [...places.values()];
-  const numbered = <T,>(items: T[], nameOf: (t: T) => string) =>
-    items.map((t) => {
-      const same = items.filter((u) => nameOf(u) === nameOf(t));
-      return same.length > 1 ? `${nameOf(t)} (${same.indexOf(t) + 1})` : nameOf(t);
-    });
-  const names = numbered(all, (p) => p.name);
-  return all.map((p, i) => {
-    const paths = numbered(p.rows, (r) => r.path);
-    return { ...p, name: names[i], rows: p.rows.map((r, j) => ({ ...r, path: paths[j], spoken: `${names[i]} › ${paths[j]}` })) };
-  });
-}
 
 /**
  * What keeps visitors from reaching the author, said by what it is and how it is put right (#5946). The forms visitors
  * cannot send, one row for each kind of form and finding however many pages show it, its explanation said once and each
  * page leading to its own form's settings; a Site search visitors can't use (SearchSocket with no address that works);
- * then the starter's sample contact details still on the website, each with where it is, page by page, and the ways to
- * replace it everywhere at once or keep it, which this project remembers. None stops the export: a work in progress can
+ * then the theme's sample contact details still on the website, one row each (#7065): replaced in Find and Replace, which
+ * lists every place it is in, or kept, which this project remembers. None stops the export: a work in progress can
  * still go out on purpose.
  */
 function VisitorReview({
@@ -577,9 +519,6 @@ function VisitorReview({
 }) {
   const baseId = useId();
   const rootRef = useRef<HTMLDivElement>(null);
-  // The one detail whose places are open, and the page or part of them shown.
-  const [open, setOpen] = useState<string | null>(null);
-  const [at, setAt] = useState<Record<string, string>>({});
   const formGroups = useMemo(() => groupedNotes(forms), [forms]);
   // The control pressed goes away with its group: focus moves to what took its place, here or in the dialog.
   // Only a control that is shown and usable can take focus.
@@ -624,8 +563,9 @@ function VisitorReview({
             ),
             settle(
               () =>
-                usable(`.export-samples-list > [data-testid="export-sample-${kept[0].key}"] .export-review-actions .btn`)[0] ??
-                usable('.export-samples-list .btn')[0]
+                usable(
+                  `.export-samples-list > [data-testid="${CSS.escape(`export-sample-${kept[0].key}`)}"] .export-review-actions .btn`
+                )[0] ?? usable('.export-samples-list .btn')[0]
             )
           )}
           {...ignoreHeldKey}
@@ -639,6 +579,8 @@ function VisitorReview({
   const formsHead = `${baseId}-forms`;
   const searchHead = `${baseId}-search-head`;
   const samplesHead = `${baseId}-samples-head`;
+  /** The first detail listed that the site's publisher has none of: its empty field in Site settings. */
+  const unset = groups.find((g) => g.unset)?.unset;
   // Forms, not findings: a form with two findings is one form visitors can't send.
   const formCount = new Set(forms.map(formKeyOf)).size;
   return (
@@ -649,13 +591,12 @@ function VisitorReview({
     >
       {formCount > 0 && (
         <section className="export-review is-flat" data-testid="export-form-review" aria-labelledby={formsHead}>
-          <h3 className="export-review-head" id={formsHead}>
-            <TriangleAlert aria-hidden />
-            <span className="grow">
-              {formCount === 1 ? 'A form visitors can’t send' : 'Forms visitors can’t send'}
-              {formCount > 1 ? <Count n={formCount} /> : null}
-            </span>
-          </h3>
+          <SectionHead
+            id={formsHead}
+            warn
+            title={formCount === 1 ? 'A form visitors can’t send' : 'Forms visitors can’t send'}
+            count={formCount > 1 ? formCount : 0}
+          />
           {formGroups.map((finding, i) => {
             const whatId = `${baseId}-form-${i}`;
             const several = finding.kinds.some((k) => k.notes.length > 1) || finding.kinds.length > 1;
@@ -761,10 +702,7 @@ function VisitorReview({
       )}
       {search && (
         <section className="export-review is-flat" data-testid="export-search-review" aria-labelledby={searchHead}>
-          <h3 className="export-review-head" id={searchHead}>
-            <TriangleAlert aria-hidden />
-            <span className="grow">Site search visitors can’t use</span>
-          </h3>
+          <SectionHead id={searchHead} warn title="Site search visitors can’t use" />
           <ul className="export-review-list">
             <li data-testid="export-search-note">
               <div className="export-review-row">
@@ -790,132 +728,75 @@ function VisitorReview({
       )}
       {groups.length > 0 && (
         <section className="export-review is-flat" data-testid="export-sample-contacts" aria-labelledby={samplesHead}>
-          <h3 className="export-review-head" id={samplesHead}>
-            <TriangleAlert aria-hidden />
-            <span className="grow">
-              {groups.length === 1 ? 'A sample contact detail' : 'Sample contact details'}
-              {groups.length > 1 && <Count n={groups.length} />}
-            </span>
-          </h3>
-          <p className="export-review-lede">
-            {groups.length === 1
-              ? 'It came with the starter, so visitors who use it reach no one. Replace it with your own, or keep it if it’s meant to be there.'
-              : 'They came with the starter, so visitors who use them reach no one. Replace each with your own, or keep it if it’s meant to be there.'}
-          </p>
+          <SectionHead
+            id={samplesHead}
+            warn
+            title="Sample contact details"
+            count={groups.length}
+            link={
+              // Entering a detail in Site settings also gives it to search engines (#4114).
+              unset && { label: ADD_IN_SITE_SETTINGS, disabled, onClick: () => openPublisherField(unset) }
+            }
+            line={
+              groups.length === 1
+                ? 'This came with your theme, so visitors who use it reach no one.'
+                : 'These came with your theme, so visitors who use them reach no one.'
+            }
+          />
           <ul className="export-samples-list">
-            {groups.map((g, row) => {
-              // A kit's own detail is keyed by its address or number, which no element ID may hold: its row names it.
-              const listId = `${baseId}-s${row}`;
-              const nameId = `${listId}-name`;
-              const shown = open === g.key;
-              const places = samplePlaces(g);
-              const current = places.find((p) => p.key === at[g.key]) ?? places[0];
-              const count = g.matches.length + (g.identity ? 1 : 0);
-              return (
-                <li key={g.key} data-testid={`export-sample-${g.key}`}>
-                  <div className="export-review-row">
-                    <p className="export-review-what" id={nameId}>
-                      <span className="export-sample-kind">{SAMPLE_KIND_NAMES[g.kind]}</span> <strong>{g.value}</strong>
-                    </p>
-                    <div className="export-review-actions">
-                      {/* Site settings' Published by is changed there, not by Find and Replace. */}
+            {groups.map((g, row) => (
+              <li key={g.key} data-testid={`export-sample-${g.key}`}>
+                <div className="export-review-row">
+                  <p className="export-review-what">
+                    <span className="export-sample-kind">{SAMPLE_KIND_NAMES[g.kind]}</span>{' '}
+                    <span className="export-sample-value">
+                      <strong>{g.value}</strong>
                       {g.matches.length > 0 && (
-                        <button
-                          className="btn btn-sm"
-                          disabled={disabled}
-                          aria-label={`${g.identity ? 'Replace on pages…' : 'Replace everywhere…'}, ${g.value}`}
-                          onClick={() => setState({ modal: { kind: 'find', query: g.value, sample: g.key, replace: true, back: tab } })}
-                        >
-                          {g.identity ? 'Replace on pages…' : 'Replace everywhere…'}
-                        </button>
+                        <>
+                          {' '}
+                          <span className="export-review-where">{g.matches.length === 1 ? '1 place' : `${g.matches.length} places`}</span>
+                        </>
                       )}
-                      {/* Entering the detail in Site details also gives it to search engines (#4114). */}
-                      {g.unset && (
-                        <button
-                          className="btn btn-sm"
-                          disabled={disabled}
-                          aria-label={`${GO_TO_SITE_DETAILS}, ${g.value}`}
-                          onClick={() => openPublisherField(g.unset!)}
-                        >
-                          {GO_TO_SITE_DETAILS}
-                        </button>
-                      )}
-                      {g.identity && (
-                        <button
-                          className="btn btn-sm"
-                          disabled={disabled}
-                          aria-label={`${destinationLabel(IDENTITY)}, ${g.value}`}
-                          onClick={() => openEditorDestination(IDENTITY)}
-                        >
-                          {destinationLabel(IDENTITY)}
-                        </button>
-                      )}
-                      {/* A read-only project keeps nothing, and exports nothing either. */}
+                    </span>
+                  </p>
+                  <div className="export-review-actions">
+                    {/* Site settings' Published by is changed there, not by Find and Replace. */}
+                    {g.matches.length > 0 && (
                       <button
-                        className="btn btn-sm btn-ghost export-review-keep"
-                        disabled={disabled || readOnly}
-                        aria-label={`Keep it, ${g.value}`}
-                        onClick={() => (keepSamples([g.value], true), settle(() => keepAt(row)))}
+                        className="btn btn-sm"
+                        disabled={disabled}
+                        aria-label={g.identity ? `Replace on pages…, ${g.value}` : `Replace ${g.value}…`}
+                        onClick={() => setState({ modal: { kind: 'find', query: g.value, sample: g.key, replace: true, back: tab } })}
                         {...ignoreHeldKey}
                       >
-                        Keep it
+                        {g.identity ? 'Replace on pages…' : 'Replace…'}
                       </button>
-                    </div>
-                  </div>
-                  {/* Where it is, led by the house mark like every fold in the dialog: page by page once open. */}
-                  {count > 0 && (
+                    )}
+                    {g.identity && (
+                      <button
+                        className="btn btn-sm"
+                        disabled={disabled}
+                        aria-label={`${destinationLabel(IDENTITY)}, ${g.value}`}
+                        onClick={() => openEditorDestination(IDENTITY)}
+                        {...ignoreHeldKey}
+                      >
+                        {destinationLabel(IDENTITY)}
+                      </button>
+                    )}
+                    {/* A read-only project keeps nothing, and exports nothing either. */}
                     <button
-                      type="button"
-                      className="disclosure-trigger export-where-toggle"
-                      aria-expanded={shown}
-                      aria-controls={listId}
-                      aria-label={`${sentenceStart(sampleWhere(g, true))}, ${g.value}`}
-                      onClick={() => setOpen(shown ? null : g.key)}
+                      className="btn btn-sm export-review-keep"
+                      disabled={disabled || readOnly}
+                      aria-label={`Keep ${g.value}`}
+                      onClick={() => (keepSamples([g.value], true), settle(() => keepAt(row)))}
+                      {...ignoreHeldKey}
                     >
-                      <DisclosureMark />
-                      {sentenceStart(sampleWhere(g, true))}
+                      Keep
                     </button>
-                  )}
-                  <div className="export-samples-places" id={listId} hidden={!shown}>
-                    {places.length > 1 && (
-                      <div className="export-place-picker" role="group" aria-label={`Where ${g.value} appears`}>
-                        {places.map((p) => (
-                          <button
-                            key={p.key}
-                            type="button"
-                            className="export-place-chip"
-                            aria-pressed={p.key === current?.key}
-                            aria-label={`${p.name}, ${p.rows.length === 1 ? '1 place' : `${p.rows.length} places`}`}
-                            onClick={() => setAt({ ...at, [g.key]: p.key })}
-                          >
-                            <span className="export-place-name">{p.name}</span>
-                            <span className="export-place-count">{p.rows.length}</span>
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                    {current && (
-                      <ul aria-label={`${current.name}: where ${g.value} appears`}>
-                        {current.rows.map((r) => (
-                          <li key={r.id}>
-                            <span className="grow">{r.path}</span>
-                            <button
-                              className="link-btn export-health-go"
-                              disabled={disabled}
-                              aria-label={`Open, ${r.spoken}`}
-                              onClick={r.open}
-                            >
-                              Open
-                              <ChevronRight size={13} aria-hidden />
-                            </button>
-                          </li>
-                        ))}
-                      </ul>
-                    )}
                   </div>
-                </li>
-              );
-            })}
+                </div>
+              </li>
+            ))}
           </ul>
         </section>
       )}
@@ -935,15 +816,6 @@ const formRouteName = (n: ExportNote) =>
 
 /** Several of one kind of form ("3 signup forms"), a named one's name after it ("contact forms “Enquiry”"). */
 const pluralForm = (subject: string) => subject.replace(/\bform\b/, 'forms');
-
-/** The forms visitors can't send, by kind, for the summary to name them; none when one isn't said in parts. */
-function formKindsOf(notes: ExportNote[]): Array<{ subject: string; count: number }> | undefined {
-  if (!notes.every((n) => n.subject && n.cause && !n.subject.includes('“'))) return undefined;
-  // Forms, not findings: a form with two findings is counted once.
-  const kinds = new Map<string, Set<string>>();
-  for (const n of notes) kinds.set(n.subject!, (kinds.get(n.subject!) ?? new Set()).add(formKeyOf(n)));
-  return [...kinds].map(([subject, forms]) => ({ subject, count: forms.size }));
-}
 
 interface FormFinding {
   key: string;
@@ -990,6 +862,55 @@ const Count = ({ n }: { n: number }) => (
   </span>
 );
 
+/**
+ * The heading every section of the checks list has (#7065): the warning's mark where visitors are affected, its title,
+ * how many it holds (left out where the title already says there is one), one way on at the row's end, and a short quiet line under it.
+ */
+function SectionHead({
+  id,
+  as: Head = 'h3',
+  warn = false,
+  title,
+  count = 0,
+  link,
+  line,
+  lineTestId
+}: {
+  id: string;
+  as?: 'h3' | 'h4';
+  warn?: boolean;
+  title: string;
+  count?: number;
+  /** `name` says it in full where its label alone leaves out what it is about ("Review"). */
+  link?: { label: string; name?: string; disabled: boolean; onClick: () => void };
+  line?: string;
+  lineTestId?: string;
+}) {
+  return (
+    <div className="export-section-head">
+      <div className="export-section-title">
+        <Head className="export-review-head" id={id}>
+          {warn && <TriangleAlert aria-hidden />}
+          <span className="grow">
+            {title}
+            {count > 0 && <Count n={count} />}
+          </span>
+        </Head>
+        {link && (
+          <button type="button" className="link-btn" disabled={link.disabled} aria-label={link.name} onClick={link.onClick}>
+            {link.label}
+          </button>
+        )}
+      </div>
+      {line && (
+        <p className="export-review-lede" data-testid={lineTestId}>
+          {line}
+        </p>
+      )}
+    </div>
+  );
+}
+
 /** What a note is about, as it names it first ("Contact: …"), or its own place. */
 const aboutOf = (n: ExportNote) => n.place ?? (n.message.includes(': ') ? n.message.slice(0, n.message.indexOf(': ')) : undefined);
 
@@ -1006,19 +927,20 @@ function ReviewNotes({
   noteTestId,
   disabled,
   flat = false,
-  quiet = false
+  quiet = false,
+  count = notes.length > 1 ? notes.length : 0
 }: {
   notes: ExportNote[];
   /** The section's heading. */ heading: string;
   testId: string;
   noteTestId: string;
   disabled: boolean;
-  /** Inside the Before you publish fold, as one of its rows. */ flat?: boolean;
+  /** Inside the Website checks fold, as one of its rows. */ flat?: boolean;
   /** Not something visitors would meet, as the fold's summary counts it: no warning's mark. */ quiet?: boolean;
+  /** Its badge: none for a heading that says there is one. */ count?: number;
 }) {
   const baseId = useId();
   if (!notes.length) return null;
-  const Head = quiet ? 'h4' : 'h3';
   return (
     <section
       className={`export-review${flat ? ' is-flat' : ''}${quiet ? ' is-quiet' : ''}`}
@@ -1026,10 +948,7 @@ function ReviewNotes({
       aria-labelledby={`${baseId}-head`}
     >
       {/* A quiet note sits under the fold's Optional heading, a level below it. */}
-      <Head className="export-review-head" id={`${baseId}-head`}>
-        <TriangleAlert aria-hidden />
-        <span className="grow">{heading}</span>
-      </Head>
+      <SectionHead id={`${baseId}-head`} as={quiet ? 'h4' : 'h3'} warn={!quiet} title={heading} count={count} />
       <ul className="export-review-list">
         {notes.map((n, i) => (
           <li
@@ -1089,7 +1008,7 @@ function FailedSyncs({
   syncs: readonly FailedSourceSync[];
   /** Coming soon or Maintenance: the website is the holding page alone. */ held: boolean;
   disabled: boolean;
-  /** Inside the Before you publish fold, as one of its rows. */ flat?: boolean;
+  /** Inside the Website checks fold, as one of its rows. */ flat?: boolean;
 }) {
   const baseId = useId();
   if (!syncs.length) return null;
@@ -1101,16 +1020,18 @@ function FailedSyncs({
       data-testid="export-source-sync-review"
       aria-labelledby={`${baseId}-head`}
     >
-      <h4 className="export-review-head" id={`${baseId}-head`}>
-        <TriangleAlert aria-hidden />
-        <span className="grow">
-          {syncs.length === 1
+      <SectionHead
+        id={`${baseId}-head`}
+        as="h4"
+        title={
+          syncs.length === 1
             ? `A source’s last sync ${sourceSyncEnded(syncs[0].code)}`
             : syncs.some((f) => f.code === 'no-records')
               ? 'Sources’ last syncs didn’t go through'
-              : 'Sources’ last syncs failed'}
-        </span>
-      </h4>
+              : 'Sources’ last syncs failed'
+        }
+        count={syncs.length > 1 ? syncs.length : 0}
+      />
       <ul className="export-review-list">
         {syncs.map((f, i) => (
           <li key={`${f.collectionId}:${f.sourceId}`} data-testid="export-source-sync-note">
@@ -1156,70 +1077,55 @@ function FailedSyncs({
 /** Starter content belongs with what visitors would see, ahead of optional suggestions. */
 const healthOptional = (n: HealthNotes) => n.seo + n.other > 0 || !!n.seoUnchecked;
 
-function HealthSummary({ notes, part, disabled }: { notes: HealthNotes; part: 'due' | 'samples' | 'optional'; disabled: boolean }) {
-  const lineId = useId();
+/** What visitors would meet that Project health lists: the project's own problems and warnings, then the theme's sample content. */
+function HealthSummary({ notes, part, disabled }: { notes: HealthNotes; part: 'due' | 'samples'; disabled: boolean }) {
+  const headId = useId();
   if (part === 'due') {
-    const due = healthNotesText({ problems: notes.problems, warnings: notes.warnings, seo: 0, other: 0 });
+    const due = dueText(notes);
     if (!due) return null;
+    const { problems, warnings } = notes;
     return (
-      <p className="export-health is-due" data-testid="export-health-due">
-        <span id={lineId}>
-          <TriangleAlert className="export-health-mark" aria-hidden />
-          {`${due.slice(0, -1)} in Project health.`}
-        </span>
-        <button
-          type="button"
-          className="link-btn export-health-go"
-          disabled={disabled}
-          aria-describedby={lineId}
-          onClick={() => setState({ modal: notes.problems ? { kind: 'health' } : { kind: 'health', section: 'warnings' } })}
-        >
-          {notes.problems ? 'Review problems' : 'Review warnings'}
-          <ChevronRight size={13} aria-hidden />
-        </button>
-      </p>
+      <section className="export-review is-flat" data-testid="export-health-due" aria-labelledby={headId}>
+        <SectionHead
+          id={headId}
+          warn
+          title={problems && warnings ? 'Problems and warnings' : problems ? 'Problems' : 'Warnings'}
+          count={problems + warnings}
+          link={{
+            label: problems ? 'Review problems' : 'Review warnings',
+            disabled,
+            onClick: () => setState({ modal: problems ? { kind: 'health' } : { kind: 'health', section: 'warnings' } })
+          }}
+          line={`${due} in Project health.`}
+        />
+      </section>
     );
   }
-  if (part === 'samples') {
-    const samples = sampleItemsText(notes.samples);
-    if (!samples) return null;
-    return (
-      <p className="export-health" data-testid="export-sample-summary">
-        <span id={lineId}>{samples}</span>
-        <button
-          type="button"
-          className="link-btn export-health-go"
-          disabled={disabled}
-          aria-describedby={lineId}
-          onClick={() => setState({ modal: { kind: 'health', section: 'samples' } })}
-        >
-          Review sample content
-          <ChevronRight size={13} aria-hidden />
-        </button>
-      </p>
-    );
-  }
-  // A search and AI audit that failed is said after the counts, so a count of the rest never reads as all of it.
-  const text = [healthNotesText({ problems: 0, warnings: 0, seo: notes.seo, other: notes.other }), notes.seoUnchecked ? SEO_UNCHECKED : '']
-    .filter(Boolean)
-    .join(' ');
-  if (!text) return null;
+  if (!notes.samples) return null;
   return (
-    <p className="export-health" data-testid="export-health-summary">
-      <span id={lineId}>{text}</span>
-      <button
-        type="button"
-        className="link-btn export-health-go"
-        disabled={disabled}
-        aria-describedby={lineId}
-        onClick={() => setState({ modal: notes.seo || notes.seoUnchecked ? { kind: 'health', section: 'seo' } : { kind: 'health' } })}
-      >
-        Review in Project health
-        <ChevronRight size={13} aria-hidden />
-      </button>
-    </p>
+    <section className="export-review is-flat" data-testid="export-sample-summary" aria-labelledby={headId}>
+      <SectionHead
+        id={headId}
+        warn
+        title="Sample content"
+        count={notes.samples}
+        link={{
+          label: 'Review',
+          name: 'Review sample content',
+          disabled,
+          onClick: () => setState({ modal: { kind: 'health', section: 'samples' } })
+        }}
+        line="Text and pictures from your theme, still on your pages."
+      />
+    </section>
   );
 }
+
+/** What Project health has that is optional, counted. A search and AI audit that failed is said after the counts, so a count of the rest never reads as all of it. */
+const optionalText = (notes: HealthNotes) =>
+  [healthNotesText({ problems: 0, warnings: 0, seo: notes.seo, other: notes.other }), notes.seoUnchecked ? SEO_UNCHECKED : '']
+    .filter(Boolean)
+    .join(' ');
 
 /** More pages than this a browser check left to do are listed behind a disclosure. */
 const FEW_PAGES = 3;
@@ -1362,7 +1268,7 @@ function BrowserCheckPages({
 }
 
 /**
- * What the dialog lists to fix besides the export's own notes: the starter's sample contact details not kept on purpose,
+ * What the dialog lists to fix besides the export's own notes: the theme's sample contact details not kept on purpose,
  * and what keeps the website from being found or shared. A result never says "Nothing to fix." over them.
  */
 function listedFixes(
@@ -1394,11 +1300,12 @@ function healthNotesOf(
   state: ProjectState,
   diagnostics: readonly Diagnostic[],
   unpublished: boolean,
-  seo: SeoReportShown | null
+  seo: SeoReportShown | null,
+  /** The dialog lists the Public URL itself, so the audit's finding about it is not counted again (#7064). */ urlListed = false
 ): HealthNotes {
   const audit = seo?.report.audit;
   return healthNotes({
-    seo: audit?.ok ? audit.findings : [],
+    seo: audit?.ok ? audit.findings.filter((f) => !(urlListed && f.site === 'baseUrl')) : [],
     // A report that came back failed is not a clean one: said as unchecked, never counted as nothing found.
     seoUnchecked: !!audit && !audit.ok,
     diagnostics: applyHealthRules(diagnostics, healthRulesOf(state.manifest)),
@@ -1687,6 +1594,11 @@ export function ExportModal() {
   // What the website files will leave out with no usable Public URL (#4214), said before they are exported: the same
   // words as the note after the export, leading to the Public URL field. Not while the holding page is all there is.
   const publicUrlBefore = useMemo(() => (state && !readiness?.held ? publicUrlNote(state, true) : null), [state, readiness?.held]);
+  // The dialog as it was asked for.
+  const asked = useStore.getState().modal;
+  // The tab it opens on (#2497): the one asked for, else Publish to web, for a static site and a full site alike (#2525).
+  // It stays for this opening.
+  const [tab, setTab] = useState<PublishTab>(() => (asked?.kind === 'export' && asked.tab ? asked.tab : 'publish'));
   // What else Project health lists, counted once each beside the forms named here: what keeps the website from being
   // found or shared (as its Search & AI readiness says it), its suggestions, and the project's other notes.
   const diagnostics = useStore((s) => s.snapshot?.diagnostics);
@@ -1712,10 +1624,11 @@ export function ExportModal() {
               sectionLinkStops ?? []
             ),
             unpublished,
-            seoReport
+            seoReport,
+            tab === 'files' && !!publicUrlBefore
           )
         : null,
-    [state, diagnostics, unpublished, seoReport, sectionLinkStops]
+    [state, diagnostics, unpublished, seoReport, sectionLinkStops, tab, publicUrlBefore]
   );
   // What the website card says it publishes: pages named when the list is short and counted when it is long, and a
   // connected store's pages after them (#3605), counted when a static website's build makes them.
@@ -1783,8 +1696,7 @@ export function ExportModal() {
       api.on('export:progress', ({ id, ...p }: ExportProgress) => void (id && id === siteRun.current?.id && setStage(p as ExportStage))),
     []
   );
-  // Client review pages (#1134) work on their own, in their own section; nothing else starts while they do.
-  // Publishing to a Git repository (#2289) works in its own section too, and likewise holds everything else back.
+  // Publishing to a Git repository (#2289) works in its own section, and holds everything else back meanwhile.
   const [gitBusy, setGitBusy] = useState<GitBusy | null>(null);
   const sideBusy = !!gitBusy;
   // Why a change can't be saved (#6842), known before anything is started: text a field's check refused, text too long, or
@@ -1999,22 +1911,17 @@ export function ExportModal() {
   const firstControl = () =>
     [
       ...[...(rootRef.current?.querySelectorAll<HTMLElement>('button:not(:disabled):not([aria-disabled="true"])') ?? [])].filter(
-        (b) => !b.closest('.export-history, .export-client-review, .git-publish, .publish-panel, .publish-checks, [role="tablist"]')
+        (b) => !b.closest('.export-history, .git-publish, .publish-panel, .publish-checks, [role="tablist"]')
       ),
       ...(choiceRef.current?.querySelectorAll<HTMLElement>('[role="radio"][aria-checked="true"]:not(:disabled)') ?? []),
       ...(rootRef.current?.querySelectorAll<HTMLElement>('[role="tab"][aria-selected="true"]') ?? []),
       ...(closeButtonRef.current && !closeButtonRef.current.disabled ? [closeButtonRef.current] : [])
     ].find((b) => b.offsetParent !== null);
   // The dialog opens on its first control in the body, which can be a recent export below everything the body says.
-  const asked = useStore.getState().modal;
   // Opened by Publish changes at what stopped it, or at what its publish came to (#2650): focus goes there once it shows.
   const focusAsked = useRef<PublishFocus | null>(asked?.kind === 'export' ? (asked.focus ?? null) : null);
-  // The tab it opens on (#2497): the one asked for, else Publish to web, for a static site and a full site alike (#2525).
-  // It stays for this opening.
   // Handed over from another dialog (Settings › Hosting, #5249): focus goes back to what opened that one.
-  // What opened Publish, read before the dialog takes focus: Client review, handed over to from here, returns there too.
-  const [opener] = useState(() => (asked?.kind === 'export' && asked.opener ? asked.opener : dialogOpener()));
-  const [tab, setTab] = useState<PublishTab>(() => (asked?.kind === 'export' && asked.tab ? asked.tab : 'publish'));
+  const [opener] = useState(() => (asked?.kind === 'export' ? asked.opener : undefined));
   // A forked conversation's design on the canvas (#5406): what is published or exported is that branch, said first.
   const branch = useCanvasBranch();
   // Main names a conversation whose lineage isn't known here yet: it may be a branch, and is said to be unknown.
@@ -2094,7 +2001,7 @@ export function ExportModal() {
   }, [askedNow]);
   useEffect(() => {
     // The tab shown is where the dialog lands only when nothing above it or in it is a better start (firstControl).
-    if (!document.activeElement?.closest('.export-history, .export-client-review, .git-publish, .publish-checks, [role="tablist"]')) return;
+    if (!document.activeElement?.closest('.export-history, .git-publish, .publish-checks, [role="tablist"]')) return;
     firstControl()?.focus();
     rootRef.current?.parentElement?.scrollTo({ top: 0 });
   }, []);
@@ -2147,7 +2054,18 @@ export function ExportModal() {
     if (document.activeElement === document.body) firstControl()?.focus();
     // The count line goes too once Project health has nothing left, which can change without the project (a missing
     // file restored on disk).
-  }, [availability, longLinks, state, openNoteCount, health?.problems, health?.warnings, health?.seo, health?.other, health?.samples]);
+  }, [
+    availability,
+    longLinks,
+    state,
+    openNoteCount,
+    health?.problems,
+    health?.warnings,
+    health?.seo,
+    health?.other,
+    health?.samples,
+    health?.seoUnchecked
+  ]);
   const resultRef = useRef<HTMLDivElement>(null);
   const buttons = useRef<Record<ExportKind, HTMLButtonElement | null>>({ static: null, source: null });
   // Where focus goes once the job ends: the result when there is one to read, else back on the button used.
@@ -2377,8 +2295,6 @@ export function ExportModal() {
     if (locked) setChecksOpen(false);
   }, [locked]);
   const checksShown = checksOpen && !locked;
-  // Once the website has gone out, what is listed is worth checking on it rather than before it.
-  const publishedOnce = !!hosting.binding?.receipt || hosting.outcome?.kind === 'live';
   const backToOptions = (contacts = false) => {
     settle.current = contacts ? 'contacts' : 'setup';
     askSettle((n) => n + 1);
@@ -2552,9 +2468,8 @@ export function ExportModal() {
     sitePasswordStops ||
     pagePasswordMissing ||
     (tab === 'publish' && pickPending);
-  const checks = publishChecksText({
+  const checks = publishChecksSummary({
     forms: new Set(visitorForms.map(formKeyOf)).size,
-    formKinds: formKindsOf(visitorForms),
     sampleContacts: samplesToReview,
     search: !!searchNote,
     shop: shopNotes.length > 0,
@@ -2571,10 +2486,10 @@ export function ExportModal() {
     warnings: health?.warnings ?? 0,
     seo: health?.seo ?? 0,
     other: health?.other ?? 0,
-    samples: health?.samples ?? 0,
-    seoUnchecked: !!health?.seoUnchecked,
-    blocked: stopped
+    samples: health?.samples ?? 0
   });
+  const searchUnchecked = !!health?.seoUnchecked;
+  const anyChecks = checks.review > 0 || checks.optional > 0 || searchUnchecked;
   // Password protected, published to Vercel or Netlify (#2620): the author confirms the host's own protection is on, for
   // this project's opening, target and way of publishing. Kept through an attempt that put nothing live; asked again
   // once one did, or once any of those changed.
@@ -3080,7 +2995,7 @@ export function ExportModal() {
       return (
         <p className={`export-note-line warn${said.has(SAMPLE_CONTACTS) ? ' is-repeat' : ''}`}>
           <TriangleAlert aria-hidden />
-          It has the starter’s sample contact details.{' '}
+          It has the theme’s sample contact details.{' '}
           <button type="button" className="link-btn export-note-go" disabled={locked} onClick={() => backToOptions(true)}>
             Review contact details
             <ChevronRight size={13} aria-hidden />
@@ -3089,13 +3004,13 @@ export function ExportModal() {
       );
     return values.some((v) => !present.has(v)) ? (
       <p className="export-note-line">
-        It has the starter’s sample contact details.{' '}
+        It has the theme’s sample contact details.{' '}
         <span className="export-note-since">
           <CircleCheck aria-hidden /> Replaced since this export. Export again to update the files.
         </span>
       </p>
     ) : (
-      <p className="export-note-line">It has the starter’s sample contact details, which you have chosen to keep.</p>
+      <p className="export-note-line">It has the theme’s sample contact details, which you have chosen to keep.</p>
     );
   };
   const history = listed.length > 0 && (
@@ -3210,7 +3125,8 @@ export function ExportModal() {
             />
           </fieldset>
         </div>
-        <span className="export-format-hint" id="export-format-hint">
+        {/* What the choice saves, for a screen reader: on screen the switch and each card's button already say it. */}
+        <span className="sr-only" id="export-format-hint">
           {format === 'zip'
             ? 'Each export is saved as one .zip file, easy to send or attach.'
             : 'Each export is saved as a folder of files, ready to upload or open.'}
@@ -3288,11 +3204,7 @@ export function ExportModal() {
                 </span>
               )}
               <span className="export-card-line export-card-photos" data-testid="export-photo-privacy">
-                <MapPinOff aria-hidden />{' '}
-                <span>
-                  Removes where photos, videos and recordings were made, and the camera and device details. Credits, copyright, orientation
-                  and color stay.
-                </span>
+                <MapPinOff aria-hidden /> <span>Removes location and device details from photos, videos and recordings.</span>
               </span>
             </span>
           </span>
@@ -3343,23 +3255,19 @@ export function ExportModal() {
                     </span>
                   )}
                   <span className="export-card-line export-card-photos" data-testid="export-source-photo-privacy">
-                    <MapPinOff aria-hidden />{' '}
-                    <span>Removes where photos, videos and recordings were made, and the camera and device details.</span>
+                    <MapPinOff aria-hidden /> <span>Removes location and device details from photos, videos and recordings.</span>
                   </span>
                 </>
               ) : (
                 <>
-                  <span className="export-card-line">
-                    Your site’s editable project, {formatWords}. Edit visually in SiteOrigin Studio, or edit and build the source code with
-                    standard developer tools.
-                  </span>
+                  <span className="export-card-line">Edit it in SiteOrigin Studio, or build its code with standard tools.</span>
                   {extrasText && (
                     <span className="export-card-line" data-testid="export-source-extras">
                       {extrasText}
                     </span>
                   )}
                   <span className="export-card-line export-card-photos" data-testid="export-source-photo-privacy">
-                    <MapPin aria-hidden /> <span>Photos stay exactly as imported, including any location they record.</span>
+                    <MapPin aria-hidden /> <span>Photos, videos and recordings keep their location details.</span>
                   </span>
                 </>
               )}
@@ -3393,7 +3301,8 @@ export function ExportModal() {
             checked={publishedOnly}
             onChange={setPublishedOnly}
             label="Published content only"
-            hint="For a handoff: the editable project leaves out drafts, unused library files and the originals of cropped images, and removes where photos were taken."
+            hint="Leaves out drafts, unused library files and photo locations."
+            info="The copy leaves out draft pages and entries, entries scheduled for later, unused library files, the originals of cropped or rotated images, and the website’s password. Synced collections keep their published entries but are disconnected from their sources. Photos, videos and recordings lose their location, camera and device details."
             disabled={!!busy || sideBusy || blocked}
           />
           {/* Content mode (#2403) for the copy alone (#6992): the editable project opens with its design locked, the open
@@ -3406,7 +3315,7 @@ export function ExportModal() {
             hint={
               designLocked
                 ? 'This project’s design is locked, so the copy opens locked too. Unlock it in Site settings › Project.'
-                : 'The copy opens with its layout and styles locked, for a client to change the words and pictures. This project stays as it is.'
+                : 'The copy opens with layout and styles locked. This project stays as it is.'
             }
             disabled={designLocked || !!busy || sideBusy || blocked}
           />
@@ -3415,7 +3324,7 @@ export function ExportModal() {
     </div>
   );
 
-  // Export files (#2497): the two exports' results and history, and Client review pages, as they were before the tabs.
+  // Export files (#2497): the two exports' results and history, as they were before the tabs.
   const filesPanel = () => (
     <div className="export-files-panel">
       {/* Always mounted, so a canceled export is announced (#1891); the options below are as they were, to export again. */}
@@ -3663,33 +3572,12 @@ export function ExportModal() {
         </>
       ) : (
         <>
-          {!shown && !busy && (
-            <p className="export-intro">Save your website files for hosting, or an editable project for backup or handoff.</p>
-          )}
           {choice}
           {unexported && <UnexportedNote changes={unexported} again={!readOnly} find={staleRow >= 0 ? findStale : undefined} />}
           {/* The address question and what is worth checking follow the export's own choices, rather than standing above
               the tabs: the tab strip stays where it is on both tabs. */}
           {tab === 'files' && !targetFirst && !succeeded && <div className="publish-readiness export-files-after">{afterTarget}</div>}
           {history}
-          {/* Client review has a dialog of its own (#5931): pointed to here, among the ways to hand the site over. */}
-          {workspaceKey && (
-            <div className="export-client-review">
-              <FileImage aria-hidden="true" />
-              <span className="grow">
-                <strong>Client review</strong>
-                <span>Pictures of chosen pages in one file, for a client without SiteOrigin Studio</span>
-              </span>
-              <button
-                type="button"
-                className="btn btn-sm"
-                aria-disabled={locked || undefined}
-                onClick={() => !locked && setState({ modal: { kind: 'client-review', opening: workspaceKey, opener } })}
-              >
-                Open Client review
-              </button>
-            </div>
-          )}
         </>
       )}
     </div>
@@ -3724,12 +3612,8 @@ export function ExportModal() {
         onPublish={(resume) => publishLatest.current({}, resume)}
         onChangeAddress={() => setChangeAddress((n) => n + 1)}
       />
-      {!locked && (checks.kinds > 0 || samplesKept.length > 0 || (plan && pagesText?.long && !held && tab === 'publish')) ? (
-        <section
-          className={`publish-checks${checks.advisory ? ' is-advisory' : checks.lead !== SEO_UNCHECKED ? ' is-quiet' : ''}`}
-          data-testid="publish-checks"
-          aria-labelledby="publish-checks-title"
-        >
+      {!locked && (anyChecks || samplesKept.length > 0 || (plan && pagesText?.long && !held && tab === 'publish')) ? (
+        <section className="publish-checks" data-testid="publish-checks" aria-labelledby="publish-checks-title">
           <button
             type="button"
             className="publish-checks-toggle"
@@ -3740,55 +3624,30 @@ export function ExportModal() {
             disabled={locked}
             onClick={() => setChecksOpen(!checksShown)}
           >
-            {/* A whole-row fold led by the house mark, as every fold in the dialog is; the title and the overview under it
-                stay the same open or closed (#5946), and an advisory keeps its amber mark beside it. */}
+            {/* A whole-row fold led by the house mark, as every fold in the dialog is: its title, then what is inside only
+                counted (#7064), the same open or closed, so the list never repeats the row. */}
             <DisclosureMark />
-            {checks.advisory && <TriangleAlert className="publish-checks-mark" aria-hidden />}
-            <span className="publish-checks-text">
-              <strong id="publish-checks-title">{publishedOnce ? 'Worth checking on your website' : 'Before you publish'}</strong>
-              <span id="publish-checks-line">
-                <span className="publish-checks-lead">
-                  {(checks.leads.length
-                    ? checks.leads
-                    : [
-                        state && !seoReport
-                          ? 'Search and AI readiness is still being checked.'
-                          : `Nothing ${stopped ? 'else' : 'left'} to check.${samplesKept.length ? ' Sample contact details are kept as you chose.' : ''}`
-                      ]
-                  ).map((line, i) => (
-                    <span key={i}>{line} </span>
-                  ))}
+            <strong id="publish-checks-title">Website checks</strong>
+            <Facts id="publish-checks-line" className="publish-checks-counts">
+              {checks.review > 0 && (
+                <span className={`badge${checks.advisory ? ' amber' : ''}`} data-testid="publish-checks-review">
+                  {checks.review} to review
                 </span>
-                {/* A failed search and AI check behind another finding is still said, in the lead's ink, before the
-                    quieter line: it was not a choice, so it is never folded into what is optional. */}
-                {checks.unchecked && (
-                  <>
-                    {' '}
-                    <span className="publish-checks-unchecked" data-testid="publish-checks-unchecked">
-                      {checks.unchecked}
-                    </span>
-                  </>
-                )}
-                {/* Behind what visitors would meet, a quieter line of its own: that none of it stops the website going
-                    out, then what is optional, named, so a long count of suggestions never reads as work standing
-                    between the author and Publish. */}
-                {((checks.advisory && !stopped) || checks.optional) && (
-                  <>
-                    {' '}
-                    <span className="publish-checks-also is-own-line" data-testid="publish-checks-optional">
-                      {[
-                        checks.advisory &&
-                          !stopped &&
-                          (tab === 'files' ? 'These checks don’t prevent exporting.' : 'These checks don’t prevent publishing.'),
-                        checks.optional
-                      ]
-                        .filter(Boolean)
-                        .join(' ')}
-                    </span>
-                  </>
-                )}
-              </span>
-            </span>
+              )}
+              {/* Not a choice, so never folded into what is optional. */}
+              {searchUnchecked && (
+                <span className="badge" data-testid="publish-checks-unchecked">
+                  Search check failed
+                </span>
+              )}
+              {checks.optional > 0 && (
+                <span className="badge" data-testid="publish-checks-optional">
+                  {checks.optional} optional
+                </span>
+              )}
+              {/* No all-clear while something said above stops the website (#6842). */}
+              {!anyChecks && (state && !seoReport ? 'Checking…' : stopped ? 'Nothing else to check' : 'Nothing to check')}
+            </Facts>
           </button>
           <div className="publish-checks-body" id="publish-checks-body" hidden={!checksShown}>
             {/* What visitors would meet first, each kind under its own heading, then the project's own warnings, then
@@ -3823,6 +3682,7 @@ export function ExportModal() {
                 <ReviewNotes
                   notes={protectedPageNotes}
                   heading="Password protected pages"
+                  count={protectedPageNotes.length}
                   testId="export-protected-review"
                   noteTestId="export-protected-note"
                   disabled={locked}
@@ -3865,7 +3725,31 @@ export function ExportModal() {
                 data-testid="publish-checks-optional-list"
                 aria-labelledby="publish-checks-optional-title"
               >
-                <h3 id="publish-checks-optional-title">Optional</h3>
+                {/* Counts everything under it; its line and its link are Project health's part. */}
+                <SectionHead
+                  id="publish-checks-optional-title"
+                  title="Optional"
+                  count={
+                    (tab === 'files' && publicUrlBefore ? 1 : 0) +
+                    noticeNotes.length +
+                    sourceSyncs.length +
+                    openTasks +
+                    openNoteCount +
+                    (health ? health.seo + health.other : 0)
+                  }
+                  link={
+                    health && healthOptional(health)
+                      ? {
+                          label: 'Review in Project health',
+                          disabled: locked,
+                          onClick: () =>
+                            setState({ modal: health.seo || health.seoUnchecked ? { kind: 'health', section: 'seo' } : { kind: 'health' } })
+                        }
+                      : undefined
+                  }
+                  line={health ? optionalText(health) : undefined}
+                  lineTestId="export-health-summary"
+                />
                 <ReviewNotes
                   notes={tab === 'files' && publicUrlBefore ? [publicUrlBefore] : NO_NOTES}
                   heading="Website files without a Public URL"
@@ -3923,7 +3807,6 @@ export function ExportModal() {
                     </button>
                   </p>
                 )}
-                {health && <HealthSummary notes={health} part="optional" disabled={locked} />}
               </section>
             )}
             {plan && pagesText?.long && !held && tab === 'publish' && <PageLists published={plan.published} drafts={plan.drafts} />}

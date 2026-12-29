@@ -63,7 +63,10 @@ const briefLines = new Map<string, string>([
 
 const descriptions = new Map<string, string>([
   ['set_selected_text', 'Replace this entire field. Keep literal wording.'],
-  ['set_selected_style', 'One CSS value with unit if needed. Use advanced_styles for phone if offered.'],
+  [
+    'set_selected_style',
+    'CSS value with unit. Omit partId for the whole section. Phone scope for phones only. paddingBlock above and below, paddingInline left and right. marginBlockStart top, marginBlockEnd bottom.'
+  ],
   ['style_selected_element', 'Use scope for one screen size. Base affects all sizes.'],
   ['request_wider_scope', 'Ask permission to edit outside the selection.'],
   ['request_tools', 'Get groups only for the author’s request.'],

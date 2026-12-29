@@ -38,12 +38,14 @@ describe('the palette the editor measures in', () => {
     expect(withMeasuredScheme({ issues: [], colorScheme: 'light' }, 'light')).toEqual({ issues: [], scheme: 'light' });
     expect(withMeasuredScheme({ issues: [], colorScheme: 'light' }, 'dark')).toEqual({
       error: 'The preview did not show the page in its dark colors.',
-      scheme: 'dark'
+      scheme: 'dark',
+      schemeMismatch: true
     });
     // A bridge that said nothing measured nothing it can vouch for.
     expect(withMeasuredScheme({ issues: [] }, 'light')).toEqual({
       error: 'The preview did not show the page in its light colors.',
-      scheme: 'light'
+      scheme: 'light',
+      schemeMismatch: true
     });
     expect(withMeasuredScheme({ issues: [], colorScheme: 'light' }, undefined)).toEqual({ issues: [] });
     // A check that could not run says which palette it was for, so it is never filed under the other.

@@ -828,7 +828,7 @@ async function connectSource(args: ConnectSourceArgs, host: ToolHost, callId: st
     // settings are written next time.
     const key = JSON.stringify([args.collectionId, review.after.host.toLowerCase()]);
     if (declined.has(key)) return false;
-    const answer = await ask(q.text, q.choices);
+    const answer = await ask(q.text, q.choices, undefined, { kind: 'connect', review });
     const allowed = answer === q.allow || TYPED_YES.test(answer);
     if (!allowed) declined.add(key);
     return allowed;
@@ -950,7 +950,14 @@ async function syncSourceNow(args: SyncSourceArgs, host: ToolHost): Promise<Tool
   const withdrawal = !r.ok ? r.withdrawal : undefined;
   if (withdrawal) {
     const q = sourceWithdrawalQuestion(source.name, state.collections[source.collectionId].settings.name, withdrawal);
-    const answer = host.confirm ? await host.confirm(q.text, q.choices, q.detail) : undefined;
+    const answer = host.confirm
+      ? await host.confirm(q.text, q.choices, q.detail, {
+          kind: 'withdraw',
+          source: source.name,
+          collection: state.collections[source.collectionId].settings.name,
+          withdrawal
+        })
+      : undefined;
     if (answer !== undefined && (answer === q.allow || TYPED_YES.test(answer))) r = await host.sources!.sync!(source.id, withdrawal.token);
     else {
       declined.add(key);

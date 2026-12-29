@@ -2,8 +2,10 @@ import { describe, expect, it } from 'vitest';
 import {
   finishNavigation,
   projectReadWindow,
+  rejectedChecks,
   rejectedLookups,
   repeatsProjectReadCycle,
+  revisitedProjectReads,
   repeatedChecks,
   repeatedProjectReads,
   repeatsValidationTail
@@ -11,6 +13,186 @@ import {
 import type { CanonicalItem } from '@agent/types';
 
 describe('Project read guard', () => {
+  it('counts complete batches of eight sections without confusing pagination, new evidence or a new revision', () => {
+    const history: CanonicalItem[] = [];
+    const originals = new Map<CanonicalItem, string>();
+    const batch = (turn: number, offset = 0, revision = 14, value = 'current'): CanonicalItem[] => {
+      const toolCalls = Array.from({ length: 8 }, (_, k) => ({
+        name: 'read_page',
+        id: String(k),
+        arguments: JSON.stringify(turn % 2 ? { nodeId: k, offset } : { offset, nodeId: k })
+      }));
+      return [
+        { kind: 'assistant', text: '', toolCalls },
+        ...toolCalls.map(({ id, name }): CanonicalItem => ({
+          kind: 'tool_result',
+          name,
+          callId: id,
+          content: JSON.stringify({ ok: true, revision, value: id === '7' ? value : 'current' })
+        }))
+      ];
+    };
+    for (const i of [1, 2]) {
+      history.push(...batch(i));
+      const window = projectReadWindow(history, originals);
+      expect(repeatsProjectReadCycle(window)).toBe(false);
+      expect(repeatsProjectReadCycle(window, 2)).toBe(i === 2);
+      for (const r of history) if (r.kind === 'tool_result') r.content = 'superseded';
+    }
+    const repeated = (next: CanonicalItem[]) => repeatsProjectReadCycle(projectReadWindow([...history, ...next], new Map(originals)));
+    expect(repeated(batch(3))).toBe(true);
+    expect(repeated(batch(3, 10))).toBe(false);
+    expect(repeated(batch(3, 0, 15))).toBe(false);
+    expect(repeated(batch(3, 0, 14, 'other'))).toBe(false);
+    expect(repeated(batch(3).slice(0, -1))).toBe(false);
+    expect(repeated([{ kind: 'user', text: 'Try again' }, ...batch(3)])).toBe(false);
+    expect(history[1]).toMatchObject({ content: 'superseded' });
+    for (let i = 3; i < 30; i++) {
+      history.push(...batch(i));
+      projectReadWindow(history, originals);
+    }
+    expect(originals.size).toBe(24);
+  });
+
+  it('keeps the single-read retry budget and never collapses transient errors or writes', () => {
+    function repeated(name: string, count: number, error?: string) {
+      return Array.from({ length: 3 }, (_, turn): CanonicalItem[] => {
+        const toolCalls = Array.from({ length: count }, (_, k) => ({ name, arguments: '{}', id: turn + '-' + k }));
+        return [
+          { kind: 'assistant', text: '', toolCalls },
+          ...toolCalls.map(({ id }): CanonicalItem => ({
+            kind: 'tool_result',
+            name,
+            callId: id,
+            isError: !!error,
+            content: JSON.stringify({ ok: !error, revision: 3, error: error ? { code: error } : undefined })
+          }))
+        ];
+      }).flat();
+    }
+    expect(repeatsProjectReadCycle(repeated('read_page', 1))).toBe(false);
+    expect(repeatsProjectReadCycle(repeated('read_page', 2))).toBe(true);
+    expect(repeatsProjectReadCycle(repeated('read_page', 3, 'INVALID_ARGUMENT'))).toBe(true);
+    expect(repeatsProjectReadCycle(repeated('read_page', 2, 'BUSY'))).toBe(false);
+    expect(repeatsProjectReadCycle(repeated('edit_section', 2))).toBe(false);
+  });
+
+  it.each([1, 2, 4, 8])('compares a full rotation through eight sections, %i at a time', (size) => {
+    const history: CanonicalItem[] = [];
+    const originals = new Map<CanonicalItem, string>();
+    for (let i = 0; i < 24; i += size) {
+      const toolCalls = Array.from({ length: size }, (_, k) => ({
+        id: String(k),
+        name: 'read_page',
+        arguments: JSON.stringify({ pageId: 'home', nodeId: 'section' + ((i + k) % 8) })
+      }));
+      history.push({ kind: 'assistant', text: '', toolCalls });
+      for (const { id, name } of toolCalls) history.push({ kind: 'tool_result', callId: id, name, content: '{"ok":true,"revision":5}' });
+      const window = projectReadWindow(history, originals);
+      expect(repeatsProjectReadCycle(window, 2)).toBe(i + size >= 16);
+      expect(repeatsProjectReadCycle(window)).toBe(i + size === 24);
+      for (const r of history) if (r.kind === 'tool_result') r.content = 'shortened';
+    }
+  });
+
+  it.each([
+    [9, 3],
+    [12, 1],
+    [15, 5],
+    [32, 8]
+  ])('compares three full passes through %i sections in groups of %i on an edit', (count, size) => {
+    const history: CanonicalItem[] = [];
+    const originals = new Map<CanonicalItem, string>();
+    for (let offset = 0; offset < 3 * count; offset += size) {
+      const toolCalls = Array.from({ length: size }, (_, i) => ({
+        id: String(i),
+        name: 'read_page',
+        arguments: JSON.stringify({ nodeId: 'n' + ((offset + i) % count) })
+      }));
+      history.push({ kind: 'assistant', text: '', toolCalls });
+      for (const { id, name } of toolCalls)
+        history.push({ kind: 'tool_result', callId: id, name, content: JSON.stringify({ ok: true, revision: 1, body: 'value' + id }) });
+      const recent = projectReadWindow(history, originals, 100);
+      expect(repeatsProjectReadCycle(recent, 2)).toBe(offset + size >= 2 * count);
+      expect(repeatsProjectReadCycle(recent)).toBe(offset + size === 3 * count);
+      for (const item of history) if (item.kind === 'tool_result') item.content = 'shortened';
+    }
+  });
+
+  it('requires complete earlier passes over every repeated read even if later batches differ', () => {
+    const batch = (ids: string, revision = 3, value = 'current', name = 'read_page'): CanonicalItem[] => {
+      const toolCalls = [...ids].map((nodeId, i) => ({
+        name,
+        id: String(i),
+        arguments: JSON.stringify(i % 2 ? { nodeId, offset: 0 } : { offset: 0, nodeId })
+      }));
+      return [
+        { kind: 'assistant', text: '', toolCalls },
+        ...toolCalls.map(({ id }): CanonicalItem => ({
+          kind: 'tool_result',
+          name,
+          callId: id,
+          content: JSON.stringify({ ok: true, revision, value })
+        }))
+      ];
+    };
+    const prior = [...batch('abc'), ...batch('bc'), ...batch('a'), ...batch('cab')];
+    const later = [...batch('b'), ...batch('ac')];
+    const all = [...prior, ...later, ...batch('cb')];
+    expect(repeatsProjectReadCycle(all)).toBe(false);
+    expect(revisitedProjectReads(all)).toBe(true);
+    expect(revisitedProjectReads([...prior, ...later], 2)).toBe(true);
+    expect(revisitedProjectReads([...prior, ...later])).toBe(false);
+    expect(revisitedProjectReads([...batch('abcabcabc'), ...later, ...batch('cb')])).toBe(false);
+    for (const changed of [
+      batch('abd'),
+      batch('ca', 4),
+      batch('cb', 3, 'changed'),
+      batch('cb', 3, 'inspect_component'),
+      batch('cb', 3, 'edit_section'),
+      batch('cb').slice(0, -1),
+      batch('cb').map((r) =>
+        r.kind === 'tool_result' ? { ...r, isError: true, content: '{"ok":false,"revision":3,"error":{"code":"INVALID_ARGUMENT"}}' } : r
+      )
+    ])
+      expect(revisitedProjectReads([...prior, ...later, ...changed])).toBe(false);
+    expect(revisitedProjectReads([...prior, { kind: 'user', text: 'Try again' }, ...later, ...batch('cb')])).toBe(false);
+    expect(revisitedProjectReads([...batch('abc'), ...batch('bac', 3, 'older'), ...batch('bca'), ...later, ...batch('cb')])).toBe(false);
+
+    const first = [...batch('ab'), ...batch('cd'), ...batch('ef'), ...batch('gh')];
+    const tour = [...batch('ha'), ...batch('bc'), ...batch('dg'), ...batch('fe'), ...batch('bc')];
+    expect(revisitedProjectReads([...first, ...tour])).toBe(false);
+    expect(revisitedProjectReads([...first, ...tour], 2)).toBe(true);
+    expect(revisitedProjectReads([...first, ...tour, ...batch('db')])).toBe(true);
+    for (const last of [
+      batch('di'),
+      batch('db', 4),
+      batch('db', 3, 'changed'),
+      batch('db', 3, 'inspect_layout'),
+      batch('db', 3, 'edit_section'),
+      batch('db').slice(0, -1)
+    ])
+      expect(revisitedProjectReads([...first, ...tour, ...last])).toBe(false);
+    expect(revisitedProjectReads([...first, { kind: 'user', text: 'Continue' }, ...tour, ...batch('db')])).toBe(false);
+    expect(revisitedProjectReads([...first, ...batch('ha', 3, 'earlier'), ...tour, ...batch('db')])).toBe(false);
+  });
+
+  it('keeps the same text budget for a long edit with large receipts', () => {
+    const history: CanonicalItem[] = [];
+    const originals = new Map<CanonicalItem, string>();
+    for (let i = 0; i < 80; i++) {
+      const call = { name: 'read_page', id: 'r' + i, arguments: '{}' };
+      history.push(
+        { kind: 'assistant', text: '', toolCalls: [call] },
+        { kind: 'tool_result', name: call.name, callId: call.id, content: 'x'.repeat(24000) }
+      );
+      projectReadWindow(history, originals, 100);
+    }
+    expect(originals.size).toBe(24);
+    expect(originals.has(history.at(-1)!)).toBe(true);
+    expect(originals.has(history[1])).toBe(false);
+  });
+
   it('spots repeated phone and desktop checks together and leaves new checks or results available', () => {
     const pages = (i: number, revision = 1, issues = 0, width = 'phone'): CanonicalItem[] => {
       const toolCalls = [width, 'desktop'].map((viewport) => ({
@@ -36,6 +218,81 @@ describe('Project read guard', () => {
     expect(repeatedChecks([...twice, ...pages(3, 1, 0, 'tablet')])).toBe(false);
     expect(repeatedChecks([...twice, { kind: 'user', text: 'Check again.' }, ...pages(3)])).toBe(false);
     expect(repeatedChecks([...twice, ...pages(3).slice(0, -1)])).toBe(false);
+  });
+
+  it('recognizes identical component proofs without blocking another page, palette, version or finding', () => {
+    const inspect = (id: string, fields = {}, revision = 7, issues = 0): CanonicalItem[] => {
+      const name = 'inspect_component';
+      const args = JSON.stringify({ definitionId: 'proj.panel', offset: 0, scheme: 'light', ...fields });
+      return [
+        { kind: 'assistant', text: '', toolCalls: [{ id, name, arguments: args }] },
+        { kind: 'tool_result', name, callId: id, content: JSON.stringify({ ok: true, revision, issues }) }
+      ];
+    };
+    const twice = [...inspect('a'), ...inspect('b')];
+    expect(repeatedChecks(twice)).toBe(false);
+    expect(repeatedChecks([...twice, ...inspect('c')])).toBe(true);
+    for (const different of [
+      inspect('c', { offset: 5 }),
+      inspect('c', { scheme: 'dark' }),
+      inspect('c', { definitionId: 'proj.title' }),
+      inspect('c', {}, 8),
+      inspect('c', {}, 7, 1)
+    ])
+      expect(repeatedChecks([...twice, ...different])).toBe(false);
+    expect(repeatedChecks([...twice, { kind: 'user', text: 'Try again' }, ...inspect('c')])).toBe(false);
+  });
+
+  it('stops a cycle of component checks and invalid offsets even when earlier receipts were shortened', () => {
+    const history: CanonicalItem[] = [];
+    const originals = new Map<CanonicalItem, string>();
+    const check = (offset: number, code = 'INVALID_ARGUMENT') => {
+      const name = 'inspect_component';
+      const id = String(history.length);
+      const args = JSON.stringify({ definitionId: 'proj.panel', offset });
+      const content = JSON.stringify({ ok: !offset, revision: 4, error: offset ? { code } : undefined });
+      for (const item of history) if (item.kind === 'tool_result') item.content = 'shortened';
+      history.push(
+        { kind: 'assistant', text: '', toolCalls: [{ name, id, arguments: args }] },
+        { kind: 'tool_result', name, callId: id, isError: !!offset, content }
+      );
+      return projectReadWindow(history, originals);
+    };
+    for (const offset of [0, 390, 1280, 0, 390, 1280, 0, 390]) expect(repeatsProjectReadCycle(check(offset))).toBe(false);
+    const repeated = check(1280);
+    expect(repeatsProjectReadCycle(repeated)).toBe(true);
+    expect(repeatedChecks(repeated)).toBe(false);
+    check(0);
+    expect(repeatsProjectReadCycle(check(390, 'BUSY'))).toBe(false);
+  });
+
+  it('counts changing invalid inspection offsets at one revision, never a valid continuation or transient error', () => {
+    const check = (offset: number, code = 'INVALID_ARGUMENT', revision = 2, name = 'inspect_component'): CanonicalItem[] => {
+      const id = 'try' + offset;
+      return [
+        { kind: 'assistant', text: '', toolCalls: [{ name, id, arguments: JSON.stringify({ definitionId: 'proj.sign', offset }) }] },
+        {
+          kind: 'tool_result',
+          name,
+          callId: id,
+          isError: !!code,
+          content: JSON.stringify({ ok: !code, revision, error: code ? { code } : undefined })
+        }
+      ];
+    };
+    const misses = [...check(1280), ...check(390)];
+    expect(rejectedChecks(misses)).toBe(false);
+    expect(rejectedChecks([...misses, ...check(320)])).toBe(true);
+    for (const other of [
+      check(8, ''),
+      check(320, 'BUSY'),
+      check(320, 'INVALID_ARGUMENT', 3),
+      check(320, 'INVALID_ARGUMENT', 2, 'edit_definition_node')
+    ]) {
+      expect(rejectedChecks([...misses, ...other])).toBe(false);
+      expect(rejectedChecks([...other, ...misses])).toBe(false);
+    }
+    expect(rejectedChecks([...misses, { kind: 'user', text: 'Try the next set of examples' }, ...check(320)])).toBe(false);
   });
 
   it('ends a streak of bad field guesses but preserves fresh information, retries and instructions', () => {
@@ -77,8 +334,11 @@ describe('Project read guard', () => {
     expect(repeatsProjectReadCycle(check(7, 2))).toBe(false);
     history.push({ kind: 'user', text: 'Please check again' });
     expect(repeatsProjectReadCycle(check(8))).toBe(false);
-    for (let i = 9; i < 24; i++) check(i);
-    expect(originals.size).toBe(9);
+    // Do not carry receipts across a user turn. Older results fall out even
+    // when the assistant requests each of the eight sections separately.
+    expect(originals.size).toBe(1);
+    for (let i = 9; i < 48; i++) check(i);
+    expect(originals.size).toBe(24);
   });
 
   it('recognizes overlapping final checks, keeping fresh pages, different scopes and new findings available', () => {

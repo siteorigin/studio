@@ -683,7 +683,7 @@ function pageRules(css: string): { doc: PageRules; main: PageRules } {
  * and the library are, unless the tree places a managed design, whose placement may read any other document (its
  * connected lists, feeds and conditions).
  */
-export function elementContrastDiagnostics(state: ProjectState, keep?: Keeper): Diagnostic[] {
+export function elementContrastDiagnostics(state: ProjectState, keep?: Keeper, advicePages?: ReadonlySet<string>): Diagnostic[] {
   const shared = (): Context | null => {
     const css = siteTheme(state).baseCss ?? '';
     // The author's own stylesheet, as the site ships it, loaded after every other (SiteDoc.globalCss).
@@ -759,7 +759,8 @@ export function elementContrastDiagnostics(state: ProjectState, keep?: Keeper): 
     if (shown('header')) trees.push({ owner: { kind: 'shell', id: 'header' }, tree: state.site.shell.header, label: 'Header' });
     if (shown('footer')) trees.push({ owner: { kind: 'shell', id: 'footer' }, tree: state.site.shell.footer, label: 'Footer' });
     for (const id of state.site.pageOrder)
-      if (Object.hasOwn(state.pages, id)) trees.push({ owner: { kind: 'page', id }, tree: state.pages[id], label: state.pages[id].title });
+      if ((!advicePages || advicePages.has(id)) && Object.hasOwn(state.pages, id))
+        trees.push({ owner: { kind: 'page', id }, tree: state.pages[id], label: state.pages[id].title });
     for (const t of trees) {
       const run = (): TreeContrast => {
         try {

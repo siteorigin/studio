@@ -5,6 +5,7 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createStarterState } from '@catalogue/starters';
+import { withMeasuredScheme } from '@shared/measuring-frame';
 import {
   INSPECT_DEADLINE_MS,
   NOT_CAUGHT_UP,
@@ -56,6 +57,24 @@ describe('a layout check of a page', () => {
     expect(loads[1].command()).not.toHaveProperty('markup');
   });
 
+  it('keeps a resolved row beside ordinary element references on a layout check', async () => {
+    const { d, loads } = deps([{ sections }]);
+    const ref = { owner: { kind: 'page' as const, id: home }, nodeId: state.pages[home].rootIds[0], instancePath: [] };
+    const row = { list: 'items', members: [{ ctx: 'page:' + home, node: ref.nodeId, items: '', bind: 'items.title#first' }] };
+    await inspectLayoutPage({ requestId: 'row', pageId: home, width: 390, targets: [row, ref] }, d);
+    expect(loads[0].command()).toMatchObject({ targets: [row, { node: ref.nodeId }] });
+  });
+
+  it('only requests computed styles for named elements', async () => {
+    const { d, loads } = deps([{ sections }, { sections }]);
+    const req = { requestId: 'styles', pageId: home, width: 390, computed: true };
+    const ref = { owner: { kind: 'page' as const, id: home }, nodeId: state.pages[home].rootIds[0], instancePath: [] };
+    await inspectLayoutPage({ ...req, targets: [ref] }, d);
+    await inspectLayoutPage(req, d);
+    expect(loads[0].command()).toMatchObject({ computed: true, targets: [{ node: ref.nodeId }] });
+    expect(loads[1].command()).not.toHaveProperty('computed');
+  });
+
   it('measures the page once at its address on the preview, and keeps only the evidence for the AI', async () => {
     const { d, loads, pauses } = deps([
       { viewportWidth: 390, issues: [], sections, images: { failed: 0, sources: [] }, settled: { images: 1 }, pictures: {} }
@@ -105,6 +124,43 @@ describe('a layout check of a page', () => {
       [2, 'dark']
     ]);
     expect(report).toEqual({ viewportWidth: 390, issues: [], scheme: 'dark' });
+  });
+
+  it.each(['dark', 'light'] as const)('reloads an unconfirmed %s palette once at the requested width and mount', async (scheme) => {
+    const wrong = withMeasuredScheme({ issues: ['wrong palette'], colorScheme: scheme === 'dark' ? 'light' : 'dark' }, scheme);
+    const pageUrl = () => 'http://127.0.0.1:5173/__component/colors/';
+    const request = { requestId: 'colors', pageId: home, width: 834, scheme };
+    const corrected = { viewportWidth: 834, issues: [], path: '/__component/colors/', sections, scheme };
+    const { d, loads, pauses } = deps([wrong, corrected], { pageUrl });
+    const report = await inspectLayoutPage(request, d);
+    expect(report).toMatchObject({ viewportWidth: 834, issues: [], scheme });
+    expect(loads.map((l) => [l.attempt, l.width, l.scheme, l.url])).toEqual([
+      [1, 834, scheme, pageUrl()],
+      [2, 834, scheme, pageUrl()]
+    ]);
+    expect(pauses).toEqual([]);
+
+    const stillWrong = deps([wrong, wrong, corrected]);
+    expect(await inspectLayoutPage(request, stillWrong.d)).toEqual(wrong);
+    expect(stillWrong.loads).toHaveLength(2);
+    const timedOut = { scheme, error: 'Timed out measuring the page.' };
+    const failed = deps([wrong, timedOut]);
+    expect(await inspectLayoutPage(request, failed.d)).toEqual(timedOut);
+    const other = deps([timedOut, corrected]);
+    expect(await inspectLayoutPage(request, other.d)).toEqual(timedOut);
+    expect(other.loads).toHaveLength(1);
+  });
+
+  it('checks an isolated load against its own address even when another mount has the same sections', async () => {
+    const pageUrl = () => 'http://127.0.0.1:5173/__component/k1/';
+    const wrong = { path: '/__component/k2/', issues: [], sections };
+    const { d, loads } = deps([wrong, wrong], { pageUrl });
+    const request = { requestId: 'r1', pageId: home, width: 390 };
+    expect(await inspectLayoutPage(request, d)).toEqual({ error: NOT_CAUGHT_UP });
+    expect(loads).toHaveLength(2);
+    const next = deps([wrong, { ...wrong, path: '/__component/k1/' }], { pageUrl });
+    expect(await inspectLayoutPage(request, next.d)).toEqual({ issues: [], path: state.pages[home].route });
+    expect(next.loads).toHaveLength(2);
   });
 
   it('does not report an empty draft as clean when both loads actually showed a collection index', async () => {

@@ -994,6 +994,23 @@ describe('the catalogue, and choosing from it', () => {
     );
   });
 
+  it('distinguishes no connected store from a store whose products all resolve', async () => {
+    for (const connection of [undefined, CANDLES]) {
+      const { s } = await project({ connection });
+      const { host } = toolHost(s, fakeShop(s).sh);
+      const report = await call(host, 'inspect_unresolved_shopify_bindings', {});
+      expect(report.content).toMatchObject({
+        connected: connection ? expect.objectContaining({ connectionId: connection.connectionId }) : null,
+        bindings: 0,
+        unresolved: 0,
+        findings: [],
+        note: connection
+          ? 'No site components reference products or collections.'
+          : 'No store is connected. No site components reference products or collections.'
+      });
+    }
+  });
+
   it('shows a product or collection only once the store has it, in place of one from another store, as the run’s change', async () => {
     const { s, owner, heroId } = await project({ connection: CANDLES, placed: true });
     const { sh, calls } = fakeShop(s);

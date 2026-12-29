@@ -1,7 +1,7 @@
 /** The benchmark's native and compatible local paths through the CLI, using scripted replies. */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { execFile } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -111,6 +111,39 @@ describe('the benchmark uses the capability profile', () => {
 });
 
 describe('eval:agent --device-loader', () => {
+  it('writes each completed trace before the next case starts, replacing any old run', async () => {
+    const loader = join(dir, 'trace.mjs');
+    const trace = join(dir, 'runs', 'trial.jsonl');
+    const out = join(dir, 'report.json');
+    const log = join(dir, 'seen.json');
+    writeFileSync(
+      loader,
+      `
+      import { readFileSync, writeFileSync } from 'node:fs';
+      const trace = ${JSON.stringify(trace)};
+      export function loadStudent() {
+        const seen = [];
+        return {
+          target: 'local-2b', windowTokens: 16384,
+          async *generate() {
+            seen.push(readFileSync(trace, 'utf8'));
+            yield { type: 'done', stopReason: 'end', text: 'No changes.', toolCalls: [] };
+          },
+          dispose() { writeFileSync(${JSON.stringify(log)}, JSON.stringify(seen)); }
+        };
+      }
+    `
+    );
+    mkdirSync(join(dir, 'runs'));
+    writeFileSync(trace, 'previous run\n');
+    const cases = ['copy-edit-hero-heading', 'brand-retheme'];
+    const result = await cli(['--live', '--device-loader', loader, '--cases', cases.join(','), '--out', out, '--trace', trace], NO_KEYS);
+    expect(result.code, result.stderr + result.stdout).toBe(1);
+    const lines = readFileSync(trace, 'utf8').trim().split('\n');
+    expect(lines.map((line) => JSON.parse(line).caseId)).toEqual(cases);
+    expect(JSON.parse(readFileSync(log, 'utf8'))).toContain(lines[0] + '\n');
+  }, 60000);
+
   it('uses the pinned device contract for the whole run and releases the checkpoint', async () => {
     const loader = join(dir, 'loaded weights.mjs');
     const out = join(dir, 'report.json');

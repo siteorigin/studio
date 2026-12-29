@@ -150,7 +150,7 @@ await win.getByRole('tab', { name: 'Export files', selected: true }).waitFor();
 await closeDialog('Publish your website');
 await runCommand('Review before publishing', /^Project health/);
 await closeDialog('Project health');
-await runCommand('Before you publish', /^Project health/);
+await runCommand('Website checks', /^Project health/);
 await closeDialog('Project health');
 await runCommand('Restore version', /^Version history/);
 await win.getByRole('tab', { name: 'Saved versions', selected: true }).waitFor();

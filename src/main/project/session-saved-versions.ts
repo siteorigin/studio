@@ -18,6 +18,7 @@ import type {
   AiTurnReview,
   CloudCopy,
   RestoreVersionItemResult,
+  HistoryStepExpectation,
   RestoreReviewed,
   RestoreVersionResult,
   TurnLaterChange,
@@ -36,6 +37,7 @@ import { listThemes, themePinProblem } from '@catalogue/index';
 import { anchorsInUse, displayName, instancesOf } from '@engine/tree';
 import { frozen } from '@shared/frozen';
 import { lockedChange } from '@engine/locks';
+import { needsAuthor } from './author-review';
 import { findRemoval, restoreRemoval } from '@engine/restore';
 import { revertedReview, reviewOnlyChange, settleTranslationReview, withReview } from '@engine/translation-review';
 import { pageLinkUses } from '@engine/page-links';
@@ -99,9 +101,11 @@ import {
   converterPathOf,
   isCanonicalPath,
   readProject,
+  sameDocs,
   shareUnchanged,
   sourceDocPath,
   sourcePathOf,
+  stateToAuthoredSources,
   stateToDocs,
   docsToState
 } from './documents';
@@ -341,7 +345,7 @@ export interface SavedVersionsHost {
   restoreNow: (
     id: string,
     expectedRevision: number,
-    reviewed?: { files: string[]; replaced: string[]; others?: string[] },
+    reviewed?: RestoreReviewed,
     stopped?: () => boolean,
     forRun?: boolean,
     branch?: string | null
@@ -2104,9 +2108,7 @@ export function restoreVersion(
     const why = (await session.versionsBlocked()) ?? (await session.pendingVersionBlocks());
     if (why) return { ok: false, message: why };
     if (ownerMoved(session, reviewed?.designOwner)) return { ok: false, stale: true, message: RESTORE_OWNER_MOVED };
-    if (!reviewed) return session.restoreNow(id, expectedRevision);
-    const { designOwner: _named, ...files } = reviewed;
-    return session.restoreNow(id, expectedRevision, files);
+    return session.restoreNow(id, expectedRevision, reviewed, undefined, !!reviewed?.agent);
   });
 }
 
@@ -2192,7 +2194,7 @@ export async function restoreNow(
   session: SavedVersionsHost,
   id: string,
   expectedRevision: number,
-  reviewed?: { files: string[]; replaced: string[]; others?: string[] },
+  reviewed?: RestoreReviewed,
   stopped?: () => boolean,
   forRun = false,
   branch?: string | null
@@ -2211,6 +2213,12 @@ export async function restoreNow(
     if (expectedRevision !== session.revision) return stale;
     const plan = await session.restorePlan(v);
     if (!plan.ok) return { ok: false, message: plan.message };
+    // Check the very plan that will be used, before making a backup or
+    // touching a file. A second restorePlan may see a different project.
+    if (reviewed?.agent) {
+      const problem = agentHistoryProblem(session.state, plan.state, reviewed.agent);
+      if (problem) return { ok: false, message: problem };
+    }
     const lock = forRun ? lockedChange(session.state, plan.state) : null;
     if (lock)
       return {
@@ -2655,6 +2663,32 @@ export function inHistoryNow(session: SavedVersionsHost, path: string, text: str
  * checked as a whole project, since nothing in between is ever saved.
  */
 /** How far a move through History (travel) of presses sent together got (#5305). */
+/** The site's password is set by the author alone (#2618), and so is one put back. */
+const passwordChange = (a: ProjectState, b: ProjectState) => JSON.stringify(a.site.password) !== JSON.stringify(b.site.password);
+const PASSWORD_OWN = 'the site’s password, which only the author sets. They can do this from History.';
+
+/** A general History confirmation cannot authorize an action the
+ * author must approve in its own right. The result matters even when
+ * several steps cancel out changes in individual documents. */
+function agentHistoryProblem(before: ProjectState, after: ProjectState, mode: NonNullable<RestoreReviewed['agent']>, runFiles = false) {
+  if (passwordChange(before, after)) return `That would change ${PASSWORD_OWN}`;
+  if (mode !== 'developer') {
+    const prior = stateToAuthoredSources(before),
+      next = stateToAuthoredSources(after);
+    if (
+      runFiles ||
+      before.site.headCode !== after.site.headCode ||
+      before.site.globalCss !== after.site.globalCss ||
+      next.size !== prior.size ||
+      [...next].some(([path, source]) => prior.get(path) !== source)
+    )
+      return 'This history change includes code. It needs Developer mode.';
+  }
+  if (needsAuthor(before, after))
+    return 'Only the author can make this change in History. It affects a form, search, consent, comments or code that runs for visitors.';
+  return null;
+}
+
 export interface TravelReach {
   /** It got as far as writing, or may have: one refused, or failed, before that changed nothing at all. */
   write: boolean;
@@ -2663,6 +2697,8 @@ export interface TravelReach {
    * it (a switch between conversations' designs, which says more once it is saved, is never one of several).
    */
   several?: boolean;
+  agent?: HistoryStepExpectation['agent'];
+  agentReview?: HistoryStepExpectation['agentReview'];
 }
 
 /**
@@ -2795,7 +2831,11 @@ export async function travel(session: SavedVersionsHost, to: number, checkpointR
       error: { code: 'CONFLICT', message: `Cannot ${direction} ${what} together: they change nothing between them.`, recoverable: true }
     };
   // A request's step never changes what the author locked (#2404): that Undo or Redo is the author's to take.
-  const lock = checkpointRun ? lockedChange(session.state, next) : null;
+  if (reach?.agent) {
+    const problem = agentHistoryProblem(session.state, next, reach.agent, fileMoves.length > 0);
+    if (problem) return { ok: false, revision: session.revision, error: { code: 'SCOPE_MISMATCH', message: problem, recoverable: false } };
+  }
+  const lock = checkpointRun || reach?.agent ? lockedChange(session.state, next) : null;
   if (lock)
     return {
       ok: false,
@@ -2953,6 +2993,37 @@ export async function travel(session: SavedVersionsHost, to: number, checkpointR
         recoverable: true
       }
     };
+  if (reach?.agent && reach.agentReview === 'check') {
+    // Only the app's confirmation sees the code, never the tool's reply.
+    const results = fileMoves.map(({ path, text }) => ({ path, text }));
+    return { ok: true, revision: session.revision, results };
+  }
+  if (reach?.agent && fileMoves.length && reach.agentReview !== 'approved')
+    return {
+      ok: false,
+      revision: session.revision,
+      error: { code: 'SCOPE_MISMATCH', message: 'The author must review changes to project code files.', recoverable: false }
+    };
+  // The next edit replaces Redo. Keep a way back before this connection
+  // takes the author's work out of the project, even with their approval.
+  if (direction === 'undo' && reach?.agent && reach.agentReview === 'approved') {
+    try {
+      const blocked = (await session.versionsBlocked()) ?? (await session.pendingVersionBlocks());
+      if (blocked) throw new Error(blocked);
+      const safety = await session.captureAuto('Before the agent undid changes');
+      await session.listAuto(safety, safety.name);
+    } catch (e) {
+      return {
+        ok: false,
+        revision: session.revision,
+        error: {
+          code: 'CONFLICT',
+          message: 'Nothing was undone. Studio could not save a version first. ' + (e as Error).message,
+          recoverable: true
+        }
+      };
+    }
+  }
   // Taken back, a switch is put back for the conversation holding the site now, unless the site isn't known to be its
   // design: recorded on the step (HistoryEntry.switched.back), with the move.
   const holder = session.branchOwner;
@@ -3174,13 +3245,6 @@ async function stepsTogether(session: SavedVersionsHost, direction: 'undo' | 're
   return r.ok ? { ...r, historySteps: 1 } : r;
 }
 
-/** Whether two sets of documents hold the same documents, each with the same text (as a save compares them). */
-function sameDocs(a: ReadonlyMap<string, string>, b: ReadonlyMap<string, string>): boolean {
-  if (a.size !== b.size) return false;
-  for (const [path, text] of a) if (b.get(path) !== text) return false;
-  return true;
-}
-
 /**
  * Step History to an entry chosen in it, however far back or ahead, in one change: `undo` undoes that entry and
  * every applied one after it, `redo` redoes every undone entry up to and including it. What is undone can still be
@@ -3193,7 +3257,7 @@ export function stepTo(
   session: SavedVersionsHost,
   entryId: string,
   direction: 'undo' | 'redo',
-  expected: { revision?: number; count?: number } = {}
+  expected: HistoryStepExpectation = {}
 ): Promise<ApplyResult> {
   return session.serialize(async () => {
     if (session.activeRun)
@@ -3235,7 +3299,7 @@ export function stepTo(
       };
     const to = direction === 'undo' ? at : at + 1;
     if (expected.count !== undefined && expected.count !== Math.abs(h.cursor - to)) return stale;
-    return session.travel(to);
+    return session.travel(to, undefined, { write: false, agent: expected.agent, agentReview: expected.agentReview });
   });
 }
 

@@ -1,10 +1,13 @@
 import { type ReactNode, useId, useRef, useEffect } from 'react';
 import type { PropSchema, ProjectState, ListItem, ElementRef, ObjectProp } from '@shared/types';
 import { refKey } from '@shared/types';
+import { siteLanguage } from '@shared/languages';
+import { visitorTextPiece } from '@shared/visitor-text';
 import { type CatalogueKind } from '@shared/storefront/routes';
 import { type PendingEdit, getState, setState } from '../../store';
 import { isImeComposing } from '../../lib/ime';
 import type { ListPlace, TypedText } from '../../lib/reveal';
+import { useProse } from '../../lib/content-language-context';
 import { FieldHome, missingNote, NoDraftCopies, RequiredMark } from '../../components/ui';
 import { unkeptProp } from '@shared/draft-copies';
 import type { TableEdit } from '@engine/table';
@@ -95,7 +98,7 @@ function PropFieldBody({
   hint?: ReactNode;
   /** For a text property: setup steps in a closed fold under it, in place of the schema's description too. */
   help?: ReactNode;
-  /** For a text property: what its input shows while empty. */
+  /** For a text property: what its input shows while empty, in place of the visitor text its schema names (`placeholderFrom`). */
   placeholder?: string;
   /** What is said quietly under one field of an object property. */
   fieldHint?: (field: string) => ReactNode;
@@ -159,6 +162,7 @@ function PropFieldBody({
   linkWords?: string;
   fieldLinks?: LinkPairs;
 }) {
+  const { lang } = useProse();
   // Any feed set at all, even a hand-edited one this version does not have, is never offered as items to write.
   if (schema.type === 'list' && schema.feed !== undefined)
     return <ComputedList name={name} schema={schema} state={state} place={place} setProps={setProps} />;
@@ -228,6 +232,11 @@ function PropFieldBody({
         />
       </FieldHome>
     );
+  // Left empty, such a text shows the site's visitor text on the page, so its box shows the same words.
+  const fallback =
+    schema.type === 'string' && schema.placeholderFrom && !schema.required
+      ? visitorTextPiece(state.site, lang ?? siteLanguage(state.site), schema.placeholderFrom)
+      : undefined;
   const field = (onLive?: (text: string) => void, onRevert?: () => void) => (
     <ScalarField
       schema={schema}
@@ -238,7 +247,7 @@ function PropFieldBody({
       label={label}
       hint={hint}
       help={help}
-      placeholder={placeholder}
+      placeholder={placeholder ?? fallback}
       error={refused?.({}) ?? error}
       warning={warning}
       action={action}

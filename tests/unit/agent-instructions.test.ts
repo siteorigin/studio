@@ -482,6 +482,15 @@ describe('agent instructions match the tool definitions (#815)', () => {
       ).toBe(offered[i]);
       expect(req.system.includes('only lets an author type over that text on the canvas'), `${i} canvas only`).toBe(offered[i]);
       expect(req.system.includes('it makes nothing searchable'), `${i} not searchable`).toBe(offered[i]);
+      for (const part of [
+        "so_text?.('items.title', item.id)",
+        '<SoImage image={photo} />',
+        'so_eager = false',
+        'eager={so_eager}',
+        'sizes value that matches its layout',
+        '<SoLink link={destination}'
+      ])
+        expect(req.system.includes(part), `${i} ${part}`).toBe(offered[i]);
     });
     // A native model reads the same contract in createCode's own properties schema.
     const apply = runs[0].tools.find((t) => t.name === 'apply_operations')!;

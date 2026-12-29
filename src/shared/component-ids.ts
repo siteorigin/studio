@@ -11,7 +11,11 @@ export function projectDefinitionId(name: string, prefix = 'proj'): string {
 }
 
 /**
- * The shape `projectDefinitionId` gives a managed component, which one supplied with `component.create` must have: a
- * slug as `slugify` makes it (no doubled, leading or trailing hyphens), so no two IDs share a generated file name.
+ * A caller placing a component in the batch that creates it may reserve an ID.
+ * Use the same slug and five-character suffix as projectDefinitionId.
  */
-export const PROJECT_DEFINITION_ID = /^proj\.(?=[a-z0-9-]{1,60}-[a-z0-9]{5}$)[a-z0-9]+(?:-[a-z0-9]+)*-[a-z0-9]{5}$/;
+function definitionIdPattern(prefix: 'code' | 'proj') {
+  return new RegExp('^' + prefix + '\\.(?=[a-z0-9-]{1,60}-[a-z0-9]{5}$)[a-z0-9]+(?:-[a-z0-9]+)*-[a-z0-9]{5}$');
+}
+export const PROJECT_DEFINITION_ID = definitionIdPattern('proj');
+export const CODE_DEFINITION_ID = definitionIdPattern('code');

@@ -262,6 +262,34 @@ export async function clickPreview(win, locator, { position, ...options } = {}) 
   await win.mouse.click(x, y, options);
 }
 
+// In Edit, real pointer movement lets a padded link yield to the label
+// whose letters it covers. Checking the browser's hit before moving the
+// pointer misses that behaviour. Aim at the words, then let the normal
+// Playwright helper verify the hit and send the click.
+export async function clickPreviewText(win, target) {
+  await target.evaluate((el) => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
+  const hit = await target.evaluate((el) => {
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    const ink = [...range.getClientRects()].find((b) => b.width && b.height);
+    if (!ink) return;
+    const x = ink.left + ink.width / 2;
+    const y = ink.top + ink.height / 2;
+    const r = el.getBoundingClientRect();
+    return { x, y, position: { x: x - r.left, y: y - r.top } };
+  });
+  assert.ok(hit, 'The words are not visible');
+  const aim = await win.locator('.frame-box iframe').evaluate((frame, { x, y }) => {
+    const b = frame.getBoundingClientRect();
+    return {
+      x: b.x + ((frame.clientLeft + x) * b.width) / frame.offsetWidth,
+      y: b.y + ((frame.clientTop + y) * b.height) / frame.offsetHeight
+    };
+  }, hit);
+  await win.mouse.move(aim.x, aim.y);
+  await clickPreview(win, target, { position: hit.position });
+}
+
 /** Reveal the host controls when a site is already ready to publish. */
 export async function openPublishDestinations(dialog) {
   const select = dialog.getByTestId('publish-destination').getByRole('combobox');
@@ -298,7 +326,7 @@ export async function chooseExistingSite(list, name) {
 
 /** Open the advisory checks in Publish or Export files. */
 export async function openPublishChecks(dialog) {
-  const toggle = dialog.getByTestId('publish-checks').getByRole('button', { name: /^(Before you publish|Worth checking on your website)/ });
+  const toggle = dialog.getByTestId('publish-checks').getByRole('button', { name: /^Website checks/ });
   if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click();
   assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
 }

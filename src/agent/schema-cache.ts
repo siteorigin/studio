@@ -19,4 +19,18 @@ export function fixedJsonSchema(schema: z.ZodType, options: Parameters<typeof z.
   return structuredClone(json);
 }
 
+/**
+ * `schema` without the limits Zod writes on every whole number that has none of its own: what a computer can count to,
+ * which tells a model nothing and takes room from a small one's window. The app still checks each value it is sent.
+ */
+export function withoutSafeLimits<T>(schema: T): T {
+  if (Array.isArray(schema)) return schema.map(withoutSafeLimits) as T;
+  if (!schema || typeof schema !== 'object') return schema;
+  return Object.fromEntries(
+    Object.entries(schema)
+      .filter(([k, v]) => !(k === 'maximum' && v === Number.MAX_SAFE_INTEGER) && !(k === 'minimum' && v === Number.MIN_SAFE_INTEGER))
+      .map(([k, v]) => [k, withoutSafeLimits(v)])
+  ) as T;
+}
+
 const converted = new WeakMap<z.ZodType, Map<string, Record<string, unknown>>>();

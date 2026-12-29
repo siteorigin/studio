@@ -390,6 +390,7 @@ export function recordStep(
         ? { revertsItems: { runId: opts.revertsItems.runId, keys: [...opts.revertsItems.keys].sort() } }
         : {}),
       ...(opts.guestName ? { guestName: opts.guestName } : {}),
+      ...(opts.agentName ? { agentName: opts.agentName } : {}),
       ...(opts.guestName && opts.guestGrant ? { guestGrant: opts.guestGrant } : {}),
       ...(opts.guestName && opts.guestGrant && opts.guestAccess ? { guestAccess: structuredClone(opts.guestAccess) } : {}),
       ...(opts.guestName && opts.guestGrant && opts.guestStep ? { guestStep: { ...opts.guestStep } } : {}),
@@ -1168,6 +1169,7 @@ export function historyInfo(session: HistoryHost) {
       ...(e.revertsItems ? { revertsItems: { runId: e.revertsItems.runId, keys: [...e.revertsItems.keys] } } : {}),
       ...(e.source === 'ai' && e.kept?.length ? { kept: [...e.kept] } : {}),
       ...(e.guestName ? { guestName: e.guestName } : {}),
+      ...(e.agentName ? { agentName: e.agentName } : {}),
       ...(e.preview ? { preview: e.preview } : {}),
       ...(e.source === 'ai' && e.components?.length ? { components: e.components.length } : {})
     })),

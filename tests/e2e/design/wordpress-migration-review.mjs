@@ -179,7 +179,7 @@ await shot('review-open-tall', confirm);
 
 // ---- About replaces the starter's page, Contact stays a page of its own ----
 const starters = modal.getByTestId('post-import-starter-pages');
-await starters.getByRole('radio', { name: /Replace the starter’s “About”/ }).click();
+await starters.getByRole('radio', { name: /Replace the theme’s “About”/ }).click();
 await win.waitForFunction(
   () =>
     [...document.querySelectorAll('[data-testid="post-import-starter-pages"] input[type="radio"]')].some(
@@ -189,7 +189,7 @@ await win.waitForFunction(
   { timeout: 60000 }
 );
 await settled();
-const aboutChosen = starters.getByRole('radio', { name: /Replace the starter’s “About”/ });
+const aboutChosen = starters.getByRole('radio', { name: /Replace the theme’s “About”/ });
 if (!(await aboutChosen.isChecked())) throw new Error('choosing to replace About did not hold');
 await scrollBody(0);
 await shot('review-decided-tall', aboutChosen);

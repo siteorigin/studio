@@ -282,6 +282,32 @@ describe.skipIf(!browserInstalled)('Site styles’ style variations (#4064)', { 
     expect(gaps.belowDivider).toBeCloseTo(20, 0);
   });
 
+  it('keeps a brand color of the author’s own when a variation is used, in one step, unless told not to', async () => {
+    await call('mount', edit(created(), [{ type: 'token.set', tokenId: 'color.brand', value: '#123456' }]));
+    const name = listThemes().find((t) => t.id === created().site.themeId)!.styleVariations![0].name;
+    const sent = () => page.evaluate<Array<{ operations: Array<{ type: string; tokenId?: string; value?: unknown }> }>>('window.applied');
+    const keep = page.getByRole('switch', { name: 'Keep my brand color' });
+    expect(await keep.getAttribute('aria-checked')).toBe('true');
+    // What is pointed at shows as it would be saved.
+    await tile(name).hover();
+    const pointedAt = () => page.evaluate<Array<[string, string, number, string | null]>>('window.told.filter((t) => t[0] === "show")');
+    await expect.poll(async () => (await pointedAt()).length).toBeGreaterThan(0);
+    expect((await pointedAt()).at(-1)![3]).not.toMatch(/^#(?!123456)/);
+    await tile(name).click();
+    await expect.poll(async () => (await sent()).length).toBe(1);
+    expect((await sent())[0].operations.map((o) => [o.type, o.tokenId])).toEqual([
+      ['theme.applyVariation', undefined],
+      ['token.set', 'color.brand'],
+      ['token.set', 'color.brand-strong'],
+      ['token.set', 'color.on-brand']
+    ]);
+    expect((await sent())[0].operations[1].value).toBe('#123456');
+    await keep.click();
+    await tile(name).click();
+    await expect.poll(async () => (await sent()).length).toBe(2);
+    expect((await sent())[1].operations.map((o) => o.type)).toEqual(['theme.applyVariation']);
+  });
+
   it('keeps Foundation default readable beside Changed and Restore at the default dock width', async () => {
     await page.setViewportSize({ width: 320, height: 900 });
     // The real dock has a divider and one scrollbar, on the pane. Don't reserve a second one on the test wrapper.

@@ -1,4 +1,5 @@
 /** How an attempt ends: kept, undone, handed to a stronger model or stopped at a limit, and the result its turn is given. */
+import { manualRoute } from './device-recovery';
 import { promises as fs } from 'node:fs';
 import { join } from 'node:path';
 import { emptyShopifyChoices } from '@engine/shopify-bindings';
@@ -312,11 +313,22 @@ export async function endBeforeWork(
   summary: string,
   extra: Partial<NonNullable<ChatMessage['result']>> = {}
 ) {
-  const { ctl, session, ask } = attempt;
+  if (!attempt.ctl.carried) return finish(attempt, status, summary, extra);
+  return endUnusedRun(attempt, status, summary, extra);
+}
 
-  if (ctl.carried && !ask) {
+// After beginRun, a scope refusal or stale click still owns a checkpoint,
+// even when the model never started. Release it before announcing the result.
+// A read-only question has no checkpoint and must not abort another edit.
+export async function endUnusedRun(
+  attempt: RunAttempt,
+  status: RunStatus,
+  summary: string,
+  extra: Partial<NonNullable<ChatMessage['result']>> = {}
+) {
+  if (!attempt.ask) {
     try {
-      await session.abortRun();
+      await attempt.session.abortRun();
     } catch (e) {
       const why = (e as Error).message;
       return finish(
@@ -772,10 +784,14 @@ export async function stopAtLimit(attempt: RunAttempt, what: string, error: stri
     // A History step the run took is a change, which the card names (see revertAndFinish).
     let summary = `Stopped after ${what} without making any changes.`;
     if (attempt.stepped || attempt.restored) summary = `Stopped after ${what}.`;
-    else if (attempt.ad.onDevice && error === 'repeated project read')
-      summary =
-        'The assistant kept checking the same content without making any changes. Select the text or item in Layers and ask for one change.';
-    else if (error === 'invalid clarification')
+    else if (attempt.ad.onDevice && error === 'repeated project read') {
+      const next =
+        manualRoute(attempt.ctx) ??
+        (attempt.authority.kind === 'site' && !attempt.ctx?.selection && !attempt.ctx?.component && !attempt.componentTask
+          ? 'Try asking for one change to one page at a time.'
+          : 'Select the text or item in Layers and ask for one change.');
+      summary = `The assistant kept checking the same content without making any changes. ${next}`;
+    } else if (error === 'invalid clarification')
       summary =
         'The assistant couldn’t ask for clarification. Nothing changed. Select the item you want to edit and describe one change at a time.';
     await revertAndFinish(attempt, 'failed', summary, error);
@@ -820,6 +836,22 @@ export async function stopAsAsked(attempt: RunAttempt) {
   await keepSoFar(attempt, AS_ASKED);
 }
 
+/** A local review closes the request. Earlier work still needs validation and
+ * one-step undo. A refusal must never become a prompt to retry or to escalate. */
+export async function endAfterDecline(attempt: RunAttempt) {
+  attempt.msg.text = '';
+  const stopped = 'The change was not confirmed';
+  if (!changedHere(attempt) && !attempt.noteStage.changes().length)
+    return revertAndFinish(attempt, 'no-changes', stopped + '. Nothing was changed.');
+  return keepSoFar(attempt, {
+    stopped,
+    early: stopped,
+    here: '',
+    nothing: 'no-changes',
+    row: { status: 'issue', text: 'The change you declined was left out.' }
+  });
+}
+
 /** Why a run ends before it is finished, as its result says it. */
 interface EarlyEnd {
   /** Opens the account of one that keeps nothing: "Stopped after the 10-minute time limit". */
@@ -829,7 +861,7 @@ interface EarlyEnd {
   /** Ends that sentence when the request can be continued. */
   here: string;
   /** How one that turns out to have changed nothing ends. */
-  nothing: 'failed' | 'cancelled';
+  nothing: 'failed' | 'cancelled' | 'no-changes';
   row: ChatCheck;
   /** The limit it reached. None for one the author stopped, which is no failure. */
   error?: string;
@@ -983,10 +1015,11 @@ async function endEarly(attempt: RunAttempt, { stopped, early, here, nothing, ro
     );
     return;
   }
+  const resume = !attempt.declinedLocalChange;
   await finish(
     attempt,
     'partial',
-    `${early}${here}. The changes so far are checked and kept${undo('them')}. Reply "continue" to carry on.`,
+    `${early}${here}. The changes so far are checked and kept${undo('them')}.` + (resume ? ' Reply "continue" to carry on.' : ''),
     {
       changes: [...stepChanges(attempt), ...changes],
       checks: [
@@ -1001,9 +1034,7 @@ async function endEarly(attempt: RunAttempt, { stopped, early, here, nothing, ro
       canUndo: committed,
       usage: attempt.usage,
       error,
-      incomplete: true,
-      unfinished: unfinishedPages(attempt),
-      pendingLinks: macros.pendingLinks
+      ...(resume ? { incomplete: true, unfinished: unfinishedPages(attempt), pendingLinks: macros.pendingLinks } : {})
     }
   );
 }

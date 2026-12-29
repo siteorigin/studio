@@ -2,6 +2,7 @@
  * The tools a run is offered (toolsForRun): chosen by what is selected or open, what the request asks for and what the
  * model can take.
  */
+import { hasDarkPalette } from '@shared/color-scheme';
 import type { FrontierLevel } from './frontier-consult';
 import { z } from 'zod';
 import type { OwnerRef, ProjectState } from '@shared/types';
@@ -11,10 +12,13 @@ import type { RebuildBrief } from './theme-rebuild';
 import type { ModelCapabilities, ToolDefinition } from './types';
 import { pageIdFor, hasMorePages, selectionAbridged } from './context';
 import { upsertToolSchema } from './macros';
+import type { NewPageRequest } from './scope';
 import { BRAND_FOCUSED_DESCRIPTION, brandToolSchema } from './brand';
 import { archiveSeoToolSchema, pageSeoToolSchema, SITE_SEO_FOCUSED_DESCRIPTION, siteSeoToolSchema } from './seo-tools';
 import { hasSources } from './source-tools';
 import { collectionToolSchemas, UPSERT_PINNED_ENTRY_BRIEF, UPSERT_PINNED_ENTRY_DESCRIPTION } from './collection-tools';
+import { FIELDS_ONLY_ENTRY_BRIEF, withoutEntryText } from './entry-text';
+import { collectionHasBody } from '@shared/collections';
 import { runsOnNode } from '@shared/deploy-target';
 import {
   partOperations,
@@ -103,12 +107,16 @@ export interface RunTools {
   tools: ToolDefinition[];
   /** One local first read with no arguments left to choose. */
   initialPageRead?: { pageId: string; nodeId?: string };
+  /** A new on-device page. A completeness retry may finish just the page it created. */
+  buildingPage?: NewPageRequest & { finish?: { pageId: string; label: string } };
   /** One complete, narrowly requested change to the selection. */
   selectionFocus?: SelectionFocus;
   /** A first draft solely from the author’s facts about this page. */
   freshDraft?: boolean;
   /** Only one verified quoted replacement is available on this page. */
   literal?: true;
+  /** The exact values supplied in one self-contained branding request. */
+  localBrand?: import('./local-brand').BrandOffer;
   /** The full editor in on-demand groups. Operations use the same tool name in several groups. */
   progressive?: boolean;
   /** A question using compact or progressive tool selection. */
@@ -131,6 +139,8 @@ export interface RunTools {
   /** The run may consult a frontier model (frontier-consult.ts), this much: its guidance says so. */
   consult?: FrontierLevel;
   adviceStep?: string;
+  /** Exact batch offered by an isolated component check on this turn. */
+  phoneStyles?: { revision: number; styles: import('./component-repairs').PhoneStyle[] };
   /** Make it my own (#3478): the theme component the run rebuilds, and the original as its instructions give it. */
   rebuild?: RebuildBrief;
   /** The request asks how to stop or recover (asksAboutStopping): a focused run is told only then. */
@@ -264,7 +274,10 @@ export function toolsForRun(
   ) {
     initial.tools = [
       ...initial.tools.filter((tool) => tool.name !== COMPONENT_CHECK),
-      definitionInspection(opts.definitionTarget.definitionId)
+      definitionInspection(
+        opts.definitionTarget.definitionId,
+        opts.capabilities.prompt === 'minimal' ? { palette: hasDarkPalette(opts.state.tokens) } : undefined
+      )
     ];
   }
   const chosen = withEditorTools(
@@ -521,6 +534,8 @@ function runTools(opts: {
   openGroup?: (g: ToolGroup) => boolean;
   /** A grammar's first sections, chosen from the request and the page. */
   firstSections?: readonly string[];
+  /** One requested link without opening unrelated page settings. */
+  pageMenu?: NewPageRequest['menu'];
   codeEnabled: boolean;
   definitionOps: boolean;
   /** The run is about a component's own design (edited everywhere): the general tools for a larger model, and for any
@@ -640,7 +655,8 @@ function runTools(opts: {
     const name = 'upsert_page_with_sections';
     if (capabilities.toolSelection !== 'compact' || !opts.openGroup || opts.openGroup('page_options'))
       return { name, ...describeUpsert(!!opts.blockRequest), parameters };
-    const { slug, title, sections } = parameters.properties as Record<string, unknown>;
+    const { slug, title, sections, addToHeaderNav, addToFooterNav } = parameters.properties as Record<string, unknown>;
+    const link = opts.pageMenu === 'header' ? { addToHeaderNav } : opts.pageMenu === 'footer' ? { addToFooterNav } : {};
     const description = route
       ? `Add sections only to the page at ${route}. Use its slug.`
       : 'Create or update one page. Use its path as slug. For menu links, request page_options first.';
@@ -650,7 +666,7 @@ function runTools(opts: {
       brief: description,
       parameters: {
         ...parameters,
-        properties: { slug, title, sections }
+        properties: { slug, title, ...link, sections }
       }
     };
   };
@@ -671,15 +687,27 @@ function runTools(opts: {
   // ask for more. Nothing names another entry, nor creates one.
   if (opts.entry) {
     const pinned = collectionToolSchemas(state, opts.entry);
+    const held = Object.hasOwn(state.collections ?? {}, opts.entry.collectionId) ? state.collections[opts.entry.collectionId] : undefined;
+    const writesText = capabilities.prompt === 'minimal' && collectionHasBody(held?.settings);
     return {
       tools: [
         { name: 'read_collection_entry', ...describe('read_collection_entry'), parameters: pinned.read },
-        {
-          name: 'upsert_collection_entry',
-          description: UPSERT_PINNED_ENTRY_DESCRIPTION,
-          brief: UPSERT_PINNED_ENTRY_BRIEF,
-          parameters: pinned.upsert
-        },
+        // A small model changes the text with a tool of its own, one paragraph at a time and no hash to copy: the whole
+        // body and the block locator, sent to it without their descriptions, led it to replace an article with a paragraph.
+        ...(writesText ? [plainTool('edit_entry_text')] : []),
+        writesText
+          ? {
+              name: 'upsert_collection_entry',
+              description: FIELDS_ONLY_ENTRY_BRIEF,
+              brief: FIELDS_ONLY_ENTRY_BRIEF,
+              parameters: withoutEntryText(pinned.upsert)
+            }
+          : {
+              name: 'upsert_collection_entry',
+              description: UPSERT_PINNED_ENTRY_DESCRIPTION,
+              brief: UPSERT_PINNED_ENTRY_BRIEF,
+              parameters: pinned.upsert
+            },
         // The entry's pictures are library images, named by assetId (#1960).
         plainTool('search_assets'),
         // The site's authors its byline may credit, by authorId (#4332).
@@ -762,7 +790,7 @@ function runTools(opts: {
         };
   }
   if (focused && opts.definitionTarget) {
-    const micro = definitionTools(state, opts.definitionTarget) ?? [];
+    const micro = definitionTools(state, opts.definitionTarget, capabilities.prompt === 'minimal') ?? [];
     // Text too long to show whole can still be read whole, a part at a time, before it is rewritten. Images are always
     // looked up: any design can take an image property, whose default is an assetId.
     const reads = definitionAbridged(state, opts.definitionTarget) ? [plainTool('inspect_element')] : [];
@@ -837,7 +865,7 @@ function runTools(opts: {
     // Words in the selection are replaced with the rest of the site's matches left alone, which it may not change.
     return {
       tools: focused
-        ? [...micro, ...mine(true), ...reads, ...assets, ...content]
+        ? [...micro, ...mine(true), ...reads, ...assets, ...content, ...(opts.collectionSchemaRequest ? lists : [])]
         : [...micro, ...mine(false), ...general, ...content, ...lists],
       mode: 'selection',
       focused

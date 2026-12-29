@@ -64,7 +64,8 @@ import {
 } from '@shared/collections';
 import { instantMs } from '@shared/dates';
 import { resolveRedirects } from '@shared/redirects';
-import { holdingMode } from '@shared/site-visibility';
+import { holdingMode, passwordProtected } from '@shared/site-visibility';
+import { collectionProtected } from '@shared/route-protection';
 import { addressKey } from '@shared/routes';
 import { archivePages } from '@shared/archives';
 import { syncedRefusal, type CollectionWriteGrant, type SchemaRemoval } from '@shared/collection-grant';
@@ -81,15 +82,17 @@ import {
   isListBlock,
   NumberMarks,
   richTextToMarkdown,
+  richTextToPlain,
   type RichBlock,
   type RichImageBlock,
   type RichText
 } from '@shared/richtext';
 import { sha256Hex } from '@shared/sha256';
+import { textLength } from '@shared/entry-fields';
 import { libraryAlt } from '@shared/asset-alt';
 import { MAX_CAPTION, MAX_ENTRY_BLOCKS, MAX_ENTRY_CHARS, normalizeLink, normalizeRichText } from '@engine/values';
 import { MAX_AUDIO_URL } from '@shared/audio';
-import { fieldError, type FieldIssue } from './macros';
+import { fieldError, type EntryTextRead, type FieldIssue, type MacroMemory } from './macros';
 import type { JsonSchema } from './propschema';
 import type { ToolHost, ToolOutcome } from './tools';
 import { applyFailure, toolError } from './result';
@@ -196,7 +199,18 @@ const VALUE_FORMAT =
 const entryId = z.string().min(1).max(40).describe('en_… from list_collection_entries.');
 const offset = z.number().int().min(0).optional().describe('Go on from the next a previous call returned.');
 
-export const LIST_ENTRIES_ARGS = z.object({ collectionId, offset }).strict();
+export const LIST_ENTRIES_ARGS = z
+  .object({
+    collectionId,
+    offset,
+    excerptSources: z
+      .boolean()
+      .optional()
+      .describe(
+        'For a batch of missing excerpts. Include plain article text in excerptSource or a skipExcerpt reason. Read clipped articles individually with read_collection_entry.'
+      )
+  })
+  .strict();
 export const READ_ENTRY_ARGS = z
   .object({
     collectionId,
@@ -239,7 +253,10 @@ export const UPSERT_ENTRY_ARGS = z
     title: z.string().min(1).max(200).optional().describe('Required for a new entry.'),
     publishedAt: z.string().max(10).optional().describe('YYYY-MM-DD.'),
     updatedAt: z.string().max(10).optional().describe('When it was last revised, YYYY-MM-DD. "" removes it.'),
-    draft: z.boolean().optional().describe('false publishes it: at once, or at publishAt when that is still ahead.'),
+    draft: z
+      .boolean()
+      .optional()
+      .describe('false takes it out of drafts: it goes on the website with the next publish, or the first after publishAt.'),
     publishAt: z
       .string()
       .max(40)
@@ -402,7 +419,7 @@ const BLOCK_EDIT_FORMAT =
 const BODY_FORMAT =
   'Each line of body is a block: a paragraph, "## " or "### " a heading, "- " or "1. " a list item (indented two spaces a level for a list inside the item above it; a numbered list counts from its first number), "> " a quote, "---" a horizontal rule, with **bold**, *italic*, `code` and [label](/route/, https://… or entry:en_…) links. {#id} after a heading or before words names a place links go to (entry:en_…#id, or #id in the same entry): keep it. A block of code is its lines between lines of ``` (more backticks when it holds them), its language named after the opening ones when it has one (```bash), and a table is its rows as "| a | b |" lines with "| --- | --- |" under a row of headings (first, for a table without one), "\\|" a pipe in a cell and "<br>" a line break there. A picture is a line of its own: keep each one already there exactly as read (pictureEdit changes its words); add a library image as ![alt](asset:<assetId>) or ![alt](asset:<assetId> "caption"), with an assetId from search_assets or an attached image, and {decorative} after it when it says nothing a visitor needs (screen readers pass it over).';
 
-export const LIST_ENTRIES_DESCRIPTION = `List a collection's entries (blog posts, projects), ${ENTRY_LIST_PAGE} at a time in the collection's order, drafts included: each entry's ID, title, date and whether it is a draft. Call again with offset set to next for more.`;
+export const LIST_ENTRIES_DESCRIPTION = `List a collection's entries (blog posts, projects), up to ${ENTRY_LIST_PAGE} at a time in the collection's order, drafts included. Call again with offset set to next for more.`;
 export const LIST_ENTRIES_BRIEF = `${ENTRY_LIST_PAGE} entries at a time: ID, title, date, draft. More: offset=next.`;
 export const READ_ENTRY_DESCRIPTION =
   "Read one entry of a collection: its title, date, last-revised date and byline (authors, in order) when it has them, draft status, excerpt, search title and meta description when set, featured image, categories, other terms and custom field values, and its text as Markdown a part at a time. blocks locates each block of the part in the text (from start to end), with a hash for each one blockEdit (or, for a picture, pictureEdit) can change. Call again with offset set to next until next is null before rewriting the text: body replaces it whole. A value shown cut short (clipped) is read whole with field, the same way, before it is rewritten; one marked editorOnly is the author's to change in the editor: leave it out of values to keep it. A list field shows its total rows and as many whole rows as fit, each { id, cells: [{ field, value }] }; read it with field, offset (and limit) until next is null before sending its rows, and send back every row you keep by its id.";
@@ -649,6 +666,13 @@ function outsidePost(host: ToolHost, collectionId: string, entryId?: string, ver
   };
 }
 
+function skipExcerpt(state: ProjectState, { settings }: Collection, entry: EntryDoc, scheduled: boolean) {
+  if (entry.draft !== false || scheduled) return 'unpublished';
+  if (collectionProtected(settings) || passwordProtected(state.site)) return 'protected';
+  if (isSyncedCollection(settings)) return 'synced collection';
+  if (entry.excerpt?.trim()) return 'already written';
+}
+
 export function runListEntries(args: ListEntriesArgs, host: ToolHost): ToolOutcome {
   const outside = outsidePost(host, args.collectionId);
   if (outside) return fieldError([outside], 'Nothing was read.');
@@ -657,14 +681,36 @@ export function runListEntries(args: ListEntriesArgs, host: ToolHost): ToolOutco
   if ('error' in found) return fieldError([found.error], 'Nothing was read.');
   const all = orderedEntries(found.collection).filter((e) => !!e && typeof e === 'object');
   const start = Math.min(args.offset ?? 0, all.length);
-  const rows = all.slice(start, start + ENTRY_LIST_PAGE).map((e) => ({
-    entryId: e.id,
-    title: e.title,
-    publishedAt: e.publishedAt,
-    ...(e.draft !== false ? { draft: true } : {}),
-    // Out of drafts, but waiting for its time to go on the website (#5504).
-    ...(isScheduledEntry(e) ? { scheduled: true } : {})
-  }));
+  const rows = [];
+  let room = ENTRY_PART_CHARS;
+  for (const e of all.slice(start, start + ENTRY_LIST_PAGE)) {
+    const scheduled = isScheduledEntry(e);
+    const row = {
+      entryId: e.id,
+      title: e.title,
+      publishedAt: e.publishedAt,
+      ...(e.draft !== false ? { draft: true } : {}),
+      ...(scheduled ? { scheduled: true } : {})
+    };
+    if (!args.excerptSources) {
+      rows.push(row);
+      continue;
+    }
+    const skip = skipExcerpt(state, found.collection, e, scheduled);
+    const text = skip ? '' : richTextToPlain(e.body).trim();
+    if (!text) {
+      rows.push({ ...row, skipExcerpt: skip ?? 'no source text' });
+      continue;
+    }
+    // Fit complete articles into the same text budget as a single entry read. A larger
+    // article gets its own row, flagged for a full read. Always advance the cursor.
+    const { end } = textPart(text, 0, ENTRY_PART_CHARS);
+    const excerptSource = text.slice(0, end);
+    const size = JSON.stringify(excerptSource).length - 2;
+    if (rows.length && size > room) break;
+    rows.push({ ...row, excerptSource, ...(end < text.length ? { clipped: true } : {}) });
+    room -= size;
+  }
   const end = start + rows.length;
   return {
     ok: true,
@@ -691,7 +737,7 @@ export function textPart(text: string, offset: number, room: number): { start: n
 }
 
 /** JSON with object keys in order, so a block stored with its keys in another order hashes the same. */
-const sortedJson = (v: unknown): string =>
+export const sortedJson = (v: unknown): string =>
   JSON.stringify(v, (_k, x) =>
     x && typeof x === 'object' && !Array.isArray(x)
       ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
@@ -780,6 +826,29 @@ function entrySeo(entry: EntryDoc): Record<string, unknown> {
   });
 }
 
+/** What has been read of an entry's text with this part of it. Only a block read to its end can be changed by number. */
+function textRead(
+  macros: MacroMemory,
+  collectionId: string,
+  entryId: string,
+  body: RichText,
+  part: { start: number; end: number; blocks: BlockRow[] }
+): EntryTextRead {
+  const whole = sortedJson(body);
+  const before = [macros.entryReadNew, macros.entryRead].find(
+    (r) => r?.collectionId === collectionId && r.entryId === entryId && r.body === whole
+  );
+  const blocks = before ? [...before.blocks] : [];
+  let partial = before?.partial;
+  for (const { block, start, end } of part.blocks) {
+    const begun = part.start <= start || (partial?.block === block && partial.to >= part.start);
+    if (!begun) continue;
+    if (part.end >= end) blocks[block] = sortedJson(body[block]);
+    else partial = { block, to: part.end };
+  }
+  return { collectionId, entryId, body: whole, blocks, ...(partial ? { partial } : {}) };
+}
+
 export function runReadEntry(args: ReadEntryArgs, host: ToolHost): ToolOutcome {
   const outside = outsidePost(host, args.collectionId, args.entryId);
   if (outside) return fieldError([outside], 'Nothing was read.');
@@ -859,6 +928,7 @@ export function runReadEntry(args: ReadEntryArgs, host: ToolHost): ToolOutcome {
   }
   const body = Array.isArray(entry.body) ? entry.body : [];
   const part = bodyPart(body, state.pages, collection.settings.id, entry.id, args.offset ?? 0);
+  if (host.macros) host.macros.entryReadNew = textRead(host.macros, collection.settings.id, entry.id, body, part);
   return {
     ok: true,
     content: {
@@ -876,6 +946,8 @@ export function runReadEntry(args: ReadEntryArgs, host: ToolHost): ToolOutcome {
             ...(entryByline(state, entry) ? { byline: entryByline(state, entry) } : {}),
             ...(Array.isArray(entry.authors) && entry.authors.length ? { authors: creditsRead(entry.authors) } : {}),
             draft: entry.draft !== false,
+            // Out of drafts is not live: only the author's next publish puts it, or a change to it, on the website.
+            ...websiteNote(entry),
             // When it goes on the website (#5504), and whether it is still waiting for that.
             ...(entry.publishAt ? { publishAt: entry.publishAt, ...(isScheduledEntry(entry) ? { scheduled: true } : {}) } : {}),
             ...(entry.excerpt ? { excerpt: entry.excerpt } : {}),
@@ -921,7 +993,7 @@ export function runReadEntry(args: ReadEntryArgs, host: ToolHost): ToolOutcome {
  * retyped with other quotes, text around it or a block marker is still caught. A read escapes the brackets of literal
  * text, so its own words never match.
  */
-function pictureIn(text: string): string | null {
+export function pictureIn(text: string): string | null {
   const open = text.indexOf('![');
   const m = open < 0 ? null : /\]\(\s*<?\s*asset:([^\s)"'>]*)/.exec(text.slice(open + 2));
   return m ? m[1] : null;
@@ -939,7 +1011,7 @@ const NEW_PICTURE = /^!\[((?:\\.|[^\\[\]\r\n])*)\]\(asset:([^\s()"'<>]+)(?: "((?
  * place adds that image (#1960). Any other picture line is refused: one altered would otherwise lose its change (a
  * picture's words are the author's to change), or be written as text in the picture's place.
  */
-function bodyValue(lines: string[], current: RichText, state: ProjectState, issues: FieldIssue[]): Array<string | RichBlock> {
+export function bodyValue(lines: string[], current: RichText, state: ProjectState, issues: FieldIssue[]): Array<string | RichBlock> {
   const pictures = current.filter(isImageBlock);
   // Each picture as a read wrote it: the same image placed twice, with its own caption, is told apart by its line.
   const read = pictures.map(pictureLine);
@@ -1006,7 +1078,7 @@ function bodyValue(lines: string[], current: RichText, state: ProjectState, issu
  * store it. Null, with the problem said, when the Markdown is not one prose block, or when storing it would also change
  * a neighbour (a list sent between two lists joins them into one).
  */
-function blockEditValue(
+export function blockEditValue(
   edit: NonNullable<UpsertEntryArgs['blockEdit']>,
   body: RichText,
   state: ProjectState,
@@ -1418,6 +1490,22 @@ function pictureNow(
   return b && isImageBlock(b) ? { block, hash: entryBlockHash(collectionId, entryId, block, b), text: pictureLine(b) } : undefined;
 }
 
+/** Where an entry out of drafts stands: nothing here puts it on the website, and one with a time to go waits for it. */
+const websiteNote = (entry: EntryDoc | undefined) =>
+  !entry || entry.draft !== false
+    ? {}
+    : {
+        website: isScheduledEntry(entry)
+          ? 'Scheduled: this version goes on the website with the first publish after its publishAt.'
+          : 'This version goes on the website with the next publish.'
+      };
+
+/** The length of an entry's text as it is stored now, counted as the writer counts it. */
+function savedWords(state: ProjectState, collectionId: string, entryId: string): number {
+  const { words, characters } = textLength(state.collections?.[collectionId]?.entries?.[entryId]?.body);
+  return words + characters;
+}
+
 export async function runUpsertEntry(args: UpsertEntryArgs, host: ToolHost, callId: string): Promise<ToolOutcome> {
   // A run limited to one entry changes it and never deletes it, nor says what else there is to delete.
   const pinned = args.action === 'delete' ? (host.entryLimit?.() ?? null) : null;
@@ -1721,7 +1809,13 @@ export async function runUpsertEntry(args: UpsertEntryArgs, host: ToolHost, call
         : {}),
       // The picture as it is now, read back as stored: the others keep the number and hash they were read with.
       ...(bodyPicture ? { block: pictureNow(host, collection.settings.id, entry!.id, bodyPicture.block) } : {}),
-      ...(!entry ? { draft: fields.draft === false ? false : true } : {})
+      ...(!entry ? { draft: fields.draft === false ? false : true } : {}),
+      // Said of every entry out of drafts, so no reply calls a change to it published.
+      ...websiteNote(host.state().collections[collection.settings.id]?.entries[written.entryId ?? entry?.id ?? '']),
+      // Read back as saved: a reply that gives the text's length gives this one.
+      ...(fields.body !== undefined
+        ? { savedWords: savedWords(host.state(), collection.settings.id, written.entryId ?? entry?.id ?? '') }
+        : {})
     }
   };
 }

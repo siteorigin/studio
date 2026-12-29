@@ -12,7 +12,10 @@ import type { ProjectState } from '@shared/types';
 import { asksDecorative, captionInsteadOfAlt, newlyDecorative } from './alt-text';
 import { assetUseLoss } from './asset-removal';
 import { misplacedDestination, misplacedButton, misplacedHeading, misplacedListEntry } from './local-buttons';
-import { approveLocalChanges } from './local-review';
+import { isLocalStudent } from '@shared/ai-students';
+import { approveLocalChanges, offersTextTool } from './local-review';
+import { currentPhoneReview } from './local-component-repairs';
+import { entryTextLosses, isLargeLoss, LOSS_AUTHOR, lossRefusal } from './entry-text';
 import { approvePageRemoval } from './page-removal';
 import { checksReached } from './preview-check';
 import { pagesTouched } from './report';
@@ -20,9 +23,13 @@ import { type AuthorityGrants, type RequestedScope, authorityCheck, authorityLab
 import { CODE_OPERATIONS, CONTENT_MODE_DETAILS, type ToolHost, contentModeBatchRefusal } from './tools';
 import type { RunAttempt } from './orchestrator-attempt';
 import { measureLive } from './orchestrator-checks';
-import { readRevision, refused, restoredNothingMore } from './orchestrator-project';
+import { spacingAnswer, spacingQuestion } from './selection-spacing';
+import { addActivity, readRevision, refused, restoredNothingMore } from './orchestrator-project';
 import { READ_ONLY_REFUSAL, batchChecks } from './orchestrator-prompts';
-import { approveRouting } from './orchestrator-questions';
+import { approveRouting, askUser } from './orchestrator-questions';
+import { componentLineChoices, misplacedComponentText } from './local-component-text';
+import { groupedChoices } from './item-choice';
+import { listDescription, listTitleEdit } from './local-list-edit';
 import { NO_SPAN } from './orchestrator-shared';
 
 /** The author asked for a picture to be decorative, in their request or an answer to the run's question. */
@@ -75,6 +82,319 @@ async function keepDrafts(attempt: RunAttempt, operations: EditOperation[], res:
   }
 }
 
+/** The owner clicked a grouped heading such as a day on a schedule.
+ * No row is selected. Only a choice of an exact before and after allows a
+ * write, through the same checks as any other edit. */
+export async function chooseGroupedText(attempt: RunAttempt) {
+  const { run, session, authority, msg } = attempt;
+  if (
+    attempt.ask ||
+    attempt.teacher ||
+    attempt.rebuild ||
+    attempt.delegation ||
+    attempt.ctl.carried ||
+    run.learn ||
+    run.target === 'draft' ||
+    msg.questions?.length ||
+    turnSteers(msg).length
+  )
+    return;
+  const request = attempt.userMsg.text;
+  const pair = authority.kind === 'selection' && authority.part?.texts?.pairedEdit;
+  if (pair && authority.kind === 'selection' && authority.part?.itemId && directLocalText(attempt)) {
+    const { owner, nodeId } = authority;
+    const { prop, fields } = pair;
+    return applyChosenText(
+      attempt,
+      { type: 'instance.setProp', owner, nodeId, prop, itemId: authority.part.itemId, value: fields },
+      session.revision,
+      'Update selected item',
+      'Updated the selected item to “' + Object.values(fields).join('” and “') + '”.'
+    );
+  }
+  const offer = groupedChoices(session.state, authority, request);
+  if (!offer) return;
+  const { value, choices, field } = offer;
+  const revision = session.revision;
+  // Keep long lists navigable and accept an item only on the page where
+  // the owner saw its original text. A typed ordinal grants nothing.
+  const size = 6;
+  let offset = 0;
+  let choice;
+  while (!choice) {
+    const page = choices.slice(offset, offset + size);
+    const more = offset + size < choices.length;
+    const navigation = [...(more ? ['Next items'] : []), ...(offset ? ['Previous items'] : []), 'Keep the original'];
+    const answer = await askUser(
+      attempt,
+      'Which item should have its ' + field + ' changed to “' + value + '”? Only that item will change.',
+      [...page.map((c) => c.label), ...navigation],
+      false,
+      undefined,
+      'running',
+      undefined,
+      {},
+      [...page.map((c) => 'From “' + c.previous + '” to “' + value + '”'), ...navigation.map(() => null)]
+    );
+    if (attempt.signal.aborted || attempt.keepAsked) throw new Error('Canceled');
+    if (revision !== session.revision || turnSteers(msg).length)
+      return { status: 'no-changes' as const, summary: 'The request or site changed. Select the item again. Nothing changed.' };
+    if (more && answer === 'Next items') offset += size;
+    else if (offset && answer === 'Previous items') offset -= size;
+    else {
+      choice = page.find((c) => c.label === answer);
+      if (!choice) return { status: 'no-changes' as const, summary: 'No item changed.' };
+    }
+  }
+  return applyChosenText(
+    attempt,
+    choice.operation,
+    revision,
+    'Change one ' + field,
+    'Changed the ' + field + ' on item ' + choice.position + ' from “' + choice.previous + '” to “' + value + '”.',
+    { itemChoice: { request, choice } }
+  );
+}
+
+async function applyChosenText(
+  attempt: RunAttempt,
+  change: EditOperation | EditOperation[],
+  revision: number,
+  label: string,
+  summary: string,
+  grants?: AuthorityGrants
+) {
+  const operations = Array.isArray(change) ? change : [change];
+  attempt.callRevision = revision;
+  let result;
+  try {
+    result = await applyChange(attempt, operations, revision, label, 'chosen-text', { grants, requireOriginalRequest: true });
+  } finally {
+    attempt.callRevision = null;
+  }
+  // A follow-up or Stop can arrive after the session committed the
+  // change but before apply returned. Record it first, just as runCalls
+  // does. If the model joins the conversation now, it must know which
+  // edits have already been made before it reads the new instruction.
+  if (result.ok && attempt.session.revision !== revision) {
+    attempt.mutated = true;
+    attempt.executedOps.push(...operations);
+    attempt.opResults.push(...operations.map((_, i) => result.results?.[i] ?? {}));
+    attempt.items.push({ kind: 'assistant', text: 'Already saved. ' + summary, toolCalls: [] });
+  }
+  if (attempt.signal.aborted || attempt.keepAsked) throw new Error('Canceled');
+  if (!result.ok && attempt.declinedLocalChange)
+    return { status: 'no-changes' as const, summary: 'You chose to keep the original. Nothing changed.' };
+  if (!result.ok && turnSteers(attempt.msg).length)
+    return { status: 'no-changes' as const, summary: 'The request changed before the edit was saved. Nothing changed.' };
+  if (!result.ok)
+    return { status: 'failed' as const, summary: result.error?.author ?? 'Studio could not save that change. Select the item again.' };
+  return { status: 'completed' as const, summary };
+}
+
+/** A local shortcut can use the author's message alone only on a fresh
+ * direct request with no extra instructions, files or outstanding questions. */
+function directLocalRequest(attempt: RunAttempt) {
+  const { run, msg, userMsg } = attempt;
+  const ctx = userMsg.context;
+  return !!(
+    attempt.ad.onDevice &&
+    attempt.minimal &&
+    !attempt.teacher &&
+    !attempt.delegation &&
+    !attempt.rebuild &&
+    !attempt.ctl.carried &&
+    !attempt.mutated &&
+    !run.learn &&
+    !run.deviceAdvice &&
+    run.target !== 'draft' &&
+    ctx &&
+    !ctx.additionalSelections?.length &&
+    !ctx.task &&
+    !ctx.copiedComponent &&
+    !ctx.assetIds?.length &&
+    !ctx.textFiles?.length &&
+    !ctx.screenshots?.length &&
+    !ctx.pins?.length &&
+    !ctx.mentions?.length &&
+    !msg.questions?.length &&
+    !turnSteers(msg).length
+  );
+}
+
+function directLocalText(attempt: RunAttempt) {
+  return !attempt.ask && !attempt.session.readOnly && directLocalRequest(attempt);
+}
+
+// An explicit measurement question in Edit is still read-only. Do not make the
+// local model guess the defaults of a theme, or restate a number from memory.
+export async function answerSelectedSpacing(attempt: RunAttempt) {
+  const { userMsg, selected, session, host } = attempt;
+  const ctx = userMsg.context;
+  if (
+    !directLocalRequest(attempt) ||
+    !ctx?.selection ||
+    ctx.selection.instancePath.length ||
+    ctx.selection.itemPath?.length ||
+    ctx.selectionText ||
+    !selected ||
+    selected.owner.kind !== 'page' ||
+    selected.owner.id !== ctx.pageId ||
+    selected.partId !== undefined ||
+    selected.itemId !== undefined ||
+    selected.nested ||
+    !session.state.pages[selected.owner.id]?.rootIds.includes(selected.nodeId) ||
+    (!attempt.ask && attempt.authority.kind !== 'selection')
+  )
+    return;
+  const question = spacingQuestion(userMsg.text);
+  if (!question) return;
+  const activity = addActivity(attempt, 'Measuring section spacing', 'inspect_layout');
+  let answer: string | undefined;
+  try {
+    answer = await spacingAnswer(host, selected, question);
+  } catch {
+    /* A closed preview cannot establish a measurement. */
+  }
+  if (session.revision !== attempt.startRevision || attempt.signal.aborted) answer = undefined;
+  activity.status = answer ? 'done' : 'error';
+  return answer ?? 'I could not measure this section. Check that the page is visible in Preview and ask again.';
+}
+
+/** A request for one row can also name a new row. Hold both until
+ * the author has reviewed any inferred or duplicate title. */
+export async function chooseListText(attempt: RunAttempt) {
+  const { userMsg, selected, current, session, msg } = attempt;
+  const ctx = userMsg.context;
+  if (
+    !directLocalText(attempt) ||
+    !ctx?.selection ||
+    ctx.selection.instancePath.length ||
+    ctx.selection.itemPath?.length ||
+    ctx.selectionText ||
+    !selected ||
+    selected.itemId ||
+    selected.partId ||
+    selected.texts ||
+    !current.tools.some((t) => t.name === 'edit_selected_list')
+  )
+    return;
+  const plan = listTitleEdit(session.state, attempt.authority, userMsg.text);
+  if (!plan) return;
+  const unchanged = (summary: string) => ({ status: 'no-changes' as const, summary });
+  if (!plan.operations) return unchanged(plan.notice + ' Nothing changed.');
+  const revision = session.revision;
+  if (plan.confirm) {
+    const answer = await askUser(
+      attempt,
+      plan.offerDescription
+        ? 'To include a description, reply with its exact words in quotes. Choose Apply changes for the title alone.'
+        : 'Apply these changes to the list?',
+      ['Keep the original', 'Apply changes'],
+      false,
+      undefined,
+      'running',
+      undefined,
+      { detail: plan.details }
+    );
+    if (attempt.signal.aborted || attempt.keepAsked) throw new Error('Canceled');
+    if (revision !== session.revision || turnSteers(msg).length)
+      return unchanged('The request or list changed. Check the items again. Nothing changed.');
+    if (answer !== 'Apply changes') {
+      const line = plan.offerDescription && listDescription(answer);
+      const filled = line ? listTitleEdit(session.state, attempt.authority, userMsg.text, line) : undefined;
+      if (!filled?.operations) return unchanged('The list is unchanged.');
+      return applyChosenText(attempt, filled.operations, revision, 'Edit list', filled.details);
+    }
+  }
+  return applyChosenText(attempt, plan.operations, revision, 'Edit list', plan.details);
+}
+
+/** The owner named the entire replacement. Match it against the current
+ * component, never the page behind it. A duplicate needs a visible choice. */
+export async function chooseComponentText(attempt: RunAttempt) {
+  const { session, authority, msg, current, userMsg } = attempt;
+  const ctx = userMsg.context;
+  if (
+    !directLocalText(attempt) ||
+    authority.kind !== 'component' ||
+    ctx?.component?.id !== authority.definitionId ||
+    ctx.selection ||
+    current.mode !== 'definition' ||
+    !current.tools.some((t) => t.name === 'edit_definition_node')
+  )
+    return;
+  const { definitionId } = authority;
+  const def = session.state.components[definitionId];
+  const plan = def && componentLineChoices(def, userMsg.text);
+  if (!plan) return;
+  const unchanged = (summary: string) => ({ status: 'no-changes' as const, summary });
+  if (!plan.choices) return unchanged(plan.notice + ' Nothing changed.');
+  const { choices } = plan;
+  const revision = session.revision;
+  const valueFor = (line: (typeof choices)[number]) => line.replacement ?? plan.value;
+  const description = (line: (typeof choices)[number]) =>
+    (line.bound ? 'Default' : 'Shared text') + ' from “' + line.previous + '” to “' + valueFor(line) + '”';
+  const change = (line: (typeof choices)[number]): EditOperation => ({
+    type: 'node.setContent',
+    owner: { kind: 'component', id: definitionId },
+    nodeId: line.nodeId,
+    field: 'text',
+    value: valueFor(line)
+  });
+  if (plan.exchange) {
+    const answer = await askUser(
+      attempt,
+      'Swap both lines of text wherever this component is used? Placements with their own text keep it.',
+      ['Keep the original', 'Swap both lines'],
+      false,
+      undefined,
+      'running',
+      undefined,
+      { detail: choices.map(description).join('\n') }
+    );
+    if (attempt.signal.aborted || attempt.keepAsked) throw new Error('Canceled');
+    if (revision !== session.revision || turnSteers(msg).length)
+      return unchanged('The request or component changed. Check both lines again. Nothing changed.');
+    if (answer !== 'Swap both lines') return unchanged('No text changed.');
+    return applyChosenText(
+      attempt,
+      choices.map(change),
+      revision,
+      'Swap component text',
+      'Swapped “' + choices[0].previous + '” and “' + choices[1].previous + '”. Placements with their own text kept it.'
+    );
+  }
+  let choice = choices[0];
+  if (choices.length > 1) {
+    const answer = await askUser(
+      attempt,
+      (choices.some((c) => c.replacement) ? 'Which price should change to “' : 'Which line should read “') +
+        plan.value +
+        '”? This changes the component wherever it is used. Placements with their own text keep it.',
+      [...choices.map((c) => c.label), 'Keep the original'],
+      false,
+      undefined,
+      'running',
+      undefined,
+      {},
+      [...choices.map(description), null]
+    );
+    if (attempt.signal.aborted || attempt.keepAsked) throw new Error('Canceled');
+    if (revision !== session.revision || turnSteers(msg).length)
+      return unchanged('The request or component changed. Select the line again. Nothing changed.');
+    const selected = choices.find((c) => c.label === answer);
+    if (!selected) return unchanged('No text changed.');
+    choice = selected;
+  }
+  const value = valueFor(choice);
+  if (value === choice.previous) return unchanged('That line already reads “' + value + '”. Nothing changed.');
+  const summary = choice.bound
+    ? 'Changed the default from “' + choice.previous + '” to “' + value + '”. Placements with their own text kept it.'
+    : 'Changed the shared text from “' + choice.previous + '” to “' + value + '”.';
+  return applyChosenText(attempt, change(choice), revision, 'Change component text', summary);
+}
+
 /** Apply a batch of the model's to the project, once everything that holds the run back has passed it. */
 export async function applyChange(
   attempt: RunAttempt,
@@ -82,13 +402,16 @@ export async function applyChange(
   expectedRevision: number,
   label: string,
   key: string,
-  grants?: AuthorityGrants,
-  requested?: RequestedScope
+  {
+    grants,
+    requested,
+    requireOriginalRequest
+  }: { grants?: AuthorityGrants; requested?: RequestedScope; requireOriginalRequest?: boolean } = {}
 ): ReturnType<ToolHost['apply']> {
   const { runId, signal, session, ask, applyKey, perf, delegation, codeEnabled, described, assetRemovals, owner } = attempt;
   // A question is offered no tool that changes the site; anything that tries anyway is refused here.
   // Nothing in this run can get past these: no corrected call would be applied.
-  if (ask) return refused(attempt, 'SCOPE_MISMATCH', READ_ONLY_REFUSAL, false);
+  if (ask || attempt.componentReviewOnly) return refused(attempt, 'SCOPE_MISMATCH', READ_ONLY_REFUSAL, false);
   if (signal.aborted) return refused(attempt, 'CANCELLED', 'Canceled', false);
   // Asked to stop and keep what is finished (#6943): nothing new is begun. A call whose first change has landed makes the
   // rest of it, so nothing is kept half made.
@@ -275,6 +598,20 @@ export async function applyChange(
       true
     );
   if (
+    attempt.ad.onDevice &&
+    attempt.authority.kind === 'component' &&
+    !turnSteers(attempt.msg).length &&
+    !attempt.msg.questions?.length &&
+    expectedRevision === session.revision &&
+    misplacedComponentText(session.state.components[attempt.authority.definitionId], maskCode(attempt.userMsg.text), operations)
+  )
+    return refused(
+      attempt,
+      'INVALID_ARGUMENT',
+      'Nothing changed. Check which field the author asked to change. Read the component and use that field’s nodeId. If the quote names a nearby item, keep its name.',
+      true
+    );
+  if (
     attempt.toolCaps.sectionEdits &&
     !delegation &&
     !attempt.selected &&
@@ -303,6 +640,19 @@ export async function applyChange(
       'A draft does not delete the page or redirect any links. Nothing was changed. Use delete_page with pageId and the requested replacementPageId. For a redirect from its published address use keepAddress true. Studio will ask the author to confirm.',
       true
     );
+  // A write that leaves an article a fragment of itself is far more often a paragraph sent as the whole text than what
+  // was asked for. It is refused once, with what would go; sent again, it stands.
+  if (!attempt.ad.onDevice && !isLocalStudent(attempt.teacher)) {
+    const loss = entryTextLosses(session.state, operations).find((l) => {
+      const told = attempt.textLossTold.get(`${l.collectionId}/${l.entryId}`);
+      // The same cut sent again stands; a deeper one, or one of a text changed since, is another.
+      return isLargeLoss(l) && !(told?.was === l.was && l.wordsAfter >= told.words * 0.9);
+    });
+    if (loss) {
+      attempt.textLossTold.set(`${loss.collectionId}/${loss.entryId}`, { was: loss.was, words: loss.wordsAfter });
+      return refused(attempt, 'INVALID_ARGUMENT', lossRefusal(loss, { textTool: offersTextTool(attempt), asks: false }), true, LOSS_AUTHOR);
+    }
+  }
   const declined = await approveLocalChanges(attempt, operations, expectedRevision);
   if (declined) return declined;
   if (operations.some((op) => op.type === 'page.remove')) {
@@ -350,7 +700,24 @@ export async function applyChange(
       recoverable: true
     };
   };
-  const guard = kept || described.size ? (next: ProjectState | null) => kept?.(next) ?? decorativeOffered(next) : undefined;
+  // A new instruction can arrive while a verified edit is waiting for
+  // its turn to save. The old offer then has no authority to write.
+  const phone = attempt.current?.phoneStyles;
+  // A request that mentions two fields is the only reason the click
+  // reaches both. Its permission cannot outlive the instruction.
+  const originalOnly =
+    requireOriginalRequest ||
+    !!attempt.localExcerpt ||
+    !!attempt.current?.localBrand ||
+    (attempt.authority.kind === 'selection' && !!attempt.authority.part?.texts?.pairedEdit);
+  const guard =
+    kept || described.size || phone || originalOnly
+      ? (next: ProjectState | null): ToolError | null => {
+          if ((phone && currentPhoneReview(attempt)?.offer !== phone) || (originalOnly && turnSteers(attempt.msg).length))
+            return { code: 'SCOPE_MISMATCH', message: 'The request changed. Check it again before editing.', recoverable: true };
+          return kept?.(next) ?? decorativeOffered(next);
+        }
+      : undefined;
   let res: Awaited<ReturnType<typeof session.apply>>;
   try {
     // A layout's run writes that layout: the grant is the run's own authority, never the model's (see shared/collection-grant).

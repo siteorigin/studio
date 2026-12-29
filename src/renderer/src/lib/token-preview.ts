@@ -13,7 +13,7 @@
  * early: a family the page does not use yet has no face on it until the save adds one.
  */
 import { GRID_COLUMNS } from '@shared/site-grid';
-import type { ProjectState, TokenGroup } from '@shared/types';
+import type { ProjectState, TokenGroup, TokenValue } from '@shared/types';
 import type { ThemePack } from '@catalogue/pack';
 import { TEXT_VAR_SUFFIXES, tokenVar } from '@shared/styles';
 import { effectiveTokens } from '@engine/effective-tokens';
@@ -189,7 +189,7 @@ export function variationPreviewRules(
   state: ProjectState,
   pack: ThemePack,
   look: string | null | ColorSchemeLook,
-  { unchanged = true }: { unchanged?: boolean } = {}
+  { unchanged = true, keep = [] }: { unchanged?: boolean; keep?: ReadonlyArray<[string, TokenValue]> } = {}
 ): TokenRule[] | null {
   if (pack.id !== state.site.themeId) return null;
   if (typeof look === 'string' && !pack.styleVariations?.some((v) => v.id === look)) return null;
@@ -197,6 +197,7 @@ export function variationPreviewRules(
   try {
     if (look && typeof look === 'object') applyColorScheme(next, look);
     else applyVariation(next, pack, look);
+    for (const [id, value] of keep) next.tokens.overrides[id] = value;
   } catch {
     return null;
   }

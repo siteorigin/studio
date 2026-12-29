@@ -3,6 +3,7 @@
 // only: nothing here reads a pixel, so a colour only a picture decides (text over a photo) is reported as unverified.
 // ---------------------------------------------------------------------------
 
+import { clippedAway } from './clipping.js';
 import { descOf, HAS_ATTRIBUTE, partDesc, rectOf, textPreview } from './dom.js';
 import {
   backgroundOf,
@@ -70,33 +71,6 @@ export function visuallyHidden(el, s = getComputedStyle(el)) {
   if (r.width <= 1 || r.height <= 1) return true;
   if (/rect\(\s*0(px)?[\s,]+0(px)?[\s,]+0(px)?[\s,]+0(px)?\s*\)/.test(s.clip)) return true;
   return /inset\(\s*50%/.test(s.clipPath);
-}
-
-/**
- * Whether `el` shows only through an ancestor that clips to a pixel or less, as the visually hidden pattern does (a
- * form's spam trap, a screen-reader-only label): whatever its own size, nothing of it is there to see or tap.
- */
-function clippedAway(el) {
-  // Which ancestors clip the box being walked up from: all of them while it is in flow; for an absolute box, its
-  // containing block (positioned, transformed, filtered or contained) and what is above it; for a fixed one, only a
-  // transformed, filtered or contained containing block and what is above that, or none (the viewport holds it).
-  let placed = getComputedStyle(el).position === 'fixed' ? 'fixed' : getComputedStyle(el).position === 'absolute' ? 'absolute' : 'flow';
-  for (let e = parentOf(el); e && e.nodeType === 1 && e !== document.body; e = parentOf(e)) {
-    const s = getComputedStyle(e);
-    // A box that makes no box of its own (display: contents) neither clips nor holds anything.
-    if (s.display === 'contents') continue;
-    const holdsFixed =
-      s.transform !== 'none' || s.filter !== 'none' || s.perspective !== 'none' || /paint|layout|strict|content/.test(s.contain || '');
-    const holds = placed === 'flow' || (placed === 'absolute' ? s.position !== 'static' || holdsFixed : holdsFixed);
-    if (holds && (s.overflowX !== 'visible' || s.overflowY !== 'visible')) {
-      // Only an axis that clips can hide what it holds.
-      const r = boxRect(e);
-      if ((s.overflowX !== 'visible' && r.width <= 1) || (s.overflowY !== 'visible' && r.height <= 1)) return true;
-    }
-    if (s.position === 'fixed' || s.position === 'absolute') placed = s.position;
-    else if (holds) placed = 'flow';
-  }
-  return false;
 }
 
 export const boxOf = (r) => ({ x: r.left, y: r.top, width: r.width, height: r.height });

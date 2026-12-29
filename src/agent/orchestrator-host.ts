@@ -1,12 +1,13 @@
 /** The host an attempt's tools run against (ToolHost): each tool's reach into the project, as the request allows it. */
 import { isLocalStudent } from '@shared/ai-students';
 import { ASTRA } from '@shared/frontier-endpoint';
-import type { ProviderId, RestoreVersionResult, VersionReview } from '@shared/api';
+import { turnSteers, type ProviderId, type RestoreVersionResult, type VersionReview } from '@shared/api';
 import type { TeacherEndpointId } from '@shared/teacher-endpoints';
 import type { DownloadFormat } from '@shared/chat-downloads';
 import { maskCode, maskMentions } from '@shared/chat-mentions';
 import type { PaletteScheme } from '@shared/color-scheme';
 import type { ComponentPreviewStep } from '@shared/component-preview';
+import type { ProjectState } from '@shared/types';
 import { checkEditBatch } from '@shared/live/capabilities';
 import type { EditOperation } from '@shared/ops';
 import type { PreviewControlSettings } from '@shared/preview-control';
@@ -17,8 +18,9 @@ import { noteDescription } from './alt-text';
 import { type CodeWriterAnswer, askCodeWriter, codeWriterName } from './code-writer';
 import { type ConsultAnswer, type ConsultFile, CONSULT_TIMEOUT_MS, MAX_CONSULTS, askConsultant, consultText } from './frontier-consult';
 import { adviceRefusal } from './device-advice';
-import { quotedLabels } from './quoted-text';
+import { quotedLabels, quotedPageHeading } from './quoted-text';
 import { definitionTarget } from './definition';
+import { currentPhoneReview } from './local-component-repairs';
 import { describedBy } from './describe-tool';
 import { asksForThisPage } from './editor-nav';
 import { createHelpLookup } from './help-tools';
@@ -334,13 +336,21 @@ function scopeHost(attempt: RunAttempt) {
         : undefined,
     pageEvidence: !!attempt.current.pageEvidence,
     definitionTarget: () => startDefinition,
+    phoneReview: () => currentPhoneReview(attempt),
     inspectionDefinition: () => (ask ? undefined : definitionTarget(attempt.authority)?.definitionId),
     selectionLimited: () => attempt.authority.kind === 'selection',
     selectionGroup: () => attempt.authority.kind === 'selection' && !!attempt.authority.others?.length,
     selectionNarrow: () =>
       attempt.authority.kind === 'selection' && (!!attempt.authority.part || attempt.authority.owner.kind === 'component'),
     componentLimited: () => attempt.authority.kind === 'component',
-    pageLimit: () => (attempt.authority.kind === 'page' ? { pageId: attempt.authority.pageId, label: attempt.authority.label } : null),
+    newPageHeading: () =>
+      attempt.current.buildingPage && !attempt.current.buildingPage.finish && !turnSteers(attempt.msg).length
+        ? quotedPageHeading(userMsg.text)
+        : undefined,
+    pageLimit: () =>
+      attempt.authority.kind === 'page'
+        ? { pageId: attempt.authority.pageId, label: attempt.authority.label }
+        : (attempt.current?.buildingPage?.finish ?? null),
     entryLimit: () =>
       !ask && attempt.authority.kind === 'entry'
         ? { collectionId: attempt.authority.collectionId, entryId: attempt.authority.entryId, label: attempt.authority.label }
@@ -705,7 +715,8 @@ function readingHost(attempt: RunAttempt) {
 
     ...(runHost.inspectComponent
       ? {
-          inspectComponent: (steps: ComponentPreviewStep[], scheme?: PaletteScheme) => runHost.inspectComponent!(steps, work, scheme)
+          inspectComponent: (steps: ComponentPreviewStep[], scheme?: PaletteScheme, draft?: ProjectState) =>
+            runHost.inspectComponent!(steps, work, scheme, draft)
         }
       : {}),
     // A collaborator's request never reaches the project's external sources, whose settings name the host's secrets.
@@ -861,7 +872,7 @@ export function toolHost(attempt: RunAttempt): ToolHost {
     tasksReadable: () => !delegation,
 
     apply: (operations, expectedRevision, label, key, grants, requested) =>
-      applyChange(attempt, operations, expectedRevision, label, key, grants, requested),
+      applyChange(attempt, operations, expectedRevision, label, key, { grants, requested }),
     compileAll: () => runHost.compileAll(),
     // Stop never waits for a page the preview is still measuring: its answer, when it comes, goes unused.
     inspectLayout: (pageId, width, opts) =>

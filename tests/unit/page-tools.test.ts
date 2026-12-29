@@ -762,7 +762,7 @@ describe('upsert_page_with_sections page settings', () => {
     expect(session.state.pages[aboutId].translationGroup).toBeUndefined();
     expect(pageAfterClear.seo).toEqual({});
     expect(describeOps(applied, beforeClear, session.state, results).map((c) => c.label)).toEqual([
-      'Changed the menu label, search title, description, search visibility, site search visibility, draft status, shared header, shared footer, static HTML preference, sharing image, canonical URL, language, translations and structured data of page Services'
+      'Changed the default menu label, search title, description, search visibility, site search visibility, draft status, shared header, shared footer, static HTML preference, sharing image, canonical URL, language, translations and structured data of page Services'
     ]);
 
     // Invalid structuredData ({}), self-link translationOf, and invalid canonical URL fail in scratch before host.apply.

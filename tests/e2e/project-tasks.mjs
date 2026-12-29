@@ -115,7 +115,7 @@ await notesTab.click();
 assert.equal(await popover.getByRole('list', { name: 'Open notes' }).getByRole('listitem').count(), 10);
 await dismissPopover();
 
-// Publish -> Export files -> Before you publish -> View tasks closes Publish and shows the open task.
+// Publish -> Export files -> Website checks -> View tasks closes Publish and shows the open task.
 await win.locator('.toolbar').getByRole('button', { name: 'Publish', exact: true }).click();
 await modal.waitFor();
 await modal.getByRole('tab', { name: 'Export files' }).click();

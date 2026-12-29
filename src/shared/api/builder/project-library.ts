@@ -101,7 +101,7 @@ export type BuilderProjectLibraryApi = {
    * Save a project component of the project open as `opening` to the personal library, replacing its earlier copy.
    * With `replaces` (Update in library), only while the library still has that copy (`changed` otherwise).
    */
-  saveComponentToLibrary(definitionId: string, opening: string, replaces?: string): Promise<SaveToLibraryResult>;
+  saveComponentToLibrary(definitionId: string, opening: string, replaces?: string | null): Promise<SaveToLibraryResult>;
   /** Take the saved copy `digest` of a component out of the personal library: `changed` when it was saved again since. */
   removeSavedComponent(id: string, digest: string): Promise<'removed' | 'changed' | 'gone'>;
   /**

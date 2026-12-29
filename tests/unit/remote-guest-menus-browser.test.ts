@@ -315,8 +315,7 @@ describe.skipIf(!browserInstalled)('the Command Menu and Project health for a li
       // The heading warning leads to the page's outline in Layers, which every guest has.
       expect(seen.buttons.has('Show headings')).toBe(true);
       // Assets, the website tools and keeping a sample on purpose are the host's.
-      for (const host of ['Open in Assets', 'Reinstall', 'Keep it', 'Keep', 'Fix with AI'])
-        expect(seen.buttons.has(host), host).toBe(false);
+      for (const host of ['Open in Assets', 'Reinstall', 'Keep', 'Fix with AI']) expect(seen.buttons.has(host), host).toBe(false);
       expect([...seen.buttons].filter((b) => b.startsWith('Keep all'))).toEqual([]);
       expect(seen.keeps).toBe(0);
       expect(seen.aiFixes).toBe(0);
@@ -324,19 +323,19 @@ describe.skipIf(!browserInstalled)('the Command Menu and Project health for a li
       expect(seen.ruleMenus).toBe(0);
       // A site setting opens in Site styles, which a copy editor does not have.
       expect(seen.siteRow).toEqual(role === 'copy-editor' ? [] : ['Go to Default search description']);
-      // Site details, where an empty publisher detail is entered (#4114), is offered where the role reaches it.
-      expect(seen.buttons.has('Go to Site details')).toBe(role !== 'copy-editor');
+      // Site details, where an empty publisher detail is entered (#4114, #7065), is offered where the role reaches it.
+      expect(seen.buttons.has('Add your own in Site settings')).toBe(role !== 'copy-editor');
       // A sample contact detail is replaced by a collaborator; a guest that cannot edit finds it on the pages.
       const replaces = role === 'collaborator';
       expect(seen.buttons.has('Find on pages…')).toBe(!replaces);
-      expect(seen.buttons.has('Replace everywhere…') || seen.buttons.has('Replace on pages…')).toBe(replaces);
+      expect(seen.buttons.has('Replace…') || seen.buttons.has('Replace on pages…')).toBe(replaces);
     }
   );
 
   it('opens Project health on this computer with its own actions', async () => {
     await load(null);
     const seen = await health();
-    for (const own of ['Open in Assets', 'Reinstall', 'Keep it', 'Show headings']) expect(seen.buttons.has(own), own).toBe(true);
+    for (const own of ['Open in Assets', 'Reinstall', 'Keep', 'Show headings']) expect(seen.buttons.has(own), own).toBe(true);
     expect(seen.keeps).toBeGreaterThan(0);
     expect(seen.aiFixes).toBeGreaterThan(0);
     expect(seen.ruleMenus).toBeGreaterThan(0);
@@ -346,7 +345,7 @@ describe.skipIf(!browserInstalled)('the Command Menu and Project health for a li
       expect.stringMatching(/^Fix with AI, Site description\b/),
       expect.stringMatching(/^Keep as is, Site description\b/)
     ]);
-    expect(seen.buttons.has('Replace everywhere…') || seen.buttons.has('Replace on pages…')).toBe(true);
+    expect(seen.buttons.has('Replace…') || seen.buttons.has('Replace on pages…')).toBe(true);
     expect(seen.buttons.has('Find on pages…')).toBe(false);
   });
 

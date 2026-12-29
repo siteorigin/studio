@@ -2,6 +2,7 @@ import type { ContainerScope, ResponsiveScope, StyleScope, StyleState, StyleValu
 import { CONTAINER_SCOPES, STYLE_STATES, isContainerScope, parseStyleScopeKey } from '@shared/types';
 import { BUCKET_ORDER, scopeAppliesAt } from '@shared/responsive-scopes';
 import {
+  allSizesReach,
   SPACING_PAIRS,
   SELECTED_STATE_BOOST,
   STYLE_SHORTHANDS,
@@ -17,7 +18,6 @@ import {
   wideOnlyStyle,
   type StyleLayer
 } from '@shared/styles';
-import { allSizesReach } from './style-source';
 
 type Size = Exclude<ResponsiveScope, 'base'>;
 

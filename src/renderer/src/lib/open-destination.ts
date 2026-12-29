@@ -284,8 +284,8 @@ export function openEditorDestination(
   });
 }
 
-/** What the way to a publisher's contact field still empty says, beside a sample detail the pages show. */
-export const GO_TO_SITE_DETAILS = 'Go to Site details';
+/** What the way to the publisher's first contact field still empty says, over the sample details the pages show. */
+export const ADD_IN_SITE_SETTINGS = 'Add your own in Site settings';
 
 /** Open Site details at the publisher's input for this detail, where entering it replaces the sample (#1368, #4114). */
 export const openPublisherField = (field: SampleIdentityField) => void openSiteSettings('identity', { control: `#site-identity-${field}` });

@@ -6,6 +6,8 @@
  */
 import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { CircleCheck } from 'lucide-react';
+import { Tooltip } from '../../components/Tooltip';
+import { plural } from './status';
 
 export interface HealthNavItem {
   /** The section's `data-group`, which its heading is found by. */
@@ -193,7 +195,14 @@ export function HealthNav({
                     >
                       {item.icon}
                       <span className="health-nav-label">{item.label}</span>
-                      {!!item.count && <span className="health-count">{item.count}</span>}
+                      {!!item.count && (
+                        <Tooltip label={plural(item.count, 'item')}>
+                          <span className="health-count">
+                            {item.count}
+                            <span className="sr-only"> {item.count === 1 ? 'item' : 'items'}</span>
+                          </span>
+                        </Tooltip>
+                      )}
                     </a>
                   </li>
                 ))}

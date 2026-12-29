@@ -128,7 +128,7 @@ export function registerExportRequests() {
     typeof id === 'string' ? controller.recheckExportPages(id) : { ok: false, message: 'No export was named.' }
   );
   // Client review (#1133, #1134): capturing an edition builds the site as an export does, so it needs the writer lock;
-  // saving one as its offline sheet only reads the project.
+  // saving one as its offline sheet, and showing its pictures (#7077), only read the project.
   handle('project:reviewEditions', () => controller.reviewEditions());
   handle('project:captureReviewEdition', (request: unknown) => {
     const reason = readOnlyReason();
@@ -159,6 +159,9 @@ export function registerExportRequests() {
   });
   handle('project:stopReviewCapture', (id: unknown) => controller.stopReviewCapture(id));
   handle('project:exportReviewSheet', (editionId: unknown) => controller.exportReviewSheet(editionId));
+  handle('project:reviewPicture', (editionId: unknown, capture: unknown, size: unknown) =>
+    controller.reviewPicture(editionId, capture, size)
+  );
   handle('project:deleteReviewEdition', (editionId: unknown, opening: unknown) =>
     unlessReadOnly({}, () => controller.deleteReviewEdition(editionId, opening))
   );
@@ -253,7 +256,7 @@ export function registerPublishingRequests() {
   handle('project:gitRemoteCheck', (bindingId: unknown, options: unknown) => controller.gitRemoteCheck(bindingId, options));
   handle('project:gitRemotePublish', (request: unknown) => unlessReadOnly(READ_ONLY, () => controller.gitRemotePublish(request)));
   handle('project:gitRemotePull', (request: unknown) => unlessReadOnly(READ_ONLY, () => controller.gitRemotePull(request)));
-  handle('project:gitRemoteCancel', () => controller.gitRemoteCancel());
+  handle('project:gitRemoteCancel', (id?: string) => controller.gitRemoteCancel(id));
   // Who the user publishes as (#2662): kept in the app's settings for every project, so a project open read-only can show it too.
   handle('project:gitPublicationAuthor', () => controller.gitPublicationAuthor());
   handle('project:gitSetPublicationAuthor', (author: unknown) => controller.gitSetPublicationAuthor(author));

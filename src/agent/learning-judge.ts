@@ -119,6 +119,7 @@ const WHOLE_RESULTS = new Set([
   'read_collection',
   'read_collection_entry',
   'upsert_collection_entry',
+  'edit_entry_text',
   'read_site_authors',
   'search_assets',
   'search_site_content',

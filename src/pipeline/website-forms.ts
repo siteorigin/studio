@@ -13,7 +13,7 @@ import { HOSTING_PROVIDER_LABELS, isHostingProvider, type HostingFormPage, type 
 import { siteMount } from '@shared/public-url';
 import { routeUrl } from '@shared/routes';
 import type { ComponentDefinition, OwnerRef, ProjectState } from '@shared/types';
-import { walkRendered } from '@generator/checks';
+import { hiddenOnTheWay, walkRendered } from '@generator/checks';
 import { publishedState } from '@engine/published-state';
 import { websiteTrees } from './validate';
 
@@ -52,10 +52,14 @@ export function websiteForms(live: ProjectState): WebsiteForm[] {
   const found = new Map<string, number>();
   const entries = siteEntries(live);
   for (const { owner, tree, label } of websiteTrees(live)) {
+    // One hidden at every size is met by no visitor, in the page or inside a design.
+    const way = hiddenOnTheWay();
     walkRendered(live, tree, {
       kept: true,
+      node: way.node,
+      done: way.done,
       code: (def, props, reportId, _placement, n, scope) => {
-        if (!readsFormServices(def)) return;
+        if (!readsFormServices(def) || way.hidden()) return;
         // Its placement, and inside a design the placements and list items it is reached through: two cards placing
         // the same design's form, or two rows of a list, are forms of their own, each with its own settings.
         const within =

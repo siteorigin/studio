@@ -560,6 +560,7 @@ describe('library images in the chat (#12)', () => {
     expect(unused.every((a) => a.uses === 0)).toBe(true);
     // The unused ones past the limit are counted, not silently dropped.
     expect(toolResult(env.adapter.requests[2], 's2').note).toMatch(/\d+ more matched beyond the limit/);
+    expect(toolResult(env.adapter.requests[2], 's2').nextOffset).toBe(1);
   });
 
   it('lists as many whole assets as fit one result, and says how many more matched (#1924)', async () => {
@@ -591,6 +592,7 @@ describe('library images in the chat (#12)', () => {
     expect(found.assets.length).toBeLessThan(50);
     for (const a of found.assets) expect(Object.keys(a).sort()).toEqual(['assetId', 'format', 'kind', 'name', 'originalName', 'uses']);
     expect(found.note).toContain(`${50 - found.assets.length} more matched but did not fit`);
+    expect(found.nextOffset).toBe(found.assets.length);
   });
 
   it('attaches a downloadable document to a message by name, format and ID, and names it again later (#1924)', async () => {
@@ -2099,6 +2101,49 @@ describe('components that are not reusable yet (#363)', () => {
     expect(after.tree!.nodes[nodeId]).toMatchObject({ text: { $prop: 'studio' } });
     expect(after.properties.studio).toMatchObject({ default: SAMPLE });
     expect(reusabilityOf(env.session, def.id)).toEqual([]);
+  });
+
+  it.each([
+    ['paragraph', 'text'],
+    ['button', 'label']
+  ] as const)('reports a longer fixed %s without asking for new properties after a wording-only edit', async (primitive, field) => {
+    let def: Def;
+    const nodeId = 'n_fixed';
+    const env = await setup(
+      [
+        () => [
+          call('words', 'apply_operations', {
+            expectedRevision: 2,
+            operations: [{ type: 'node.setContent', owner: def.owner, nodeId, field, value: SAMPLE }]
+          })
+        ],
+        () => finish('Updated the studio text.'),
+        () => finish('Kept a shared line.')
+      ],
+      { managed: ['hero.split'] }
+    );
+    def = await projectHero(env.session);
+    const label = await env.session.apply(
+      {
+        operations: [
+          { type: 'node.insert', owner: def.owner, parentId: def.root, primitive, newNodeId: nodeId, text: 'About the studio' },
+          ...(primitive === 'button'
+            ? [{ type: 'node.setBinding', owner: def.owner, nodeId, field: 'link', binding: { $prop: 'primaryLink' } } as const]
+            : [])
+        ]
+      },
+      { label: 'Add a fixed label', source: 'user' }
+    );
+    expect(label.ok).toBe(true);
+    expect(reusabilityOf(env.session, def.id)).toEqual([]);
+    const { result } = await env.run(`Replace “About the studio” with “${SAMPLE}” and nothing else.`, everywhere(def));
+    expect(result?.status).toBe('completed');
+    expect(env.session.state.components[def.id].tree!.nodes[nodeId]).toMatchObject({ [field]: SAMPLE });
+    const [warning] = reusabilityOf(env.session, def.id);
+    expect(warning).toMatchObject({ code: 'COMPONENT_UNBOUND_CONTENT', nodeId });
+    expect(result?.checks?.filter((c) => c.status === 'issue').map((c) => c.text)).toEqual([warning.message]);
+    expect(env.adapter.requests).toHaveLength(2);
+    expect(result?.summary).toBe('Updated the studio text.');
   });
 
   it('leaves alone what the component already had, and what the request may not change', async () => {

@@ -1,10 +1,13 @@
 /** The tool calls of one reply: which run, in what order, and what the run keeps of each result. */
+import { turnSteers } from '@shared/api';
 import { contentModeOn } from '@pipeline/content-mode';
 import type { ChatActivity, EditorOpening } from '@shared/api';
 import { openingInSite } from '@shared/editor-opening';
 import { MEASURE_AT_ONCE } from '@shared/measuring-frame';
+import { newPageAddressProblem } from '@shared/translation-copy';
 import type { ProjectState } from '@shared/types';
 import { activityLabel } from './activity-label';
+import { savedBrand } from './local-brand';
 import { codeWriterOutside } from './code-writer';
 import { pageCreatesIn, upsertCreatesIn } from './completeness';
 import { replacementDraft, retryEdit } from './device-recovery';
@@ -14,6 +17,7 @@ import { slots } from './preview-check';
 import { ASK_HELP } from './help-tools';
 import { type ResultOutcome, serializeResult, stamp, toolError } from './result';
 import { savedButton, savedSelection } from './selection-focus';
+import { checkedPhoneReply } from './local-component-repairs';
 import { ticksOff } from './task-tools';
 import { outsideOffer } from './theme-update';
 import { editPageCopy } from './section-edit';
@@ -35,16 +39,26 @@ import {
 import type { ToolCall, ToolDefinition } from './types';
 import type { RunAttempt } from './orchestrator-attempt';
 import { owe } from './orchestrator-checks';
-import { type Round, concludeAfterSteers, finish, leave, nextStep, revertAndFinish, stopAsAsked, stopAtLimit } from './orchestrator-ending';
+import { hearSteers, readSteerBranches } from './orchestrator-context';
+import {
+  type Round,
+  concludeAfterSteers,
+  endUnusedRun,
+  leave,
+  nextStep,
+  revertAndFinish,
+  stopAsAsked,
+  stopAtLimit
+} from './orchestrator-ending';
 import {
   addActivity,
   alreadyRead,
   askedAbout,
   firstOpening,
-  learnResult,
   readKey,
   readRevision,
   readState,
+  recordToolResult,
   restoredNothingMore,
   resultItem,
   steppedName
@@ -82,12 +96,15 @@ import { isLocalStudent } from '@shared/ai-students';
 import {
   finishNavigation,
   projectReadWindow,
+  rejectedChecks,
   rejectedLookups,
   repeatedChecks,
   repeatedProjectReads,
   repeatedRejections,
   repeatsProjectReadCycle,
-  repeatsValidationTail
+  revisitedProjectReads,
+  repeatsValidationTail,
+  repeatedStyleWrites
 } from './read-guard';
 import type { ModelReply } from './orchestrator-stream';
 import type { FittedStep } from './orchestrator-window';
@@ -223,7 +240,7 @@ function holdCall(attempt: RunAttempt, batch: CallBatch, asked: AskedCall): 'ski
       ),
       readRevision(attempt)
     );
-    learnResult(attempt, call, skipped);
+    recordToolResult(attempt, call, skipped);
     items.push(resultItem(attempt, call, skipped));
     if (!NOTE_WRITES.has(call.name)) batch.changeRefused = true;
     // A page it would have made is still owed, whichever tool was to make it.
@@ -235,12 +252,12 @@ function holdCall(attempt: RunAttempt, batch: CallBatch, asked: AskedCall): 'ski
       owe(attempt, { ...p, reason: 'skipped' });
     return 'skip';
   }
-  // The author declined a write earlier in this response that the model opened itself (#2342): what comes after it
-  // here was planned as if it had been kept ("save a version first, then …"), so it waits for the model to hear it.
+  // Declining a local review ends the request, including any remaining questions
+  // or reads in the same response. A write the model opened itself (#2342) only
+  // holds later writes until the model hears the answer.
   if (
-    (attempt.declinedWrite || attempt.declinedLocalChange) &&
-    (mutating || HELD_AFTER_DECLINE.has(call.name)) &&
-    tools.some((t) => t.name === call.name)
+    attempt.declinedLocalChange ||
+    (attempt.declinedWrite && (mutating || HELD_AFTER_DECLINE.has(call.name)) && tools.some((t) => t.name === call.name))
   ) {
     const skipped = stamp(
       toolError(
@@ -252,7 +269,7 @@ function holdCall(attempt: RunAttempt, batch: CallBatch, asked: AskedCall): 'ski
       ),
       readRevision(attempt)
     );
-    learnResult(attempt, call, skipped);
+    recordToolResult(attempt, call, skipped);
     items.push(resultItem(attempt, call, skipped));
     if (!NOTE_WRITES.has(call.name)) batch.changeRefused = true;
     for (const p of call.name === 'apply_operations'
@@ -267,13 +284,12 @@ function holdCall(attempt: RunAttempt, batch: CallBatch, asked: AskedCall): 'ski
   if (revisionBound && attempt.restored && tools.some((t) => t.name === call.name)) {
     // A page it would have made is still owed: the card names it.
     if (call.name === 'apply_operations') for (const p of pageCreatesIn(args)) owe(attempt, { ...p, reason: 'rejected' });
-    items.push(
-      resultItem(
-        attempt,
-        call,
-        stamp(toolError('CONFLICT', `Not applied: ${restoredNothingMore(attempt.restored)}`, { recoverable: false }), readRevision(attempt))
-      )
+    const skipped = stamp(
+      toolError('CONFLICT', `Not applied: ${restoredNothingMore(attempt.restored)}`, { recoverable: false }),
+      readRevision(attempt)
     );
+    recordToolResult(attempt, call, skipped);
+    items.push(resultItem(attempt, call, skipped));
     return 'skip';
   }
   // A change sent beside the History step in the same response was planned against the project before it (#2012):
@@ -294,7 +310,7 @@ function holdCall(attempt: RunAttempt, batch: CallBatch, asked: AskedCall): 'ski
       ),
       readRevision(attempt)
     );
-    learnResult(attempt, call, skipped);
+    recordToolResult(attempt, call, skipped);
     items.push(resultItem(attempt, call, skipped));
     if (!NOTE_WRITES.has(call.name)) batch.changeRefused = true;
     // Which pages it would create is read from the project the step left, as its retry will be.
@@ -314,7 +330,7 @@ function holdCall(attempt: RunAttempt, batch: CallBatch, asked: AskedCall): 'ski
       ),
       readRevision(attempt)
     );
-    learnResult(attempt, call, skipped);
+    recordToolResult(attempt, call, skipped);
     items.push(resultItem(attempt, call, skipped));
     batch.changeRefused = true;
     if (call.name === 'apply_operations' && tools.some((t) => t.name === call.name))
@@ -329,7 +345,7 @@ function holdCall(attempt: RunAttempt, batch: CallBatch, asked: AskedCall): 'ski
       ),
       readRevision(attempt)
     );
-    learnResult(attempt, call, skipped);
+    recordToolResult(attempt, call, skipped);
     items.push(resultItem(attempt, call, skipped));
     return 'skip';
   }
@@ -375,8 +391,13 @@ function holdCall(attempt: RunAttempt, batch: CallBatch, asked: AskedCall): 'ski
       },
       readRevision(attempt)
     );
-    learnResult(attempt, call, same);
+    recordToolResult(attempt, call, same);
     items.push(resultItem(attempt, call, same));
+    // What the author has just said is heard before the run is stopped, and starts the count again.
+    if (turnSteers(attempt.msg).some((s) => !s.heard && !attempt.staged.includes(s))) {
+      delete attempt.assignment.reminded;
+      return 'skip';
+    }
     if (attempt.assignment.reminded !== undefined && attempt.assignment.reminded < attempt.turns) {
       return stopAtLimit(attempt, 'the limit for repeated edits', 'repeated edit');
     }
@@ -391,7 +412,25 @@ function holdCall(attempt: RunAttempt, batch: CallBatch, asked: AskedCall): 'ski
 function refusedByOffer(attempt: RunAttempt, batch: CallBatch, asked: AskedCall, offered: boolean): string | null {
   const { tools } = batch;
   const { call, args } = asked;
-  if (offered && call.name === 'update_site_brand') return brandOutside(tools, args);
+  if (
+    offered &&
+    call.name === 'upsert_collection_entry' &&
+    attempt.localExcerpt &&
+    (batch.done.toolCalls.length !== 1 || !attempt.localExcerpt.allows(args, attempt.session.revision))
+  )
+    return attempt.localExcerpt.intent === 'custom'
+      ? 'Nothing was applied. Send only collectionId, entryId and excerpt.'
+      : 'Nothing was applied. Send one call with just collectionId, entryId and an exact excerpt from the choices.';
+  if (offered && call.name === 'upsert_page_with_sections' && attempt.current.buildingPage && !attempt.current.buildingPage.finish) {
+    const { route } = attempt.current.buildingPage;
+    const state = readState(attempt);
+    const [page] = upsertCreatesIn(args, state);
+    if (!page?.route || (route && page.route !== route) || newPageAddressProblem(state, page.route))
+      return route
+        ? `Nothing was applied. Create a new page at ${route}. If that address is taken, ask the author which address to use.`
+        : 'Nothing was applied. Use a new slug for this page. If the requested address is taken, ask the author which address to use.';
+  }
+  if (offered && call.name === 'update_site_brand') return brandOutside(attempt.current.localBrand, args);
   // A component the update tool does not offer this run is refused, even from a model that ignored its choices.
   const outside =
     offered && call.name === 'upsert_page_with_sections'
@@ -448,7 +487,7 @@ function recordOutcome(attempt: RunAttempt, batch: CallBatch, ran: RanCall): Pro
   const { run, msg, runId, signal, locations, items, executedOps, opResults, failures, readsDone, designRefusals, owner, deps } = attempt;
   // Kept before a repeated failure can end the run with this result never sent. A call Stop cut short is not,
   // unless its change landed first: the outcome says whether it was rolled back.
-  if (!signal.aborted || outcome.mutated) learnResult(attempt, call, outcome);
+  if (!signal.aborted || outcome.mutated) recordToolResult(attempt, call, outcome);
   // The author kept a file whose uses this request had already removed (#2838): everything it changed goes back.
   if (attempt.keptAsset && !signal.aborted) {
     activity.status = 'done';
@@ -457,7 +496,12 @@ function recordOutcome(attempt: RunAttempt, batch: CallBatch, ran: RanCall): Pro
   if (!outcome.ok && mutatingCall(call) && !NOTE_WRITES.has(call.name)) batch.changeRefused = true;
   // Setting an existing value is successful too. Remember its identity without treating it as a change.
   // A subsequent mutation invalidates the receipt, and a different assignment can still proceed.
-  if (assignmentKey && call.name === 'edit_section' && outcome.content.ok && outcome.content.changed === false)
+  if (
+    assignmentKey &&
+    (call.name === 'edit_section' || call.name === 'edit_definition_node') &&
+    outcome.content.ok &&
+    outcome.content.changed === false
+  )
     attempt.assignment = { key: assignmentKey, revision: readRevision(attempt), unchanged: true };
   // Record a landed edit before honouring Stop, so the stopped result reports the rollback truthfully. A call that failed
   // part way may have left some (fonts added ahead of a refused batch), which are kept or undone with the rest.
@@ -679,6 +723,11 @@ export async function runCalls(
     return 'ended';
   }
   attempt.declinedWrite = false;
+  // What the last reply read, the model has now seen: its block numbers can be used.
+  if (attempt.macros.entryReadNew) {
+    attempt.macros.entryRead = attempt.macros.entryReadNew;
+    delete attempt.macros.entryReadNew;
+  }
   const endTurn = perf
     ? perf.span('ai.turnTools', {
         turn: attempt.turns,
@@ -854,10 +903,28 @@ export async function runCalls(
     // the same steering, validation, preview and undo path as a final reply.
     const focus = attempt.current.selectionFocus;
     if (offered && done.toolCalls.length === 1 && outcome.ok && outcome.mutated && outcome.content.ok) {
+      if (call.name === 'upsert_collection_entry' && attempt.localExcerpt && !outcome.content.warnings) {
+        endTurn();
+        return conclude(
+          attempt.localExcerpt.intent === 'custom'
+            ? attempt.localExcerpt.clear
+              ? 'Cleared the excerpt. The article text is unchanged.'
+              : 'Updated the excerpt. The article text is unchanged.'
+            : 'Saved a sentence from the post as the excerpt. The article text is unchanged.'
+        );
+      }
+      const brand = attempt.current.localBrand;
+      if (call.name === 'update_site_brand' && brand && !brand.palette && !outcome.content.warnings) {
+        endTurn();
+        return conclude(savedBrand(brand.values));
+      }
       const repair = attempt.buttonRepair;
       const receipt = literalEdit
         ? repair && repair.revision === attempt.callRevision
-          ? savedButton(repair.text, session.state.pages[repair.target]?.title)
+          ? savedButton(
+              repair.text,
+              repair.index ? session.state.collections[repair.target]?.settings.name : session.state.pages[repair.target]?.title
+            )
           : 'Replaced the quoted text on this page.'
         : focus && call.name === focus.name
           ? savedSelection(focus, outcome.content)
@@ -906,13 +973,21 @@ export async function runCalls(
         if (!i) continue;
         const member = done.toolCalls[i];
         const receipt = stamp(part, readRevision(attempt));
-        learnResult(attempt, member, receipt);
+        recordToolResult(attempt, member, receipt);
         items.push(resultItem(attempt, member, receipt));
       }
       break;
     }
   }
   endTurn();
+  // No further generation can change that decision. Use the editor's receipts.
+  if (attempt.declinedLocalChange) return conclude('');
+  // Once both widths have been checked, an extra generation to restate
+  // the measurements can invent a ratio or claim an edit that never ran.
+  if (attempt.phoneReview && done.toolCalls.some((call) => call.name === 'inspect_component')) {
+    const receipt = checkedPhoneReply(attempt);
+    if (receipt) return conclude(receipt);
+  }
   // Some models send a read alongside Help in Ask. Record the receipts and show
   // the service response directly. A further generation could invent instructions
   // after an offline or declined request. An edit still goes through its usual checks.
@@ -920,7 +995,7 @@ export async function runCalls(
     const answer = handoff;
     return concludeAfterSteers(attempt, answer, () => {
       attempt.msg.text = answer;
-      return leave(attempt, finish(attempt, 'no-changes', answer, { usage: attempt.usage }));
+      return leave(attempt, endUnusedRun(attempt, 'no-changes', answer, { usage: attempt.usage }));
     });
   }
   // Compare the actual arguments and receipt, including revision. A new section, offset,
@@ -935,38 +1010,59 @@ export async function runCalls(
     !/\b(?:links?|where|each (?:token|swatch)|contrast|hex|values?|compare)\b/i.test(attempt.userMsg.text)
       ? (attempt.ctx?.selection ?? undefined)
       : undefined;
-  const reads = localQuestion || (!ask && guardReads) ? projectReadWindow(items, attempt.recentReadResults) : undefined;
+  const reads =
+    localQuestion || (!ask && guardReads)
+      ? projectReadWindow(items, attempt.recentReadResults, ask ? undefined : LIMITS.toolCalls)
+      : undefined;
   // Unusable questions never reach the author, so waiting for their reply
   // cannot break this loop. Preserve any checked work and the current scope.
   if (!ask && reads && attempt.ad.onDevice && !attempt.teacher && !attempt.delegation && repeatedRejections(reads, QUESTION_TOOLS)) {
-    await stopAtLimit(attempt, 'three failed attempts to ask for clarification', 'invalid clarification');
-    return 'ended';
+    return stopRepeating(attempt, 'three failed attempts to ask for clarification', 'invalid clarification');
   }
-  const checkedAgain = reads && attempt.ad.onDevice && !attempt.teacher && !attempt.delegation && repeatedChecks(reads);
-  if (!ask && checkedAgain) {
+  const localReads = reads && attempt.ad.onDevice && !attempt.teacher && !attempt.delegation;
+  const checkedAgain = localReads && repeatedChecks(reads);
+  const invalidChecks = localReads && rejectedChecks(reads);
+  if (!ask && (checkedAgain || invalidChecks)) {
     if (!attempt.mutated) {
-      await stopAtLimit(attempt, 'repeating the same checks', 'repeated project read');
-      return 'ended';
+      if (invalidChecks) return stopRepeating(attempt, 'three invalid checks', 'invalid inspection');
+      return stopRepeating(attempt, 'repeating the same checks', 'repeated project read');
     }
     attempt.answerOnly = {
       kind: 'user',
-      text: 'You repeated the same checks. Finish now. Report only confirmed changes, any unfinished work and checks the author must review. Do not call another tool.'
+      text:
+        (invalidChecks ? 'The last three checks could not run.' : 'You repeated the same checks.') +
+        ' Finish now. Report only confirmed changes, any unfinished work and checks the author must review. Do not call another tool.'
+    };
+    items.push(attempt.answerOnly);
+    return nextStep(attempt);
+  }
+  // Restyling one thing over and over, each change landing: the tester's footer went twenty rounds (its menu had no
+  // tool for what was asked). What landed is reported, with what is left.
+  if (!ask && attempt.ad.onDevice && !attempt.teacher && !attempt.delegation && repeatedStyleWrites(items)) {
+    await readSteerBranches(attempt);
+    if (attempt.signal.aborted) throw new Error('Canceled');
+    if (hearSteers(attempt)) return nextStep(attempt);
+    attempt.answerOnly = {
+      kind: 'user',
+      text: 'You keep changing the same styles. Stop now. If they are not what the author asked for, say so plainly and name what is still to do. Do not call another tool.'
     };
     items.push(attempt.answerOnly);
     return nextStep(attempt);
   }
   if (!ask && reads && repeatedProjectReads(reads) >= 4) {
-    await stopAtLimit(attempt, 'four identical project reads', 'repeated project read');
-    return 'ended';
+    return stopRepeating(attempt, 'four identical project reads', 'repeated project read');
+  }
+  if (!ask && reads && attempt.ad.onDevice && !attempt.teacher && !attempt.delegation && revisitedProjectReads(reads)) {
+    return stopRepeating(attempt, 'repeating earlier project reads', 'repeated project read');
   }
   if (!ask && reads && repeatsProjectReadCycle(reads)) {
-    await stopAtLimit(attempt, 'repeating the same sequence of project checks', 'repeated project read');
-    return 'ended';
+    return stopRepeating(attempt, 'repeating the same sequence of project checks', 'repeated project read');
   }
   if (
     localQuestion &&
     reads &&
     (checkedAgain ||
+      invalidChecks ||
       rejectedLookups(reads) ||
       repeatedProjectReads(reads) >= 3 ||
       repeatsProjectReadCycle(reads) ||
@@ -990,4 +1086,13 @@ export async function runCalls(
     items.push({ kind: 'user', text: attempt.ask ? ASK_REPEAT_NUDGE : HELP_REPEAT_NUDGE });
   }
   return nextStep(attempt);
+}
+
+/** Stop a run that only repeats itself, unless the author has just told it something: that breaks the loop. */
+async function stopRepeating(attempt: RunAttempt, what: string, error: string): Promise<Round> {
+  await readSteerBranches(attempt);
+  if (attempt.signal.aborted) throw new Error('Canceled');
+  if (hearSteers(attempt)) return nextStep(attempt);
+  await stopAtLimit(attempt, what, error);
+  return 'ended';
 }

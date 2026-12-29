@@ -294,6 +294,18 @@ describe('the bridge in an isolated component preview', () => {
   );
 
   it.skipIf(!browserInstalled)(
+    'measures contrast and heading structure on a draft page mounted at a component preview address',
+    async () => {
+      const body = `<main id="main" style="background:#111;padding:20px"><p data-so-ctx="page:home" data-so-node="intro" style="color:#333">Dark on dark</p></main>`;
+      const { report } = await run(body, { key: 'abcdefabcdefabcdef', mounted: true }, { ctx: 'page:home', rootIds: ['intro'] });
+      expect(report.checks?.contrast.checked).toBeGreaterThan(0);
+      expect(report.issues.map((i) => i.kind)).toEqual(expect.arrayContaining(['heading-structure', 'low-contrast']));
+      expect(report.issues.find((i) => i.kind === 'low-contrast')).toMatchObject({ desc: { ctx: 'page:home', node: 'intro' } });
+    },
+    20000
+  );
+
+  it.skipIf(!browserInstalled)(
     'checks contrast in a component shown on its own only when the AI asks to check the design (#362)',
     async () => {
       const at = (node: string) => `data-so-ctx="preview:c1|preview" data-so-node="${node}"`;

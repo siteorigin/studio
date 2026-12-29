@@ -8,6 +8,7 @@ import { Orchestrator, type AgentLibrary } from '@agent/orchestrator';
 import type { AgentModelAdapter, ModelEvent } from '@agent/types';
 import { ProjectSession } from '../../src/main/project/session';
 import { asksToOpenPage, toolsForRun } from '@agent/tools';
+import { offeredOperations } from '@agent/tool-operations';
 import { asksToSaveToLibrary, asksToUseLibrary, asksToOpenInEditor, findComponentToOpen, findSectionToOpen } from '@agent/editor-nav';
 import { openingInSite } from '@shared/editor-opening';
 import { type EditOperation } from '@shared/ops';
@@ -105,6 +106,31 @@ describe('a managed component built and placed by a run, applied to copies of th
 });
 
 describe('who made a component (#3461)', () => {
+  it('leaves ID assignment to the editor for the built-in writer, including a focused run', async () => {
+    for (const focused of [false, true]) {
+      const schemas = offeredOperations(true, true, new Set(['component.create', 'component.createCode']), undefined, false, focused);
+      expect(schemas.options).toHaveLength(2);
+      for (const op of schemas.options) expect(op.shape).not.toHaveProperty('definitionId');
+    }
+    const { session, adapter, run } = await setup(
+      [
+        () => [
+          call('new', 'apply_operations', {
+            expectedRevision: 0,
+            operations: [
+              { type: 'component.createCode', name: 'Print schedule', source: '<p>Sunday</p>\n', definitionId: 'code.schedule-x3j9p' }
+            ]
+          })
+        ],
+        () => finish('The editor needs to choose the ID.')
+      ],
+      { codeEnabled: true }
+    );
+    await run('Make a print schedule code component');
+    expect(JSON.stringify(adapter.requests[1].items.at(-1))).toContain('component.createCode does not take a definitionId');
+    expect(session.revision).toBe(0);
+  });
+
   const createdBy = (state: ProjectState, name: string) =>
     Object.values(state.components).find((d) => d.owner === 'project' && d.name === name)?.provenance?.createdBy;
 
@@ -1565,6 +1591,10 @@ describe('opening entries, sections and editor views, and saving versions, from 
         { kind: 'view', view: 'client_review' }
       ]);
       expect(JSON.stringify(adapter.requests[1].items)).toMatch(/Nothing was replaced/);
+      expect(JSON.stringify(adapter.requests[1].items)).toContain('Client review pages, in Share › Client review');
+      expect(adapter.requests[0].tools.find((t) => t.name === 'open_in_editor')?.description).toContain(
+        'Client review pages, in Share › Client review'
+      );
     });
 
     it('opens the code workspace only with Developer mode on', async () => {

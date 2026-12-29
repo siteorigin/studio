@@ -69,6 +69,8 @@ In **Export files**, choose **Website files, ready to upload** for a static site
 
 Website files leave out draft pages, draft entries, library files used only by drafts, the private brief and the to-do list. Keep unpublished work in draft while you export. To reopen the site for visual editing in Studio, keep the original project or an [editable project ZIP](help:editing.publishing#handoff).
 
+The export removes location, camera and device details from photos, videos and recordings. Their credits, copyright, orientation and color stay.
+
 ## Schedule an update or set a header notice end date {#notice}
 
 For an article, open **Content**, choose the entry, set a future **Publish at** date and choose **Schedule**. The entry appears with the first site publish after that time. Arrange that publish if the timing matters.

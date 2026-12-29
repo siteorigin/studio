@@ -19,12 +19,12 @@ import {
   newEndpointProblem,
   newEndpointRoute,
   type EndpointFile,
-  type EndpointLanguage,
-  type EndpointMethod
+  type EndpointLanguage
 } from '@shared/endpoints';
 import { envNameProblem, type EndpointEnvironment } from '@shared/endpoint-env';
 import { runsOnNode } from '@shared/deploy-target';
 import type { EndpointReads } from '@shared/endpoint-reads';
+import type { ToolConfirmation } from './tool-confirmation';
 import type { ToolHost, ToolOutcome } from './tools';
 import { toolError } from './result';
 
@@ -33,13 +33,7 @@ export const JSON_KINDS = ['string', 'number', 'boolean', 'object', 'array', 'nu
 export type JsonKind = (typeof JSON_KINDS)[number];
 
 /** A test request as the assistant sends it: never headers of its own, a body in one of three plain kinds. */
-export interface EndpointTestRequest {
-  method: EndpointMethod;
-  path: string;
-  contentType?: 'json' | 'form' | 'text';
-  body?: string;
-  expect?: { status?: number; json?: Array<{ path: string; type: JsonKind }>; includes?: string[] };
-}
+export type EndpointTestRequest = z.infer<typeof TEST_ENDPOINT_ARGS>;
 
 /** One expectation of a test request, and whether the answer met it. */
 export interface EndpointTestCheck {
@@ -167,6 +161,24 @@ export const DECLARE_ENDPOINT_VARIABLES_ARGS = z
       )
   })
   .strict();
+const responsePath = z
+  .string()
+  .min(1)
+  .max(200)
+  .regex(
+    /^(?:[^.[\]]+|\[(?:0|[1-9]\d*)\])(?:\.[^.[\]]+|\[(?:0|[1-9]\d*)\])*$/,
+    'Use a field or zero-based index at each step, as in items[0].unit.'
+  )
+  .describe('A key or a path such as "lead.id" or "items[0].unit".');
+
+const jsonCheck = z.union([
+  z.strictObject({ path: responsePath, type: z.enum(JSON_KINDS) }),
+  z.strictObject({
+    path: responsePath,
+    equals: z.union([z.string().max(200), z.number().min(Number.MIN_SAFE_INTEGER).max(Number.MAX_SAFE_INTEGER), z.boolean(), z.null()])
+  })
+]);
+
 export const TEST_ENDPOINT_ARGS = z
   .object({
     method: z.enum(ENDPOINT_METHODS),
@@ -181,17 +193,10 @@ export const TEST_ENDPOINT_ARGS = z
       .object({
         status: z.number().int().min(100).max(599).optional(),
         json: z
-          .array(
-            z
-              .object({
-                path: z.string().min(1).max(200).describe('A key, or a path such as "lead.id" or "items[0].name".'),
-                type: z.enum(JSON_KINDS)
-              })
-              .strict()
-          )
+          .array(jsonCheck)
           .max(20)
           .optional()
-          .describe('Keys the JSON answer should have, each of a kind.'),
+          .describe('Check a field by type or by exact scalar value. Example {"path":"items[0].unit","equals":360}.'),
         includes: z.array(z.string().min(1).max(200)).max(10).optional().describe('Text the answer should contain.')
       })
       .strict()
@@ -225,7 +230,7 @@ export const DECLARE_ENDPOINT_VARIABLES_DESCRIPTION =
 export const DECLARE_ENDPOINT_VARIABLES_BRIEF =
   'Declare variable names the endpoints read (never values; the author types those in Site settings > Deployment and API endpoints > API endpoints).';
 export const TEST_ENDPOINT_DESCRIPTION =
-  "Send one test request to an API endpoint in the site's preview on this computer, after the author allows that exact request: it runs with this computer's variable values and can reach the services the endpoint calls (a real email or record). The answer's text is never shown to you: you get its status, time, size and kind, a JSON answer's kind and how many keys or items it has, and whether it met expect (its status, JSON keys of each kind, text it contains). Allowed once is one request: send another only when a change needs checking.";
+  "Send one test request to an API endpoint in the site's preview on this computer, after the author allows that exact request: it runs with this computer's variable values and can reach the services the endpoint calls (a real email or record). The answer's text is never shown to you: you get httpStatus, time, size and kind, a JSON answer's kind and how many keys or items it has, and met for the expectations (status, JSON field types or exact values, text it contains). Allowed once is one request: send another only when a change needs checking.";
 export const TEST_ENDPOINT_BRIEF =
   'One test request to an /api/ endpoint in the preview, once the author allows it; you get status and whether expect held, never the text.';
 
@@ -312,12 +317,17 @@ const CONTENT_TYPE_NAMES = {
 } as const;
 
 /** The app's question before an endpoint is saved: what it is, where it sends requests, what it reads. */
-export function saveQuestion(path: string, route: string, before: string | null, after: string, { names, unnamed }: EndpointReads): string {
+export function saveQuestion(path: string, route: string, before: string | null, after: string, reads: EndpointReads): string {
+  return saveReview(path, route, before, after, reads).question;
+}
+
+function saveReview(path: string, route: string, before: string | null, after: string, { names, unnamed }: EndpointReads) {
+  const delta = before === null ? null : lineChange(before, after);
   const change =
     before === null
       ? `new endpoint ${path} (${route}, ${lines(after)} lines)`
       : (() => {
-          const { added, removed } = lineChange(before, after);
+          const { added, removed } = delta!;
           return `change to ${path} (${route}: ${added} line${added === 1 ? '' : 's'} in, ${removed} out)`;
         })();
   const had = new Set(before === null ? [] : endpointOrigins(before));
@@ -326,12 +336,13 @@ export function saveQuestion(path: string, route: string, before: string | null,
   const sends = origins.length
     ? `It names ${origins.map((o) => (fresh.includes(o) ? `${o} (new)` : o)).join(', ')}.`
     : 'It names no outside address.';
-  const elsewhere = fetchesElsewhere(after)
-    ? ' It also calls fetch with an address this file does not spell out (one from a variable, say).'
-    : '';
+  const dynamic = fetchesElsewhere(after);
+  const elsewhere = dynamic ? ' It also calls fetch with an address this file does not spell out (one from a variable, say).' : '';
   const reads = names.length ? ` It reads ${names.join(', ')} from this computer's variables.` : '';
   const others = unnamed ? ` It may ${names.length ? 'also ' : ''}read variables on this computer that its code does not name.` : '';
-  return `Save the AI's ${change}? ${sends}${elsewhere}${reads}${others} Endpoint code runs on this computer, with its variable values, whenever a request reaches it: read the code below before you allow it.`;
+  const question = `Save the AI's ${change}? ${sends}${elsewhere}${reads}${others} Endpoint code runs on this computer, with its variable values, whenever a request reaches it: read the code below before you allow it.`;
+  const facts: ToolConfirmation = { kind: 'saveEndpoint', path, route, change: delta, origins, fresh, elsewhere: dynamic, names, unnamed };
+  return { question, facts };
 }
 
 /** The app's question before an endpoint is deleted: its route and its file, and what deleting it does. */
@@ -423,12 +434,12 @@ export async function runReadEndpoint(a: z.infer<typeof READ_ENDPOINT_ARGS>, hos
 }
 
 /** The app's own question, with what it would do shown beneath it (ToolHost.confirm). */
-const confirm = (host: ToolHost, question: string, choices: string[], detail: string) =>
-  host.confirm ? host.confirm(question, choices, detail) : host.ask(question, choices);
+const confirm = (host: ToolHost, question: string, choices: string[], detail: string, facts: ToolConfirmation) =>
+  host.confirm ? host.confirm(question, choices, detail, facts) : host.ask(question, choices);
 
 /** Ask the author to allow a save, as the app words it, with the code shown. Null when allowed; otherwise the outcome that says not. */
-async function allowSave(host: ToolHost, question: string, detail: string): Promise<ToolOutcome | null> {
-  const answer = await confirm(host, question, [ALLOW_SAVE, KEEP], detail);
+async function allowSave(host: ToolHost, { question, facts }: ReturnType<typeof saveReview>, detail: string): Promise<ToolOutcome | null> {
+  const answer = await confirm(host, question, [ALLOW_SAVE, KEEP], detail, facts);
   if (host.signal?.aborted) return toolError('CANCELLED', 'Canceled', { recoverable: false });
   return allows(answer, ALLOW_SAVE)
     ? null
@@ -485,7 +496,7 @@ export async function runCreateEndpoint(a: z.infer<typeof CREATE_ENDPOINT_ARGS>,
   if ('refused' in fit) return fit.refused;
   const detail = saveDetail(null, text);
   if (detail.length > MAX_REVIEW_CHARS) return TOO_LARGE('This endpoint');
-  const refused = await allowSave(host, saveQuestion(path, route, null, text, fit.reads), detail);
+  const refused = await allowSave(host, saveReview(path, route, null, text, fit.reads), detail);
   if (refused) return refused;
   const r = await ep.create(route, a.language, text);
   if (!r.ok) return toolError(r.conflict ? 'CONFLICT' : 'INVALID_ARGUMENT', r.message);
@@ -518,7 +529,7 @@ export async function runUpdateEndpoint(a: z.infer<typeof UPDATE_ENDPOINT_ARGS>,
   const detail = saveDetail(r.text, next);
   if (detail.length > MAX_REVIEW_CHARS) return TOO_LARGE('This change');
   const route = (await ep.list().then((l) => (l.ok ? l.endpoints.find((e) => e.file === a.file)?.route : undefined))) ?? a.file;
-  const refused = await allowSave(host, saveQuestion(a.file, route, r.text, next, fit.reads), detail);
+  const refused = await allowSave(host, saveReview(a.file, route, r.text, next, fit.reads), detail);
   if (refused) return refused;
   const saved = await ep.save(a.file, next, a.expectedHash);
   if (!saved.ok) return toolError(saved.conflict ? 'STALE_REVISION' : 'INVALID_ARGUMENT', saved.message);
@@ -539,7 +550,11 @@ export async function runDeleteEndpoint(a: z.infer<typeof DELETE_ENDPOINT_ARGS>,
       'INVALID_ARGUMENT',
       listed.ok ? `${a.file} is not one of the site's endpoints: name it as list_endpoints gives it.` : listed.message
     );
-  const answer = await confirm(host, deleteQuestion(a.file, route), [ALLOW_DELETE, KEEP_ENDPOINT], deleteDetail(a.file, r.text));
+  const answer = await confirm(host, deleteQuestion(a.file, route), [ALLOW_DELETE, KEEP_ENDPOINT], deleteDetail(a.file, r.text), {
+    kind: 'deleteEndpoint',
+    path: a.file,
+    route
+  });
   if (host.signal?.aborted) return toolError('CANCELLED', 'Canceled', { recoverable: false });
   if (!allows(answer, ALLOW_DELETE))
     return toolError('SCOPE_MISMATCH', 'The author kept the endpoint: nothing was deleted. Do not delete it again unless they ask.', {
@@ -607,7 +622,11 @@ export async function runTestEndpoint(a: z.infer<typeof TEST_ENDPOINT_ARGS>, hos
   };
   const detail = testDetail(req);
   if (detail.length > MAX_REVIEW_CHARS) return TOO_LARGE('This test request');
-  const answer = await confirm(host, testQuestion(req), [ALLOW_TEST, SKIP_TEST], detail);
+  const answer = await confirm(host, testQuestion(req), [ALLOW_TEST, SKIP_TEST], detail, {
+    kind: 'testEndpoint',
+    method: req.method,
+    path: req.path
+  });
   if (host.signal?.aborted) return toolError('CANCELLED', 'Canceled', { recoverable: false });
   if (!allows(answer, ALLOW_TEST))
     return toolError('SCOPE_MISMATCH', 'The author did not send this test request. Do not send it again unless they ask.', {
@@ -615,11 +634,12 @@ export async function runTestEndpoint(a: z.infer<typeof TEST_ENDPOINT_ARGS>, hos
     });
   const r = await ep.test(req);
   if (!r.ok) return toolError(r.retry ? 'BUSY' : 'VALIDATION_FAILED', r.message, { recoverable: !!r.retry });
-  const { ok: _ok, ...answerFound } = r;
+  const { ok: _ok, status: httpStatus, ...answerFound } = r;
   const failed = r.checks.filter((c) => !c.passed).length;
   return {
     ok: true,
     content: {
+      httpStatus,
       ...answerFound,
       ...(r.checks.length ? { met: failed === 0 } : {}),
       note: "The answer's text is never shown to you: check it with expect. Send the same request again only when a change needs checking."

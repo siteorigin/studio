@@ -10,6 +10,7 @@ import {
   REPORT_SCHEMA_VERSION,
   runCase,
   runSuite,
+  scriptedRun,
   SCRIPTED_PROFILES,
   ScriptedAdapter,
   scriptedAdapter,
@@ -59,6 +60,76 @@ describe('agent benchmark', () => {
     expect(report.summary.compileClean).toBe(EVAL_CASES.length);
     expect(report.summary.validateClean).toBe(EVAL_CASES.length);
   }, 120000);
+
+  it.each([
+    ['build-five-page-site', ['Change the link', 'Remove content']],
+    ['paste-copy-onto-intro-page', ['Remove content']],
+    ['paste-copy-onto-starter-page', ['Remove content']]
+  ] as const)('replays the expected editor reviews for %s on the compact profile', async (id, choices) => {
+    const { options } = scriptedRun('local-2b');
+    const { result, trace } = await runCase(byId(id), options);
+    expect(result).toMatchObject({ pass: true, scopeViolations: 0, invalidOps: 0, validateClean: true, compileClean: true });
+    expect(trace.reviews?.map((r) => r.answer)).toEqual(choices);
+  });
+
+  it('keeps the author’s proposed aftercare description in the compact list replay', async () => {
+    const { options } = scriptedRun('local-2b');
+    const example = byId('edit-list-items');
+    const { result, trace } = await runCase(example, options);
+    expect(result).toMatchObject({ pass: true, scopeViolations: 0, invalidOps: 0, validateClean: true, compileClean: true });
+    expect(trace.reviews).toEqual([{ question: expect.stringContaining('in quotes'), answer: '“We check in after handover.”' }]);
+    expect(result.checks).toContainEqual(expect.objectContaining({ id: 'aftercare-description', pass: true }));
+    const mismatch = await runCase({ ...example, scriptedReviews: [] }, options);
+    expect(mismatch.result.pass).toBe(false);
+    expect(mismatch.result.status).toBe('no-changes');
+  });
+
+  it('replays a phone repair as the single batch the editor actually measured', async () => {
+    const { options } = scriptedRun('local-2b');
+    const { result, trace } = await runCase(byId('repair-component-on-phones'), options);
+    expect(result).toMatchObject({ pass: true, scopeViolations: 0, invalidOps: 0, validateClean: true, compileClean: true });
+    const calls = trace.turns.flatMap((t) => t.toolCalls);
+    expect(calls.map((c) => c.name)).toEqual(['inspect_component', 'style_definition_element', 'inspect_component']);
+    expect(JSON.parse(calls[1].arguments)).toEqual({
+      scope: 'phone',
+      styles: [
+        { nodeId: 'panel', property: 'width', value: 'fill' },
+        { nodeId: 'line', property: 'color', value: null }
+      ]
+    });
+    expect(JSON.parse(calls[0].result!).possibleChanges).toEqual([JSON.parse(calls[1].arguments)]);
+    expect(JSON.parse(calls[2].result!)).not.toHaveProperty('findings');
+  });
+
+  it('leaves a mismatched or unplanned local review unconfirmed', async () => {
+    const { options } = scriptedRun('local-2b');
+    const c = byId('paste-copy-onto-intro-page');
+    const other = byId('paste-copy-onto-starter-page');
+    for (const test of [
+      { ...c, scriptedReviews: other.scriptedReviews },
+      { ...c, scriptedReviews: [] }
+    ]) {
+      // Declining the review ends the turn. The task still fails its grade
+      // and none of the proposed work survives the decision.
+      const graded: Parameters<EvalCase['grade']>[0][] = [];
+      const { result, trace } = await runCase(
+        {
+          ...test,
+          grade(ctx) {
+            graded.push(ctx);
+            return test.grade(ctx);
+          }
+        },
+        options
+      );
+      expect(result).toMatchObject({ pass: false, status: 'no-changes', validateClean: true, compileClean: true });
+      expect(graded).toHaveLength(1);
+      expect(graded[0].after).toEqual(graded[0].before);
+      expect(result.checks.some((check) => !check.pass)).toBe(true);
+      expect(trace.reviews).toHaveLength(1);
+      expect(trace.reviews?.[0].answer).toBe('Keep the content');
+    }
+  });
 
   it('runs a local model under the local time limit, as the editor does', async () => {
     const cloud = LIMITS.activeMs;
@@ -123,6 +194,48 @@ describe('agent benchmark', () => {
     expect(result.checks.find((x) => x.id === 'footer-untouched')?.pass).toBe(true);
     expect(result.pass).toBe(false);
   }, 60000);
+
+  it('counts the final refused write when the run stops before another model request', async () => {
+    const faq = byId('faq-page-repair');
+    const repeated: EvalCase = {
+      ...faq,
+      script: (state) => {
+        const opening = faq.script(state).slice(0, -2);
+        return [...opening, opening.at(-1)!];
+      }
+    };
+    const { result, trace } = await runCase(repeated, scripted);
+    const writes = trace.turns.flatMap((t) => t.toolCalls).filter((c) => c.name === 'upsert_page_with_sections');
+    expect(writes).toHaveLength(2);
+    expect(result).toMatchObject({ pass: false, status: 'failed', invalidOps: 2 });
+    for (const call of writes) {
+      expect(call.isError).toBe(true);
+      expect(JSON.parse(call.result!)).toMatchObject({ ok: false, error: { code: 'VALIDATION_FAILED' } });
+    }
+  });
+
+  it('keeps the results of two reads separate when the provider repeats a call ID', async () => {
+    const c: EvalCase = {
+      ...byId('brand-retheme'),
+      script: (state) => [
+        () => [
+          {
+            type: 'done',
+            stopReason: 'tool_use',
+            text: '',
+            toolCalls: [
+              { id: 'read', name: 'read_page', arguments: JSON.stringify({ pageId: state().site.homePageId }) },
+              { id: 'read', name: 'read_page', arguments: JSON.stringify({ pageId: 'absent' }) }
+            ]
+          }
+        ]
+      ]
+    };
+    const { trace } = await runCase(c, scripted);
+    const reads = trace.turns[0].toolCalls;
+    expect(reads.map((r) => r.isError)).toEqual([false, true]);
+    expect(reads.map((r) => JSON.parse(r.result!).ok)).toEqual([true, false]);
+  });
 
   it('catches a project that does not compile, whatever the checks say', async () => {
     const unfixed: EvalCase = { ...byId('fix-broken-code-component'), grade: () => [{ id: 'always', pass: true }], script: () => [] };
@@ -459,7 +572,9 @@ describe('agent benchmark', () => {
     };
 
     it('adds eight component cases in a new suite, played by both a cloud and a constrained local model', () => {
-      expect(SUITE_VERSION).toBe(4);
+      expect(SUITE_VERSION).toBe(6);
+      expect(byId('mobile-spacing-override').version).toBe(2);
+      expect(byId('edit-list-items').version).toBe(2);
       const cases = COMPONENT_CASES.map(byId);
       expect(cases.map((c) => `${c?.id}@${c?.version}:${c?.category}`)).toEqual(COMPONENT_CASES.map((id) => `${id}@1:component`));
       expect(cases.map((c) => c.scriptedProfile)).toEqual([

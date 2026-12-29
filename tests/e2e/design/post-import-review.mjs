@@ -314,11 +314,11 @@ await modal.locator('.modal-body').evaluate((b) => b.scrollTo(0, 0));
 const starters = modal.getByTestId('post-import-starter-pages');
 if (await starters.count()) {
   await starters
-    .getByRole('radio', { name: /Replace the starter/ })
+    .getByRole('radio', { name: /Replace the theme/ })
     .first()
     .click();
   await modal
-    .getByText(/takes the place of the starter/)
+    .getByText(/takes the place of the theme/)
     .first()
     .waitFor({ timeout: 30000 });
   await pause(400);

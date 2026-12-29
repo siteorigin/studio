@@ -95,6 +95,7 @@ export function scopeOf(ctx?: ChatContext | null, state?: ProjectState): string 
   // which is the real boundary. One in the shared header or footer reaches every page, so it is named by that, as the
   // Layers panel names it.
   if (ctx.mode !== 'ask' && ctx.selection && !inComponent) {
+    if (ctx.selectionText && ctx.selectionLabel) return targetOf(ctx, state);
     const boundary = boundaryOf(state, ctx.selection);
     const shell = ctx.selection.owner?.kind === 'shell' ? (ctx.selection.owner.id === 'footer' ? 'Shared footer' : 'Shared header') : null;
     if (shell && (boundary || ctx.selectionLabel)) return `${shell} → ${boundary ?? ctx.selectionLabel}`;

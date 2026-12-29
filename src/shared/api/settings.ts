@@ -5,6 +5,7 @@ import type { PaletteScheme } from '../color-scheme';
 import type { AutoCompactSetting } from '../context-usage';
 import type { DictationSettings } from '../dictation';
 import type { EditorLanguage } from '../i18n/locales';
+import type { INSPECT_STYLES } from '../inspect-styles';
 import type { LocalProviderSettings } from '../local';
 import type { ShopifyBinding } from '../shopify/connection';
 import type { ShortcutSettings } from '../shortcuts';
@@ -26,6 +27,10 @@ export interface InspectLayoutOptions {
   targets?: ElementRef[];
   /** Include a bounded inventory of HTML tags in each target for a local page question. */
   markup?: boolean;
+  /** Read the resolved typography, colors and layout on the first few matches for each element. */
+  computed?: boolean;
+  /** Restrict a computed read to these resolved properties, in the editor's closed measurement set. */
+  styleFields?: readonly (typeof INSPECT_STYLES)[number][];
   /** List only the findings on these elements (validate_project narrowed to them). */
   focus?: string[];
   /**
@@ -149,6 +154,11 @@ export interface AppSettings {
    */
   gitSnapshots: boolean;
   /**
+   * AI agents on this computer may connect to the app and work on the open project (src/main/agent-gateway). Off by
+   * default; turned off, those connected are disconnected at once.
+   */
+  agentAccess: boolean;
+  /**
    * Advanced: the live session relay to use instead of the production one, as a normalized http(s) origin, or null
    * for the default. `SITEORIGIN_LIVE_RELAY_URL` wins over it (see shared/live/relay-url.ts).
    */
@@ -221,6 +231,21 @@ export interface CredentialProtection {
   available: boolean;
   /** What keeps saved credentials from being read now, or null. */
   problem: string | null;
+}
+
+/** An agent connected to the app now: the name its program gave, and when it connected. */
+export interface AgentConnection {
+  client: string;
+  since: number;
+}
+
+/** How an agent connects, and which are. */
+export interface AgentAccess {
+  /** A shell command, Codex's TOML tables and the full MCP JSON document. */
+  config: { claude: string; codex: string; json: string };
+  connected: AgentConnection[];
+  /** Why agents can't connect though they are let, or null. */
+  failed: string | null;
 }
 
 /** What Git the app has for saved versions: the bundled one, which needs nothing installed, and the computer's own. */

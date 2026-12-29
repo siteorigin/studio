@@ -6,7 +6,7 @@
  *   npm run eval:agent -- --list           List the case IDs.
  *   npm run eval:agent -- --cases a,b      Run some cases.
  *   npm run eval:agent -- --out r.json     Where to write the JSON report (default .tmp/eval/).
- *   npm run eval:agent -- --trace t.jsonl  Also save each run's prompt, tool calls and outcome.
+ *   npm run eval:agent -- --trace t.jsonl  Save each case's prompt, tool calls and outcome as it finishes.
  *
  * Real providers cost money and run only with --live. Without --yes that prints the estimated cost and stops:
  *   npm run eval:agent -- --live --provider openai --model gpt-6.2-sol [--yes]
@@ -243,7 +243,15 @@ async function main(): Promise<number> {
     remote = local?.remote ?? false;
   }
 
-  const onCase: RunOptions['onCase'] = (r) =>
+  const traceFile = values.trace ? resolve(values.trace) : undefined;
+  let firstCase = true;
+  const onCase: RunOptions['onCase'] = (r, trace) => {
+    // A long run can be interrupted. Keep every finished case and leave a previous run alone until the first one.
+    if (traceFile) {
+      if (firstCase) mkdirSync(dirname(traceFile), { recursive: true });
+      writeFileSync(traceFile, tracesToJsonl([trace]), { flag: firstCase ? 'w' : 'a', mode: 0o600 });
+      firstCase = false;
+    }
     console.log(
       `${r.pass ? 'PASS' : 'FAIL'}  ${r.id}  (${r.turns} turns, ${r.toolCalls} calls, ${r.status})${
         r.pass
@@ -254,7 +262,8 @@ async function main(): Promise<number> {
               .join(', ')}`
       }`
     );
-  const { report, traces } = deviceLoader
+  };
+  const { report } = deviceLoader
     ? await runDeviceSuite(deviceLoader, cases, onCase)
     : await runSuite(cases, { ...options, onCase }, capabilities);
   // Only a run that costs money gets a cost line; the scripted fake and a model on this computer cost nothing.
@@ -272,12 +281,7 @@ async function main(): Promise<number> {
   mkdirSync(dirname(summaryFile), { recursive: true });
   writeFileSync(summaryFile, `${JSON.stringify(summary, null, 2)}\n`);
   console.log(`Summary: ${summaryFile}`);
-  if (values.trace) {
-    const file = resolve(values.trace);
-    mkdirSync(dirname(file), { recursive: true });
-    writeFileSync(file, tracesToJsonl(traces));
-    console.log(`Traces: ${file}`);
-  }
+  if (traceFile) console.log(`Traces: ${traceFile}`);
   return report.summary.passed === report.summary.cases ? 0 : 1;
 }
 

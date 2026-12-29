@@ -11,29 +11,24 @@ import { eachStateDay } from '@generator/collection-query';
 
 /**
  * "Contact", "Contact and the shared footer": where a sample detail is, by page or shared part, in reading order.
- * `brief` counts more than two pages ("3 pages and the shared footer"), for a place that lists them itself.
  */
-export function placesOf(fields: ContentField[], brief = false): string {
+export function placesOf(fields: ContentField[]): string {
   const names = [...new Set(fields.map((f) => (f.owner.kind === 'shell' ? `the shared ${f.owner.id}` : f.where)))];
   // Pages are counted by which they are, not their titles: two may share one.
   const pages = new Set(fields.filter((f) => f.owner.kind !== 'shell').map((f) => `${f.owner.kind}:${'id' in f.owner ? f.owner.id : ''}`));
   const shared = names.filter((n) => n.startsWith('the shared '));
   // Counted, too, when two pages share a title, which naming them would say as one.
   const pageNames = names.filter((n) => !n.startsWith('the shared '));
-  const said = (brief && pages.size > 2) || pages.size > pageNames.length ? [`${pages.size} pages`, ...shared] : names;
+  const said = pages.size > pageNames.length ? [`${pages.size} pages`, ...shared] : names;
   return said.length < 2 ? (said[0] ?? '') : `${said.slice(0, -1).join(', ')} and ${said[said.length - 1]}`;
 }
 
 /**
  * "2 places on Contact and the shared footer", "Site settings", or both: where a sample detail is on the website.
- * `brief` counts more than two pages, for the Publish dialog, which lists them as it opens (#5946).
  */
-export function sampleWhere(g: SampleContactGroup, brief = false): string {
+export function sampleWhere(g: SampleContactGroup): string {
   const shown = g.matches.length
-    ? `${g.matches.length === 1 ? '1 place' : `${g.matches.length} places`} on ${placesOf(
-        g.matches.map((m) => m.field),
-        brief
-      )}`
+    ? `${g.matches.length === 1 ? '1 place' : `${g.matches.length} places`} on ${placesOf(g.matches.map((m) => m.field))}`
     : '';
   const site = g.identity ? 'Site settings, under Published by' : '';
   return shown && site ? `${shown}, and in ${site}` : shown || `in ${site}`;
@@ -57,8 +52,8 @@ export function sampleDiagnostics(groups: readonly SampleContactGroup[], kept: r
       severity: 'warning',
       code: 'SAMPLE_CONTACT',
       message: g.starter
-        ? `${g.label}: links still send visitors to ${g.value}, which came with the starter (${sampleWhere(g)}), so they reach no one. Point them at your own, or keep it if it is meant to be there.`
-        : `${g.label}: ${g.value} came with the starter and is still on the website (${sampleWhere(g)}), so visitors who use it reach no one. Replace it with your own, or keep it if it is meant to be there.`,
+        ? `${g.label}: links still send visitors to ${g.value}, which came with your theme (${sampleWhere(g)}), so they reach no one. Point them at your own, or keep it if it is meant to be there.`
+        : `${g.label}: ${g.value} came with your theme and is still on the website (${sampleWhere(g)}), so visitors who use it reach no one. Replace it with your own, or keep it if it is meant to be there.`,
       site: `sample:${g.key}`
     }));
 }

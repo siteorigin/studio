@@ -176,7 +176,8 @@ async function serve(
         )
       );
       await new Promise<void>((resolve) => server.close(() => resolve()));
-      rmSync(dir, { recursive: true, force: true });
+      // A stopped http-backend can leave its Git child finishing a last temporary file.
+      rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
     }
   };
 

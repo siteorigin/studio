@@ -15,6 +15,7 @@ import { rememberPage } from './completeness';
 import { diagnosticRank, diagnosticsChars, pageGlance, pageGlanceChars } from './context';
 import { conversationMentions } from './conversation-digest';
 import { definitionTarget } from './definition';
+import { startPhoneReview } from './local-component-repairs';
 import { offerDeviceAdvice } from './device-advice';
 import { asksForDirections } from './directions';
 import { asksForDownload } from './downloads';
@@ -39,6 +40,7 @@ import { PreviewCheck, requestedWidths } from './preview-check';
 import { layoutLabel } from './scope';
 import { messagePins, messageScreenshots, screenshotImages } from './screenshots';
 import { selectionTarget } from './selection';
+import { wantsSelectedList } from './local-list-edit';
 import { asksAboutTasks, taskWriteIntent } from './task-tools';
 import {
   asksAboutStopping,
@@ -206,7 +208,9 @@ function readRequest(attempt: RunAttempt) {
     section_details: false,
     page_options: false,
     ask_author: false,
-    selection_fields: false,
+    // Taking an item out of a list, or moving one, needs the list's own tool: with only styles offered, a small model
+    // restyles or blanks the items instead.
+    selection_fields: /\b(?:remove|delete|drop|take out|reorder|rearrange)\b/i.test(attempt.gateText),
     structure:
       /\b(?:move|reorder|delete|remove|duplicate|wrap|unwrap|insert)\b[^.!?]*\b(?:sections?|elements?|containers?|layers?)\b/i.test(
         attempt.gateText
@@ -229,7 +233,12 @@ function readModel(attempt: RunAttempt) {
   const { userMsg, earlier, runHost, session, ask, partTexts, gateText, howToAsked, delegation } = attempt;
 
   attempt.selected = selectionTarget(userMsg.context?.selection);
-  if (attempt.selected && partTexts) attempt.selected.texts = partTexts;
+  if (attempt.selected && partTexts) {
+    attempt.selected.texts = partTexts;
+    if (partTexts.pickedItem) attempt.selected.itemId = partTexts.pickedItem;
+  }
+  if (attempt.ad.onDevice && !attempt.teacher && wantsSelectedList(session.state, attempt.authority, gateText))
+    attempt.groupAsked.selection_fields = true;
   attempt.startDefinition = definitionTarget(attempt.authority);
   attempt.capabilities = adCaps(attempt);
   attempt.nativeMenu = attempt.capabilities.toolSelection === 'compact' && attempt.capabilities.toolCalling === 'native';
@@ -427,6 +436,7 @@ export async function setUpAttempt(attempt: RunAttempt) {
   attempt.requestBranches = conversationMentions(userMsg.context?.mentions);
   await readBranches(attempt, [...attempt.requestBranches.map((m) => m.conversationId), ...steerBranches(turnSteers(msg))]);
 
+  attempt.phoneReview = startPhoneReview(attempt);
   startTools(attempt);
   writeRequest(attempt);
   startRun(attempt);

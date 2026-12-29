@@ -2,6 +2,7 @@
  * The assistant's tools (spec 13): running a call (executeTool). What each takes, says and does, and the set a run is
  * offered, are in the modules exported here, none of which imports this one.
  */
+import { runEditEntryText, type EditEntryTextArgs } from './entry-text';
 import type { z } from 'zod';
 import { type AUDIT_SEO_ARGS, seoReport } from './seo-report';
 import { type AUDIT_PERFORMANCE_ARGS, performanceReport } from './performance-report';
@@ -103,6 +104,7 @@ import {
   type UPDATE_THEME_COMPONENT_ARGS,
   type UPDATE_THEME_RELEASE_ARGS
 } from './theme-update';
+import { PREVIEW_LAYOUT_ARGS } from './layout-args';
 import { TOOL_ARGS, decodeToolArgs, type ToolName } from './tool-args';
 import type { ToolHost } from './tool-host';
 import { readProject, readPage, inspectElement } from './project-reads';
@@ -194,7 +196,7 @@ async function runTool(
   parsed = decodeToolArgs(name, parsed);
   // Its own checks name each problem by its path, and keep the call for a repair that sends only what was wrong.
   if (name === 'upsert_managed_component') return runManagedComponent(parsed, host, callId, (host.macros ??= newMacroMemory()));
-  const schema = TOOL_ARGS[name as ToolName];
+  const schema = name === 'inspect_layout' && host.isolatedLayouts ? PREVIEW_LAYOUT_ARGS : TOOL_ARGS[name as ToolName];
   const r = schema.safeParse(parsed);
   if (!r.success && name === 'upsert_page_with_sections' && host.macros) supersedeDraft(host.state(), host.macros, parsed);
   if (!r.success)
@@ -235,7 +237,7 @@ async function runTool(
     case 'apply_source_patch':
       return applySourcePatch(args as z.infer<(typeof TOOL_ARGS)['apply_source_patch']>, state, host, callId);
     case 'inspect_layout':
-      return inspectLayout(args as z.infer<(typeof TOOL_ARGS)['inspect_layout']>, state, host, revision);
+      return inspectLayout(args as z.infer<typeof PREVIEW_LAYOUT_ARGS>, state, host, revision);
     case 'inspect_component':
       return inspectComponent(args as z.infer<(typeof TOOL_ARGS)['inspect_component']>, state, host);
     case 'validate_project':
@@ -350,6 +352,8 @@ async function runTool(
       return runReadEntry(args as z.infer<typeof READ_ENTRY_ARGS>, host);
     case 'upsert_collection_entry':
       return runUpsertEntry(args as z.infer<typeof UPSERT_ENTRY_ARGS>, host, callId);
+    case 'edit_entry_text':
+      return runEditEntryText(args as EditEntryTextArgs, host, callId);
     case 'reorder_collection_entries':
       return runReorderEntries(args as z.infer<typeof REORDER_ENTRIES_ARGS>, host, callId);
     case 'update_collection_term':

@@ -58,6 +58,7 @@ import {
 import {
   contactInLink,
   contactKey,
+  contactMismatch,
   dialString,
   followText,
   numbersInText,
@@ -1462,6 +1463,28 @@ export function contentPattern(query: string, opts: FindOptions = {}): RegExp | 
   return new RegExp(lead + body + trail, opts.matchCase ? 'gu' : 'giu');
 }
 
+// In unspaced writing a complete word can touch another letter on
+// either side. Ask ICU only at such a join and only for actual matches.
+const unspaced = /[\p{scx=Hani}\p{scx=Hira}\p{scx=Kana}\p{scx=Bopo}\p{sc=Thai}\p{sc=Lao}\p{sc=Khmr}\p{sc=Mymr}]/u;
+let dictionary: Intl.Segmenter | undefined;
+function segmentWords(text: string) {
+  dictionary ??= new Intl.Segmenter('th', { granularity: 'word' });
+  return dictionary.segment(text);
+}
+
+function wordBreaks(text: string) {
+  let segments: Intl.Segments | undefined;
+  return (at: number) => {
+    if (!at || at === text.length) return true;
+    const left = text.slice(Math.max(0, at - 2), at).match(/[\p{L}\p{M}\p{N}_]$/u)?.[0];
+    const right = text.slice(at, at + 2).match(/^[\p{L}\p{M}\p{N}_]/u)?.[0];
+    if (!left || !right) return true;
+    if (!unspaced.test(left + right)) return false;
+    segments ??= segmentWords(text);
+    return segments.containing(at)?.index === at;
+  };
+}
+
 /**
  * Where a search is in a run of text, as [start, end) ranges of the text as written, found one at a time so a capped
  * search stops early. With Match case off, case and accents never stop a match ("zurich" finds Zürich); with it on,
@@ -1469,31 +1492,33 @@ export function contentPattern(query: string, opts: FindOptions = {}): RegExp | 
  * nothing).
  */
 export function contentSearch(query: string, opts: FindOptions = {}): ((text: string) => Generator<[number, number]>) | null {
-  const re = contentPattern(opts.matchCase ? query : foldedRanges(query).text, opts);
+  const needle = opts.matchCase ? query : foldedRanges(query).text;
+  const re = contentPattern(needle, opts);
   if (!re) return null;
-  // A match never ends just before a mark that belongs to its last character (か of が typed as か + voicing, 1 of
-  // 1️⃣): replacing it would leave the mark on the new words.
-  const splits = (t: string, end: number) => /^\p{M}/u.test(t.slice(end, end + 2));
-  if (opts.matchCase)
-    return function* (text) {
-      for (const m of text.matchAll(re)) {
-        const end = (m.index ?? 0) + m[0].length;
-        if (!splits(text, end)) yield [m.index ?? 0, end];
-      }
-    };
+  const plain = opts.wholeWord && contentPattern(needle, { matchCase: opts.matchCase });
   return function* (text) {
-    const f = foldedRanges(text);
-    const g = new RegExp(re.source, re.flags);
-    for (let m = g.exec(f.text); m; m = g.exec(f.text)) {
+    const folded = opts.matchCase ? undefined : foldedRanges(text);
+    const source = folded?.text ?? text;
+    const separated = plain && unspaced.test(text) ? wordBreaks(text) : undefined;
+    const pattern = separated && plain ? plain : re;
+    const g = new RegExp(pattern.source, pattern.flags);
+    for (let m = g.exec(source); m; m = g.exec(source)) {
       const a = m.index;
       const b = a + m[0].length;
-      // A match that starts or ends inside what one character folds to (a Hangul syllable's letters) is not one: the
-      // search goes on from the next character (a whole one, never half an emoji), so it never hides a match after it.
-      if (!f.first[a] || !f.last[b - 1] || splits(f.text, b)) {
-        g.lastIndex = a + ((f.text.codePointAt(a) ?? 0) > 0xffff ? 2 : 1);
+      const start = folded ? folded.from[a] : a;
+      const end = folded ? folded.to[b - 1] : b;
+      // A match never takes half of a folded character or leaves a mark attached
+      // to the replacement (か of が, 1 of 1️⃣). A rejected match must not
+      // hide an overlapping match. Advance by one complete code point.
+      if (
+        (folded && (!folded.first[a] || !folded.last[b - 1])) ||
+        /^\p{M}/u.test(source.slice(b, b + 2)) ||
+        (separated && (!separated(start) || !separated(end)))
+      ) {
+        g.lastIndex = a + ((source.codePointAt(a) ?? 0) > 0xffff ? 2 : 1);
         continue;
       }
-      yield [f.from[a], f.to[b - 1]];
+      yield [start, end];
     }
   };
 }
@@ -1677,7 +1702,7 @@ const starterDetails = (state: ProjectState): SampleDetail[] => {
     out.push({
       kind: c.kind,
       value,
-      label: c.kind === 'email' ? 'Starter email address' : 'Starter phone number',
+      label: c.kind === 'email' ? 'Theme email address' : 'Theme phone number',
       key,
       starter: true
     });
@@ -2054,7 +2079,7 @@ const sampleAlone = (kind: SampleContactKind, { type, target }: LinkValue): bool
 const itemKey = (e: Pick<ContactEntry, 'owner' | 'nodeId' | 'prop' | 'itemId'>): string =>
   JSON.stringify([e.owner.kind, e.owner.id, e.nodeId, e.prop, e.itemId]);
 /** The list item a field is in, as itemKey names it. */
-const itemKeyOf = ({ owner, nodeId, source: s }: ContentField): string | undefined =>
+export const itemKeyOf = ({ owner, nodeId, source: s }: ContentField): string | undefined =>
   s?.kind === 'prop' && s.itemId && owner.kind !== 'site' && owner.kind !== 'entry'
     ? itemKey({ owner, nodeId, prop: s.prop, itemId: s.itemId })
     : undefined;
@@ -2118,20 +2143,65 @@ function spliceText(text: string, ranges: Array<{ start: number; end: number; to
   return out;
 }
 
-/** Replaces a range of a run of spans: the new words take the formatting (and link) of the span the range starts in. */
-function spliceSpans(spans: RichSpan[], start: number, end: number, replacement: string) {
-  let pos = 0;
-  let placed = false;
-  for (const sp of spans) {
-    const a = pos;
-    const b = pos + sp.text.length;
-    pos = b;
-    if (b <= start || a >= end) continue;
-    const from = Math.max(a, start) - a;
-    const to = Math.min(b, end) - a;
-    sp.text = sp.text.slice(0, from) + (placed ? '' : replacement) + sp.text.slice(to);
-    placed = true;
+/** Map boundaries between marked runs to the corresponding words in
+ * an exact replacement. An unchanged prefix or suffix can anchor the
+ * emphasis even when the number of words changed elsewhere. */
+function markedOffsets(source: string, replacement: string, cuts: number[]) {
+  const before = [...segmentWords(source)];
+  const after = [...segmentWords(replacement)];
+  const aligned =
+    before.length === after.length &&
+    before.every((part, i) => part.segment === after[i].segment || (part.isWordLike && after[i].isWordLike));
+  // If words changed places, their old positions no longer tell us
+  // which word the author meant to emphasise.
+  if (aligned) {
+    const moved = new Set(before.filter((part, i) => part.isWordLike && part.segment !== after[i].segment).map((part) => part.segment));
+    if (after.some((part, i) => part.segment !== before[i].segment && moved.has(part.segment))) return;
   }
+  const edges = new Map(before.map(({ index }, i) => [index, i]));
+  const possible = new Set(after.map(({ index }) => index));
+  const offsets = [0];
+  for (const cut of cuts) {
+    const index = edges.get(cut);
+    if (index === undefined) return;
+    const shifted = cut + replacement.length - source.length;
+    const left = possible.has(cut) && replacement.startsWith(source.slice(0, cut));
+    const right = possible.has(shifted) && replacement.endsWith(source.slice(cut));
+    if (left && right && cut !== shifted) return;
+    const at = left ? cut : right ? shifted : aligned ? after[index].index : undefined;
+    if (at === undefined || at <= offsets[offsets.length - 1] || at >= replacement.length) return;
+    offsets.push(at);
+  }
+  return offsets;
+}
+
+/** Find and replace inherits the first span's formatting. A wording-only
+ * agent edit must preserve the author's individual marks or ask for a
+ * narrower change. The link boundary has already been checked. */
+function spliceSpans(spans: RichSpan[], start: number, end: number, replacement: string, preserveMarks: boolean) {
+  let pos = 0;
+  const pieces = [];
+  for (const span of spans) {
+    const a = pos;
+    pos += span.text.length;
+    if (a >= end) break;
+    if (pos <= start || !span.text) continue;
+    pieces.push({ span, from: Math.max(start - a, 0), to: Math.min(pos, end) - a, cut: a - start });
+  }
+  const offsets =
+    preserveMarks && replacement && pieces.length > 1
+      ? markedOffsets(
+          pieces.map(({ span, from, to }) => span.text.slice(from, to)).join(''),
+          replacement,
+          pieces.slice(1).map((p) => p.cut)
+        )
+      : [0];
+  if (!offsets) return false;
+  for (const [i, { span, from, to }] of pieces.entries()) {
+    const words = i < offsets.length ? replacement.slice(offsets[i], offsets[i + 1]) : '';
+    span.text = span.text.slice(0, from) + words + span.text.slice(to);
+  }
+  return true;
 }
 
 /** A destination as the project will store it (an anchor without its #, say), or as given when it would refuse it. */
@@ -2161,7 +2231,8 @@ function replaceIn(
   state: ProjectState,
   f: ContentField,
   matches: ContentMatch[],
-  replacement: string
+  replacement: string,
+  preserveMarks: boolean
 ): { value: unknown; changes: ContentChange[]; ids: string[]; error?: string } | null {
   const parts = new Map(partsOf(state, f).map((p) => [p.path, p]));
   const byPart = new Map<string, ContentMatch[]>();
@@ -2259,7 +2330,15 @@ function replaceIn(
     const was = structuredClone(spans);
     // The links as they were, before any destination above changed: two links made the same are still two.
     const runs = linkedRuns(part.spans!);
-    for (const m of [...ms].sort((a, b) => b.start - a.start)) spliceSpans(spans, m.start, m.end, m.to ?? replacement);
+    for (const m of [...ms].sort((a, b) => b.start - a.start)) {
+      if (!spliceSpans(spans, m.start, m.end, m.to ?? replacement, preserveMarks))
+        return {
+          value: f.value,
+          changes: [],
+          ids: [],
+          error: 'This phrase crosses changes in formatting. Replace the words within one style or review the formatted text separately.'
+        };
+    }
     if (runs.some((r) => !r.some((i) => spans[i].text.trim())))
       return {
         value: f.value,
@@ -2346,6 +2425,21 @@ const plainError = (e: unknown) => (e instanceof Error ? e.message : String(e)).
  * left empty. One that holds something else is refused instead.
  */
 export function planReplace(state: ProjectState, chosen: ContentMatch[], replacement: string, entries: ContactEntry[] = []): ReplacePlan {
+  return replacementPlan(state, chosen, replacement, entries, false);
+}
+
+/** An agent proposing new words has no instruction to move their emphasis. */
+export function planAgentReplace(state: ProjectState, chosen: ContentMatch[], replacement: string): ReplacePlan {
+  return replacementPlan(state, chosen, replacement, [], true);
+}
+
+function replacementPlan(
+  state: ProjectState,
+  chosen: ContentMatch[],
+  replacement: string,
+  entries: ContactEntry[],
+  preserveMarks: boolean
+): ReplacePlan {
   const usable = chosen.filter((m) => !m.blocked);
   const skipped = chosen.length - usable.length;
   const groups = new Map<string, ContentMatch[]>();
@@ -2401,7 +2495,7 @@ export function planReplace(state: ProjectState, chosen: ContentMatch[], replace
     const f = ms[0].field;
     const s = f.source;
     if (!s && !f.entry && !f.setting) continue;
-    const next = replaceIn(state, f, ms, replacement);
+    const next = replaceIn(state, f, ms, replacement, preserveMarks);
     if (!next) continue;
     if (next.error) return { operations: [], changes: [], error: next.error, skipped };
     // An image left without words says nothing to a screen reader: it is described again, or marked decorative, by hand.
@@ -2989,6 +3083,80 @@ function labelsOf(
   if (!names.size) names.add(labelKeyFor(name));
   const named = beside.filter((w) => w.field.source?.kind === 'prop' && names.has(w.field.source.field ?? w.field.source.prop));
   return { labels: words(named.length ? named : beside), its: named.length > 0 };
+}
+
+/** The exact stored text behind a search hit, without display whitespace
+ * normalisation or clipping. Part paths survive edits within a paragraph. */
+export function contentRun(state: ProjectState, field: ContentField, path: string): string | undefined {
+  return partsOf(state, field).find((p) => p.kind === 'text' && p.path === path)?.text;
+}
+
+/** A disambiguating label is the entire field. A rich paragraph that
+ * happens to match among other lines is only part of a label. */
+export function isWholeLabel(state: ProjectState, field: ContentField, label: string) {
+  const runs = partsOf(state, field).filter((part) => part.kind === 'text' && part.text.trim());
+  return runs.length === 1 && runs[0].text.trim() === label;
+}
+
+/** Addresses can appear alone, in a sentence, or split over several
+ * styled spans. Keep surrounding words editable. A new address must
+ * describe the actual destination, including its path if shown. */
+function webLabelMismatch(before: string, after: string, target: string) {
+  const addresses = (text: string) =>
+    text
+      .split(/[\s<>"“”‘’()]+/u)
+      .map((part) => part.replace(/[.,;!?]+$/u, ''))
+      .filter((word) => /^(?:https?:\/\/|www\.)/iu.test(word) || /^(?:[\p{L}\p{N}-]+\.)+[\p{L}]{2,}(?:[:/#?]|$)/iu.test(word));
+  const was = addresses(before);
+  return addresses(after).some((address) => {
+    if (was.includes(address)) return false;
+    try {
+      const destination = new URL(target);
+      const explicit = /^https?:\/\//i.test(address);
+      const shown = new URL(explicit ? address : destination.protocol + '//' + address);
+      return (
+        shown.origin !== destination.origin ||
+        !!shown.username ||
+        !!shown.password ||
+        (shown.pathname !== '/' && shown.pathname !== destination.pathname) ||
+        (!!shown.search && shown.search !== destination.search) ||
+        (!!shown.hash && shown.hash !== destination.hash)
+      );
+    } catch {
+      return true;
+    }
+  });
+}
+
+/** Would changing these words leave their own link going somewhere
+ * else? Only compare a label we can pair with a destination.
+ * An unrelated address in the same section is not a reason to stop. */
+export function changesContactLabel(state: ProjectState, fields: ContentField[], m: ContentMatch, replacement: string): boolean {
+  const word = partsOf(state, m.field).find((p) => p.kind === 'text' && p.path === m.part);
+  if (!word || !/[@.\d]/.test(word.text + replacement)) return false;
+  const key = labelledWith(m.field);
+  for (const f of fields) {
+    if ((f.kind !== 'link' && f !== m.field) || f.nodeId !== m.field.nodeId || labelledWith(f) !== key) continue;
+    for (const part of partsOf(state, f)) {
+      if (part.kind !== 'link') continue;
+      const link = part.span !== undefined ? part.spans?.[part.span]?.link : f.value;
+      if (!isLink(link) || (link.type !== 'tel' && link.type !== 'email' && link.type !== 'url' && link.type !== 'payment')) continue;
+      const { its, labels, run } = labelsOf(state, f, part, [{ field: m.field, part: word }]);
+      if (!its || !labels.some((l) => l.key === m.field.key && l.path === m.part)) continue;
+      if (run && (m.start < run.start || m.end > run.end)) continue;
+      const after = word.text.slice(run?.start ?? 0, m.start) + replacement + word.text.slice(m.end, run?.end);
+      if (link.type === 'url' || link.type === 'payment') {
+        if (webLabelMismatch(word.text.slice(run?.start ?? 0, run?.end), after, link.target)) return true;
+        continue;
+      }
+      if (contactMismatch(after, link)) return true;
+      const opens = contactInLink(link);
+      // contactMismatch accepts an email on its own. The linked words
+      // can also read "Email desk@example.org" or span several styles.
+      if (opens?.kind === 'email' && after.includes('@') && !after.toLowerCase().includes(opens.address.toLowerCase())) return true;
+    }
+  }
+  return false;
 }
 
 /**

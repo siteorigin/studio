@@ -255,15 +255,14 @@ function heroImage(ctx: EmitCtx, root: string): HeroPicture | null {
       return true;
     },
     (def, props) => {
-      // A code placement's picture is its one image property, when its markup shows it as the head can read it (see
-      // eagerCodeImage). Outside lists in the first section, it is handed `so_eager` whenever it takes the flag.
+      // Outside lists in the first section the placement receives `so_eager` whenever it takes the flag.
       const source = def.source ?? '';
-      const prop = codeImageProp(def);
+      const shown = eagerCodeImage(def, takesEager(state, def));
+      const prop = shown?.prop ?? codeImageProp(def);
       const value = (prop ? (props[prop] ?? def.properties[prop]?.default) : null) as ImageValue | null | undefined;
       const id = value && typeof value === 'object' ? value.assetId : null;
       const chosen = typeof id === 'string' && Object.hasOwn(state.assets.assets, id) && state.assets.assets[id]?.kind === 'image';
-      const shown = prop && chosen ? eagerCodeImage(source, prop, takesEager(state, def)) : null;
-      const image = shown ? resolveImage(value!, ctx.rctx) : null;
+      const image = shown && chosen ? resolveImage(value!, ctx.rctx) : null;
       // Code that may load a picture eagerly in a way the head cannot read (or a picture of its own, which browsers load
       // eagerly) ends the walk with none, rather than asking for a later picture than the one the page loads first.
       if (!shown || !image?.src)
@@ -464,6 +463,8 @@ export function generateIsolatedInstance(state: ProjectState, file: string, node
   return `<!-- SiteOrigin Studio's isolated preview of one component. Editor-only: never part of the website. -->\n<script>\n${imports}\n${crumbs ? `${crumbs.script}\n` : ''}${editingState(ectx)}</script>\n\n<main id="main">\n${markup}\n</main>\n`;
 }
 
+const SKIP_LINK = `<a class="so-skip-link" href="#main" lang={textLang('skipLink')} data-search-ignore>{text().skipLink}</a>`;
+
 /**
  * A page of a saved version as the editor's view of it shows it (#4062): a Svelte module at `file` that places the
  * page's own module (`pageModule`, generated at the page's own path, so its imports resolve as on the site) inside a
@@ -523,10 +524,10 @@ export function generateSavedPageView(
   hctx.usesEditing ||= fctx.usesEditing;
   // On a site in more than one language, the header and footer speak the page's, as the layout has them speak the
   // language of the page shown: their search links and listings' controls in its words.
-  const speaks = languagesByRoute(state).length
-    ? `\timport { speak } from ${js(relImport(file, `${RUNTIME_DIR}/${VISITOR_TEXT_FILE}`))};\n\tspeak(() => ${js(language)});\n`
-    : '';
-  return `<!-- SiteOrigin Studio's view of a page of a saved version. Editor-only: never part of the website. -->\n<script>\n${renderImports(hctx.imports)}\n${speaks}${editingState(hctx)}</script>\n\n<div style="display: contents">\n${header ? `${header}\n` : ''}<main id="main">\n\t<SoSavedPage />\n</main>\n${footer ? `${footer}\n` : ''}</div>\n`;
+  const multilingual = languagesByRoute(state).length > 0;
+  const visitor = js(relImport(file, `${RUNTIME_DIR}/${VISITOR_TEXT_FILE}`));
+  const speaks = `\timport { ${multilingual ? 'speak, ' : ''}visitorText, visitorTextLang } from ${visitor};\n${multilingual ? `\tspeak(() => ${js(language)});\n` : ''}\tconst text = visitorText();\n\tconst textLang = visitorTextLang();\n`;
+  return `<!-- SiteOrigin Studio's view of a page of a saved version. Editor-only: never part of the website. -->\n<script>\n${renderImports(hctx.imports)}\n${speaks}${editingState(hctx)}</script>\n\n<div style="display: contents">\n${SKIP_LINK}\n${header ? `${header}\n` : ''}<main id="main">\n\t<SoSavedPage />\n</main>\n${footer ? `${footer}\n` : ''}</div>\n`;
 }
 
 /**
@@ -916,7 +917,7 @@ ${editing}</script>
 	<meta property="og:site_name" content={${siteNameJs}} />${feedTag}${noAi}${demoMeta}${publishedTags}
 </svelte:head>
 
-<a class="so-skip-link" href="#main" lang={textLang('skipLink')} data-search-ignore>{text().skipLink}</a>
+${SKIP_LINK}
 ${fallbackTags}${demoNote}${consentBanner}{#if showHeader}${selector ? `\n${LANGUAGE_SELECTOR_MARKUP}` : ''}
 ${header}
 {/if}

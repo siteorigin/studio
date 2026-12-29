@@ -116,12 +116,14 @@ node tests/e2e/ai-on-device.mjs
 node tests/e2e/ai-device-component.mjs
 node tests/e2e/ai-hosted.mjs
 npm run eval:agent -- --out .tmp/assistant-eval.json
-for profile in frontier siteorigin local-0.8b local-2b
+for profile in frontier siteorigin local-0.8b local-2b local-4b
 do
   npm run eval:agent -- --scripted-profile "$profile" --out ".tmp/assistant-$profile.json"
 done
 npm run perf:prompt -- --fixture small --iterations 1 --dump .tmp/assistant-wire --out .tmp/assistant-prompt.json
 ```
+
+For a scripted device profile, the test author confirms four specific changes to sample content across the five-page site and the two pasted pages. Each decision requires the expected editor dialog and its full change list in order. Use `--trace` to inspect the review questions and answers. A live checkpoint receives no scripted approvals. Check the trace for an unanswered review before attributing an incomplete edit to the model.
 
 ## Evaluate a checkpoint directly
 
@@ -131,7 +133,7 @@ Create a trusted local TypeScript or JavaScript module that exports `loadStudent
 npm run eval:agent -- --live --device-loader ./my-loader.ts --cases copy-edit-hero-heading --out .tmp/checkpoint.json
 ```
 
-Omit `--cases` to grade all tasks. Add `--trace .tmp/checkpoint.jsonl` to inspect prompts and actions. The live provider test in `tests/e2e/ai.mjs` is a separate paid check.
+Omit `--cases` to grade all tasks. With `--trace .tmp/checkpoint.jsonl` the first finished case replaces any previous trace and each later case adds one line. Each line includes the prompt, actions and outcome. A refusal that ends the run counts even if the model never sees the error. Calls the editor never reached have no result. The report and summary cover the entire run and are written at the end. The live provider test in `tests/e2e/ai.mjs` is a separate paid check.
 
 ## Test a listed frontier model
 

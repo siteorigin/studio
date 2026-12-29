@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef } from 'react';
 import { getState, setState, toast, selectChatDraft, setChatDraft } from '../../store';
 import { draftTarget } from '../../lib/chatTarget';
+import { heldItemMarker } from '../../lib/actions';
 import { CHAT_FOCUS_WAIT_MS, chatFocusStep, draftFirstResets } from '../../lib/page-start';
 import { draftOffset, shownDraft, shownOffset } from '../../lib/chatMentions';
 import { openDialogs } from '../../components/ui';
@@ -61,7 +62,7 @@ export function useBoxRequests(chat: {
   const command = slashCommand(composerText);
   const commandLabel = command ? `Run ${composerText.trim().split(/\s/, 1)[0]}` : '';
   const editingDraft = hasDraft && !askMode && !command && !requestsUnavailable;
-  const draftAim = editingDraft && scopeNow ? draftTarget(scope, scopeNow.value, scopeNow.chip) : null;
+  const draftAim = editingDraft && scopeNow ? draftTarget(scope, scopeNow.value, scopeNow.chip, heldItemMarker(scope.selection)) : null;
   if (draftAim && !msgs.length && snap?.designOwner) draftAim.designId = snap.designOwner;
   const changedTarget = useDraftTarget(
     conversation?.id,
