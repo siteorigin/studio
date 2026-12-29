@@ -227,9 +227,9 @@ describe('searching Help', () => {
     expect(refs('WordPress')).toEqual([
       'importing.wordpress#new-project',
       'importing.wordpress',
-      'importing.backups#plugin-files',
-      // Only in the code example it shows (`import.wordpress`), so last.
-      'importing.wordpress#existing-project'
+      // Both have it once in their text, this one only in a code example (`import.wordpress`): the article about it first.
+      'importing.wordpress#existing-project',
+      'importing.backups#plugin-files'
     ]);
   });
 
@@ -340,6 +340,22 @@ describe('searching Help', () => {
     expect(refs('导出', 'zh-CN')).toEqual([]);
     // Every pair of a run must be there, not just the first.
     expect(refs('导入网页', 'zh-CN')).toEqual([]);
+  });
+
+  it('puts sections with one score in the articles about the word first', () => {
+    const bundle = compile([
+      {
+        path: 'en/a/first.md',
+        source: doc({ id: 'a.first', title: 'Sanity', summary: 'Documents.' }, 'Words.\n\n## Replace fonts {#one}\n\nWords.')
+      },
+      {
+        path: 'en/b/fonts.md',
+        source: doc({ id: 'b.fonts', title: 'Fonts', summary: 'Choose fonts.' }, 'Words.\n\n## Remove fonts {#two}\n\nWords.')
+      }
+    ]);
+    const hits = searchHelp(bundle, { text: 'fonts', locale: 'en' });
+    expect(hits.map((h) => h.ref)).toEqual(['b.fonts', 'b.fonts#two', 'a.first#one']);
+    expect(hits[1].score).toBe(hits[2].score);
   });
 
   it('breaks ties by reading order and cuts at ten the same way every time', () => {

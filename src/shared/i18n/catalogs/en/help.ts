@@ -41,10 +41,18 @@ export default {
   // The same notes as a section's under an answer, where there is no Help to close first.
   'answer.blocked.busy': 'Another import is under way in this project. Try again once it has finished.',
   'answer.blocked.unsaved': 'The entry you’re writing has a change that couldn’t be saved. See the note beside it, then try again.',
-  'category.start': 'Start and edit your site',
+  'category.start': 'Start and find your way around',
+  'category.design': 'Design and style pages',
+  'category.components': 'Components',
+  'category.media': 'Pictures, video and files',
+  'category.content': 'Posts and collections',
+  'category.site': 'Pages, forms, shop and site settings',
+  'category.seo': 'Search engines and site health',
   'category.ai': 'AI and working offline',
-  'category.content': 'Content, forms and shop',
-  'category.deliver': 'History, sharing and publishing',
+  'category.deliver': 'Publishing',
+  'category.together': 'History, sharing and teamwork',
+  'category.importing': 'Bring in an existing site',
+  'category.code': 'Code and developer tools',
   'category.more': 'More guides',
   'toc.label': 'In this guide'
 } as const satisfies Catalog;

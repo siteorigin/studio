@@ -9,7 +9,7 @@ aliases:
   - import a page with images
 ---
 
-Use a separate folder for each page. A folder gives the assistant the copy and pictures for your request. It does not create a page until you ask the assistant to do that work.
+A folder can hold the copy and pictures for one page or for several. Start with one page if you can, because it is easier to check. The folder gives the assistant the copy and pictures for your request. It does not create a page until you ask the assistant to do that work.
 
 ## Prepare the Markdown and pictures {#prepare}
 
@@ -17,13 +17,17 @@ Use a separate folder for each page. A folder gives the assistant the copy and p
 2. Give each picture a descriptive name. Put up to 64 supported pictures beside the Markdown or one level down in a folder named `images`, `photos`, `pictures` or `media`.
 3. Mention the filenames near the text they go with. Include short descriptions if the picture's subject matters. Studio gives the assistant picture names and references to Assets. It does not send the picture files themselves.
 
-Studio skips hidden files and symbolic links. It does not follow links in the Markdown to find more files. Leave private files and pictures for other pages outside the folder.
+Studio skips hidden files and symbolic links. It does not follow links in the Markdown to find more files. Studio refuses a folder with more than 1,000 items.
+
+For several pages, use one Markdown file for each and put them all at the top of the folder. Give each file a different name. If there are more than fit as separate attachments, Studio joins them into **Site pages.md**, with each file's name as a heading. The copy and the picture list have to fit in 128 KB together.
+
+Leave private files and pictures for other pages outside the folder.
 
 ## Attach the folder to a message {#attach}
 
 1. Open **AI** in the editor and use **Edit** mode.
-2. Choose **Attach files**, then **Page folder…**. Choose the folder that holds the Markdown.
-3. Review the pictures and attachments. Pictures go into **Assets**. Up to four can appear as separate attachments. For a larger set, **Page pictures.json** lists the files and their references. This list takes one text attachment.
+2. Choose **Attach files**, then **Page folder…**. Choose the folder that holds the Markdown. You can also drag one folder onto the message box, on its own.
+3. Review the pictures and attachments. Pictures go into **Assets**. Up to four can appear as separate attachments. Whenever the folder has pictures, **Page pictures.json** goes with the message too. It lists the files and their references, and takes one of the four text attachments.
 4. Say which page to make or update, where it should go, and whether to leave it as a draft. Mention any wording or order to keep. Send the message when the attachments are right.
 5. Check the page, including the links, picture choices and narrow screen layout.
 

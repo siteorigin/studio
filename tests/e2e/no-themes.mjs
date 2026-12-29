@@ -152,6 +152,8 @@ async function followHelp(where, opener, section, action, place, at) {
   await help.getByRole('link', { name: section, exact: true }).click();
   const heading = help.getByRole('heading', { name: section, exact: true });
   await eventually(async () => assert.ok(await heading.evaluate((h) => h === document.activeElement), `${where}: Help is at ${section}`));
+  // Away from where the link was: a control of `place` opening under the pointer would show its tooltip, which takes an Escape.
+  await win.mouse.move(2, 2);
   await help
     .locator('section', { has: win.getByRole('heading', { name: section, exact: true }) })
     .getByRole('button', { name: action, exact: true })
@@ -258,14 +260,14 @@ async function searchHelp(where, opener) {
   await eventually(async () => assert.ok(await hasFocus(field), `${where}: the search is ready for typing`));
   await win.keyboard.type('WordPress');
   const results = help.locator('.help-results');
-  const existing = results.getByRole('link', { name: 'Import into this project', exact: true });
+  const existing = results.getByRole('link', { name: 'Import a WordPress site into this project', exact: true });
   await existing.waitFor();
   await win.screenshot({ path: join(SHOTS, `help-results-${where.replaceAll(' ', '-')}.png`) });
   assert.match(await help.getByRole('status').innerText(), /^\d+ sections? match/, `${where}: the results are counted`);
   for (let i = 0; i < 10 && !(await hasFocus(existing)); i++) await win.keyboard.press('ArrowDown');
   assert.ok(await hasFocus(existing), `${where}: the keyboard reaches the result`);
   await win.keyboard.press('Enter');
-  await landedAt(help, where, 'Import into this project');
+  await landedAt(help, where, 'Import a WordPress site into this project');
   await help.getByRole('button', { name: 'Back', exact: true }).click();
   await eventually(async () => assert.ok(await hasFocus(existing), `${where}: Back is at the result`));
   assert.equal(await field.inputValue(), 'WordPress', `${where}: Back keeps the query`);
@@ -330,7 +332,7 @@ step('Studio Help › Show the WordPress import guide opens Welcome’s guide at
 await followHelp(
   'Welcome',
   win.locator('.welcome-foot').getByRole('button', { name: 'App settings' }),
-  'Start a new project from WordPress',
+  'Import an old WordPress site into a new project',
   'Show the WordPress import guide',
   'More ways to import',
   'wordpress'
@@ -368,13 +370,13 @@ const before = await desktopCursor(app);
 for (const [question, heading, ref, reply] of [
   [
     'Hey, how do I import my old site from WordPress?',
-    'Start a new project from WordPress',
+    'Import an old WordPress site into a new project',
     'importing.wordpress#new-project',
     'Choose WordPress site… under Import, then pick the file.'
   ],
   [
     'And into a project I already have?',
-    'Import into this project',
+    'Import a WordPress site into this project',
     'importing.wordpress#existing-project',
     'Open the project, then choose Import… from the command menu.'
   ]
@@ -428,21 +430,29 @@ step('each Welcome answer cites the section it was given from: it opens Help the
 const posted = (mock) => () => mock.requests.filter((r) => r.method === 'POST').length;
 const cited = finder.getByRole('list', { name: 'From Studio Help' });
 await eventually(async () => assert.equal(await cited.count(), 2, 'both answers cite Help'));
-assert.deepEqual(await cited.nth(0).locator('.location-path').allInnerTexts(), ['Start a new project from WordPress']);
-assert.deepEqual(await cited.nth(1).locator('.location-path').allInnerTexts(), ['Import into this project']);
+assert.deepEqual(await cited.nth(0).locator('.location-path').allInnerTexts(), ['Import an old WordPress site into a new project']);
+assert.deepEqual(await cited.nth(1).locator('.location-path').allInnerTexts(), ['Import a WordPress site into this project']);
 // Welcome offers its own guide, never a project's Import, and nothing names a destination.
 assert.equal(await finder.getByRole('button', { name: 'Open WordPress import' }).count(), 0, 'no Import on Welcome');
 assert.doesNotMatch(await finder.innerText(), /importing\.wordpress|import\.wordpress|help:/, 'no reference is shown');
 await followSource(
   'Welcome answer',
   cited.nth(0),
-  'Start a new project from WordPress',
+  'Import an old WordPress site into a new project',
   'Show the WordPress import guide',
   'More ways to import',
   'wordpress',
   posted(server)
 );
-await followSource('Welcome answer about a project', cited.nth(1), 'Import into this project', null, null, null, posted(server));
+await followSource(
+  'Welcome answer about a project',
+  cited.nth(1),
+  'Import a WordPress site into this project',
+  null,
+  null,
+  null,
+  posted(server)
+);
 await finder.getByRole('button', { name: 'Clear conversation' }).click();
 await eventually(async () => assert.deepEqual((await win.evaluate(() => window.builder.ai.startupChatState())).messages, [], 'cleared'));
 await win.evaluate((ai) => window.builder.app.setSettings({ ai: { provider: ai.provider, models: ai.models, local: ai.local } }), aiBefore);
@@ -595,14 +605,14 @@ await composer.press('Enter');
 await chatLog.getByText(projectReply).waitFor({ timeout: 60000 });
 const projectCited = chatLog.getByRole('list', { name: 'From Studio Help' });
 await projectCited.waitFor();
-assert.deepEqual(await projectCited.locator('.location-path').allInnerTexts(), ['Import into this project']);
+assert.deepEqual(await projectCited.locator('.location-path').allInnerTexts(), ['Import a WordPress site into this project']);
 assert.equal(await win.getByRole('dialog').count(), 0, 'the answer opened no dialog');
 assert.equal((await win.evaluate(() => window.builder.project.snapshot())).state.revision, revisionBefore, 'the answer changed nothing');
 await win.locator('.chat').screenshot({ path: join(SHOTS, 'no-themes-project-help-answer.png') });
 await followSource(
   'project answer',
   projectCited,
-  'Import into this project',
+  'Import a WordPress site into this project',
   'Open WordPress import',
   'Import',
   'wordpress',
@@ -634,7 +644,7 @@ assert.equal(posted(projectServer)(), askedBefore, 'reopening asked the model no
 await followSource(
   'reopened project answer',
   chatLog.getByRole('list', { name: 'From Studio Help' }),
-  'Import into this project',
+  'Import a WordPress site into this project',
   'Open WordPress import',
   'Import',
   'wordpress',
@@ -657,7 +667,7 @@ await readHelp('a project', win.locator('.rail:not(.rail-right) [data-rail][aria
 
 step('Studio Help › Open WordPress import opens Import at WordPress in a project, focused, and chooses no file');
 const rail = win.locator('.rail:not(.rail-right) [data-rail][aria-pressed="true"]');
-await followHelp('Import', rail, 'Import into this project', 'Open WordPress import', 'Import', 'wordpress');
+await followHelp('Import', rail, 'Import a WordPress site into this project', 'Open WordPress import', 'Import', 'wordpress');
 
 step('Studio Help › Open Saved versions opens History on Saved versions, focused, and saves or restores nothing');
 await followHelp('History', rail, 'Saved versions', 'Open Saved versions', 'History', 'versions');
@@ -683,7 +693,7 @@ await checkHelp('a project open read-only');
 step('Studio Help says why a project open read-only can’t be imported into, and still opens its saved versions');
 await helpSays(
   'a project open read-only',
-  'Import into this project',
+  'Import a WordPress site into this project',
   'Open WordPress import',
   'This project is open read-only, so nothing can be imported into it.'
 );

@@ -5,7 +5,7 @@
 #   split        held-out: measures a ranking, and is never used to adjust one. The headline numbers are these alone
 #                tuning: free to look at while adjusting a ranking
 #                exact: a control name or file type typed exactly, kept out of the headline since it is easy to find
-#   topic        wordpress and history are answered by shipped articles, other by the sample ones
+#   topic        wordpress, history, or other for anything else Help answers. The sample articles only answer other
 #   ask          what a person would type
 #   and one of:
 #   anyOf        sections that each answer it alone
@@ -31,7 +31,7 @@
   split: held-out
   topic: wordpress
   ask: I want to move my old blog over to Studio
-  anyOf: [importing.wordpress#new-project, importing.wordpress#existing-project]
+  anyOf: [importing.wordpress#new-project, importing.wordpress#existing-project, importing.other-sites#routes]
 
 - id: import-old-site
   split: held-out
@@ -44,7 +44,7 @@
   split: held-out
   topic: wordpress
   ask: bring across my old blog
-  anyOf: [importing.wordpress#new-project, importing.wordpress#existing-project]
+  anyOf: [importing.wordpress#new-project, importing.wordpress#existing-project, importing.other-sites#routes]
 
 - id: begin-from-wordpress
   split: held-out
@@ -88,43 +88,45 @@
   split: held-out
   topic: wordpress
   ask: pictures missing after WordPress import
-  anyOf: [importing.wordpress#pictures]
+  anyOf: [importing.wordpress#pictures, importing.review#pictures, importing.wordpress-checks#cleanup]
 
 - id: photos-old-site
   split: held-out
   topic: wordpress
   ask: will the photos from my old site come over too
-  anyOf: [importing.wordpress#pictures]
+  anyOf: [importing.wordpress#pictures, importing.review#pictures]
 
 - id: ongoing-sync
   split: held-out
   topic: wordpress
   ask: keep writing in WordPress and have new posts show up in Studio
-  anyOf: [importing.wordpress#connected-source]
+  anyOf: [importing.wordpress#connected-source, content.sources#connect]
 
 - id: sync-automatically
   split: held-out
   topic: wordpress
   ask: sync WordPress posts
-  anyOf: [importing.wordpress#connected-source]
+  anyOf: [importing.wordpress#connected-source, content.sources#connect, content.sources#sync]
 
 - id: file-and-pictures
   split: held-out
   topic: wordpress
   ask: which WordPress file do I need and how do I include the images
-  allOf: [importing.wordpress#file-types, importing.wordpress#pictures]
+  allOf:
+    - importing.wordpress#file-types
+    - [importing.wordpress#pictures, importing.review#pictures]
 
 - id: wordpress-plugins
   split: held-out
   topic: wordpress
   ask: do my WordPress plugins still work afterwards
-  anyOf: [importing.wordpress#pictures]
+  anyOf: [importing.wordpress#pictures, importing.wordpress-content#not-imported, importing.wordpress-content#shortcodes]
 
 - id: once-or-synced
   split: held-out
   topic: wordpress
   ask: should I import WordPress once or keep it connected
-  anyOf: [importing.wordpress, importing.wordpress#connected-source]
+  anyOf: [importing.wordpress, importing.wordpress#connected-source, content.sources]
 
 - id: wordpress-label
   split: exact
@@ -155,13 +157,18 @@
   split: tuning
   topic: wordpress
   ask: where in WordPress do I download my posts
-  anyOf: [importing.wordpress#file-types]
+  anyOf: [importing.wordpress#file-types, importing.wordpress#limits]
 
 - id: check-first
   split: tuning
   topic: wordpress
   ask: look over what comes in before it is added
-  anyOf: [importing.wordpress#new-project, importing.wordpress#existing-project]
+  anyOf:
+    - importing.wordpress#new-project
+    - importing.wordpress#existing-project
+    - importing.review
+    - importing.review#summary
+    - importing.other-sites#files
 
 - id: sql-gz-file
   split: exact
@@ -183,21 +190,21 @@
   split: exact
   topic: history
   ask: Saved versions
-  anyOf: [history.versions#saved-versions]
+  anyOf: [history.versions#saved-versions, history.versions#manage]
   mustPass: 1
 
 - id: version-history-label
   split: exact
   topic: history
   ask: Version history…
-  anyOf: [history.versions#saved-versions]
+  anyOf: [history.versions#saved-versions, history.versions#manage]
   mustPass: 1
 
 - id: branch-label
   split: exact
   topic: history
   ask: Branch
-  anyOf: [history.versions#branch]
+  anyOf: [history.versions#branch, ai.branches-and-variations, ai.branches-and-variations#branch-point]
   mustPass: 1
 
 - id: new-or-branch
@@ -205,7 +212,13 @@
   topic: history
   ask: difference between New and Branch
   # The article's opening sets the two side by side, so it covers both parts on its own.
-  allOf: [[history.versions#new-chat, history.versions], [history.versions#branch, history.versions]]
+  allOf:
+    - [history.versions#new-chat, history.versions, ai.commands#slash, ai.commands#command-menu, ai.chat#context-meter]
+    - - history.versions#branch
+      - history.versions
+      - ai.branches-and-variations
+      - ai.branches-and-variations#branch-point
+      - start.glossary#together-words
   mustPass: 3
 
 - id: new-same-design
@@ -218,25 +231,39 @@
   split: held-out
   topic: history
   ask: can Branch give me a second version to play with
-  anyOf: [history.versions#branch, history.versions]
+  anyOf:
+    - history.versions#branch
+    - history.versions
+    - ai.branches-and-variations
+    - ai.branches-and-variations#branch-point
+    - start.glossary#together-words
 
 - id: go-back-last-week
   split: held-out
   topic: history
   ask: go back to how my project was last week
-  anyOf: [history.versions#saved-versions]
+  anyOf: [history.versions#saved-versions, history.versions#one-item, history.undo-and-steps#changes-list, history.backups#restore]
 
 - id: experiment-safely
   split: held-out
   topic: history
   ask: experiment with a different look and leave the original alone
-  anyOf: [history.versions#branch, history.versions]
+  anyOf:
+    - history.versions#branch
+    - history.versions
+    - history.versions#variations
+    - ai.branches-and-variations
+    - ai.branches-and-variations#branch-point
+    - ai.branches-and-variations#try-variations
+    - ai.branches-and-variations#directions
+    - start.projects#duplicate
+    - styles.themes#redesign
 
 - id: clear-conversation
   split: held-out
   topic: history
   ask: start the AI conversation over but keep my pages
-  anyOf: [history.versions#new-chat]
+  anyOf: [history.versions#new-chat, ai.commands#slash, ai.commands#command-menu, ai.chat#context-meter, ai.chat#conversations]
 
 - id: before-big-change
   split: held-out
@@ -248,13 +275,13 @@
   split: tuning
   topic: history
   ask: resotre an earlier version
-  anyOf: [history.versions#saved-versions]
+  anyOf: [history.versions#saved-versions, history.versions#one-item]
 
 - id: slash-new
   split: tuning
   topic: history
   ask: what does /new do
-  anyOf: [history.versions#new-chat]
+  anyOf: [history.versions#new-chat, ai.commands#slash]
 
 - id: restore-and-chat
   split: tuning
@@ -266,7 +293,11 @@
   split: tuning
   topic: history
   ask: try two ideas from the same point in the chat
-  anyOf: [history.versions#branch]
+  anyOf:
+    - history.versions#branch
+    - history.versions#variations
+    - ai.branches-and-variations#branch-point
+    - ai.branches-and-variations#try-variations
 
 - id: save-version-label
   split: exact
@@ -275,158 +306,223 @@
   anyOf: [history.versions#saved-versions]
   mustPass: 1
 
-# Everything else, answered by the sample articles beside this file
+# Everything else, answered by shipped articles and by the sample ones beside this file
 
 - id: schedule-post
   split: held-out
   topic: other
   ask: pick the day a post comes out
-  anyOf: [sample.posts#schedule]
+  anyOf: [sample.posts#schedule, content.publish-entries#schedule, editing.collections#entry, editing.publishing#notice]
 
 - id: own-domain
   split: held-out
   topic: other
   ask: use a domain name I already bought
-  anyOf: [sample.publishing#domain]
+  anyOf: [sample.publishing#domain, publishing.domains#add]
 
 - id: spreadsheet-rows
   split: held-out
   topic: other
   ask: load a list of products I saved as CSV from Excel
-  anyOf: [sample.spreadsheets#csv]
+  anyOf: [sample.spreadsheets#csv, importing.spreadsheets#import, design.elements#table-import]
 
 - id: alt-text
   split: held-out
   topic: other
   ask: alt text for blind visitors
-  anyOf: [sample.media#alt-text]
+  anyOf:
+    - sample.media#alt-text
+    - media.alt-text#one
+    - media.alt-text#review
+    - media.alt-text#write-with-ai
+    - media.alt-text#many
+    - media.alt-text#automatic
+    - editing.first-edits#alt
+    - health.accessibility#pictures
+    - ai.privacy-and-cost#alt-text
 
 - id: new-laptop
   split: held-out
   topic: other
   ask: I got a new laptop, how do I take my project with me
-  anyOf: [sample.exporting#move-project]
+  anyOf: [sample.exporting#move-project, editing.publishing#handoff, history.backups#restore, start.projects#cloud]
 
 - id: old-links
   split: held-out
   topic: other
   ask: links to my old pages are broken
-  anyOf: [sample.search-engines#redirects]
+  anyOf: [sample.search-engines#redirects, editing.links#redirects, site.redirects#import, health.checks-links#links]
 
 - id: mobile-layout
   split: held-out
   topic: other
   ask: change the layout only on mobile
-  anyOf: [sample.design#phones]
+  anyOf: [sample.design#phones, design.layout#phone, design.style#sizes]
 
 - id: undo-ai
   split: held-out
   topic: other
   ask: undo what the AI just did
-  anyOf: [sample.assistant#undo-reply]
+  anyOf:
+    - sample.assistant#undo-reply
+    - history.versions#undo
+    - history.undo-and-steps#ai-turn
+    - history.undo-and-steps#undo-redo
+    - history.undo-and-steps#changes-list
+    - ai.edit-with-ai#result
+    - ai.edit-with-ai#keep
+    - ai.troubleshooting#wrong-result
 
 - id: client-feedback
   split: held-out
   topic: other
   ask: get feedback from my client on the page
-  anyOf: [sample.sharing#comments]
+  anyOf: [sample.sharing#comments, together.client-review#send, editing.sharing#sheet, editing.sharing#live]
 
 - id: publish-and-domain
   split: held-out
   topic: other
   ask: publish my site and connect my domain
-  allOf: [sample.publishing#first-publish, sample.publishing#domain]
+  allOf:
+    - [sample.publishing#first-publish, editing.publishing#first-publish, start.first-site#go-live]
+    - [sample.publishing#domain, publishing.domains#add]
 
 - id: submenu
   split: tuning
   topic: other
   ask: make a dropdown in the menu
-  anyOf: [sample.pages#navigation]
+  anyOf: [sample.pages#navigation, site.header-and-footer#dropdown]
 
 - id: contact-email
   split: tuning
   topic: other
   ask: change which email the contact form sends to
-  anyOf: [sample.forms#recipient]
+  anyOf:
+    - sample.forms#recipient
+    - editing.contact-form
+    - editing.contact-form#sending
+    - site.forms-reference#services
+    - site.forms-reference#built-in
 
 - id: old-look
   split: tuning
   topic: other
   ask: make it look like my previous website
-  anyOf: [sample.design#old-look]
+  anyOf: [sample.design#old-look, importing.website-folder#styles, ai.site-design#web-page]
 
 - id: junk-messages
   split: tuning
   topic: other
   ask: stop junk messages from my form
-  anyOf: [sample.forms#spam]
+  anyOf: [sample.forms#spam, site.forms-reference#spam]
 
 - id: slow-pictures
   split: tuning
   topic: other
   ask: my pictures are slowing the site down
-  anyOf: [sample.media#size]
+  anyOf: [sample.media#size, editing.pictures#size, media.edit-images#convert, health.performance#reduce]
 
 - id: closed-suddenly
   split: tuning
   topic: other
   ask: the app closed by itself, did I lose my work
-  anyOf: [sample.backups#crash]
+  anyOf: [sample.backups#crash, history.recovery, history.recovery#crash, history.recovery#saved, start.troubleshooting#crash]
 
 - id: github-repo
   split: tuning
   topic: other
   ask: store my site in a GitHub repo
-  anyOf: [sample.backups#git]
+  anyOf: [sample.backups#git, publishing.git#connect, code.project-files#git]
 
 - id: colleague
   split: tuning
   topic: other
   ask: can my colleague work on this at the same time
-  anyOf: [sample.sharing#co-edit]
+  anyOf: [sample.sharing#co-edit, editing.sharing, editing.sharing#live, together.live-sessions, together.live-sessions#start]
 
 - id: take-down
   split: tuning
   topic: other
   ask: take my website down for a while
-  anyOf: [sample.publishing#unpublish]
+  anyOf: [sample.publishing#unpublish, site.visibility-and-passwords#who, site.visibility-and-passwords#holding]
 
 - id: google-result
   split: tuning
   topic: other
   ask: what Google shows for my page
-  anyOf: [sample.search-engines#title-description]
+  anyOf:
+    - sample.search-engines#title-description
+    - seo.pages-and-entries#titles
+    - seo.pages-and-entries#defaults
+    - seo.overview#search-preview
+    - editing.pages#search
 
 - id: company-typeface
   split: tuning
   topic: other
   ask: use my company typeface
-  anyOf: [sample.design#fonts]
+  anyOf: [sample.design#fonts, styles.font-files#add, styles.fonts#change]
 
 - id: landing-page
   split: tuning
   topic: other
   ask: which page do people see first
-  anyOf: [sample.pages#home]
+  anyOf: [sample.pages#home, site.pages-panel#home]
 
 - id: same-banner
   split: tuning
   topic: other
   ask: use the same banner on several pages
-  anyOf: [sample.components#save]
+  anyOf:
+    - sample.components#save
+    - components.create#from-page
+    - components.overview#insert
+    - components.overview#copy
+    - design.move-and-copy#copy
+    - editing.first-edits#component
 
 - id: screenshot
   split: tuning
   topic: other
   ask: give the AI a screenshot to copy
-  anyOf: [sample.assistant#attach-picture]
+  anyOf: [sample.assistant#attach-picture, ai.context-and-attachments#screenshots, ai.context-and-attachments#images]
 
 - id: go-live-name
   split: exact
   topic: other
   ask: go live
-  anyOf: [sample.publishing]
+  anyOf: [sample.publishing, editing.publishing, editing.publishing#first-publish, start.first-site#go-live]
   mustPass: 1
+
+- id: woocommerce-checkout
+  split: held-out
+  topic: other
+  ask: take card payments with WooCommerce
+  anyOf: [importing.wordpress-content#woocommerce]
+
+- id: wix-site
+  split: held-out
+  topic: other
+  ask: import my Wix site
+  anyOf: [importing.other-sites#framer, importing.other-sites#routes]
+
+- id: appointments
+  split: tuning
+  topic: other
+  ask: let customers book appointments
+  anyOf:
+    - site.booking#embed-calendar
+    - site.booking#other
+    - media.maps-and-embeds#booking
+    - media.maps-and-embeds#embed
+    - editing.contact-form#booking
+    - editing.links#embed
+
+- id: visitors-yesterday
+  split: tuning
+  topic: other
+  ask: how many visitors did I get yesterday
+  anyOf: [site.analytics-and-integrations#check]
 
 # Nothing in Help answers these
 
@@ -448,29 +544,17 @@
   ask: '???'
   empty: there are no words
 
-- id: woocommerce-checkout
-  split: held-out
-  topic: no answer
-  ask: take card payments with WooCommerce
-  unsupported: Studio has no shop or payments
-
 - id: member-accounts
   split: held-out
   topic: no answer
   ask: let visitors sign in to a members area
-  unsupported: no article covers accounts for visitors
+  unsupported: pages can share one password, but visitors have no accounts of their own
 
 - id: android-app
   split: held-out
   topic: no answer
   ask: is there an Android app
   unsupported: Studio is a desktop app
-
-- id: wix-site
-  split: held-out
-  topic: no answer
-  ask: import my Wix site
-  unsupported: the articles only cover moving from WordPress
 
 - id: merge-projects
   split: held-out
@@ -482,7 +566,31 @@
   split: held-out
   topic: no answer
   ask: send a newsletter to my subscribers
-  unsupported: Studio sends no email
+  unsupported: Studio sends no email, and the articles only cover collecting sign-ups
+
+- id: text-customers
+  split: held-out
+  topic: no answer
+  ask: send a text message to all my customers
+  unsupported: Studio sends no messages
+
+- id: auction
+  split: held-out
+  topic: no answer
+  ask: run an auction where people bid against each other
+  unsupported: Studio has no auctions
+
+- id: payroll
+  split: held-out
+  topic: no answer
+  ask: work out payroll for my staff
+  unsupported: nothing to do with Studio
+
+- id: dog-ears
+  split: held-out
+  topic: no answer
+  ask: why does my dog keep scratching his ears
+  unsupported: nothing to do with Studio
 
 - id: weather
   split: tuning
@@ -508,23 +616,11 @@
   ask: cancel my subscription and get a refund
   unsupported: Studio has no subscription
 
-- id: appointments
-  split: tuning
-  topic: no answer
-  ask: let customers book appointments
-  unsupported: Studio has no booking
-
 - id: background-music
   split: tuning
   topic: no answer
   ask: play background music on my site
-  unsupported: no article covers sound
-
-- id: visitors-yesterday
-  split: tuning
-  topic: no answer
-  ask: how many visitors did I get yesterday
-  unsupported: no article covers visitor numbers
+  unsupported: the articles only cover players a visitor starts
 
 - id: forum
   split: tuning

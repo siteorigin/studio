@@ -199,7 +199,11 @@ describe('the shipped Help source', () => {
   it('finds the controls for specific Foundation blocks, links and picture questions', () => {
     const help = compileHelp(corpus);
     for (const [ref, queries, details] of [
-      ['editing.first-edits#faq', ['FAQ component', 'FAQ accordion questions answers open'], ['Items', 'Heading', 'Content', 'closed']],
+      [
+        'editing.first-edits#faq',
+        ['FAQ component', 'FAQ accordion questions answers open'],
+        ['Items', 'Question or title', 'Answer or description', 'Open on arrival', 'closed']
+      ],
       ['editing.contact-form#choices', ['dropdown select choices field options'], ['Dropdown', 'Choices', 'Field name']],
       [
         'editing.contact-form#signup',
@@ -302,11 +306,8 @@ describe('the shipped Help source', () => {
     for (const query of ['add a collection', 'create a collection add entries', 'new collection content left rail'])
       expect(first(query), query).toMatch(/^editing\.collections(?:#create)?$/);
     expect(first('add collection entry publish')).toBe('editing.collections#entry');
-    for (const query of [
-      'archive index posts per page',
-      'collection archive page layout index',
-      'collection index visitor browsing search settings'
-    ])
+    expect(first('archive index posts per page')).toBe('editing.collections#per-page');
+    for (const query of ['collection archive page layout index', 'collection index visitor browsing search settings'])
       expect(first(query), query).toMatch(/^editing\.collections#(?:index|browsing)$/);
     const page = section('editing.pages#new').text;
     for (const label of ['Add page', 'Inside', 'Starts with', 'Add to header menu', 'Add to footer links']) expect(page).toContain(label);

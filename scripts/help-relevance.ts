@@ -28,6 +28,8 @@ import {
 export interface HelpRelevanceOptions {
   baselineFile?: string;
   rankings?: typeof RANKINGS;
+  /** Reads the questions and articles; a test that runs this many times hands in the ones it already has. */
+  load?: typeof loadRelevanceSet;
   log?: (line: string) => void;
 }
 
@@ -56,7 +58,7 @@ export async function runHelpRelevance(argv: string[], options: HelpRelevanceOpt
     return 2;
   }
 
-  const all = loadRelevanceSet();
+  const all = (options.load ?? loadRelevanceSet)();
   // Only the tuning questions are asked, not just shown, so nothing a ranking logs or caches comes from the others.
   const set = values.tuning ? { ...all, questions: all.questions.filter((q) => q.split === 'tuning') } : all;
   const results = await measure(set, await rankings[name](set));

@@ -6,8 +6,9 @@
  * A section is found by the words of a query, each counted once, by the best place it appears in the section (see
  * `HELP_FIELD_WEIGHTS`) and by how few sections carry it. A query of several words finds only sections with at least
  * two thirds of them, a query that is a section's whole heading, title, alias or control label puts that section first,
- * and nothing else is added to fill the list. A plain English word of five letters or more that no section has finds
- * the words one letter away from it, at half weight.
+ * and nothing else is added to fill the list. Sections with one score are listed with those of articles about the words
+ * first. A plain English word of five letters or more that no section has finds the words one letter away from it, at
+ * half weight.
  */
 import type { EditorLocale } from '../i18n/locales';
 import { readHelpSection } from './reader';
@@ -168,8 +169,13 @@ export function rankHelpKeywords(bundle: HelpBundle, query: Pick<HelpSearchQuery
     if (whole.has(doc) || (!lone && (matched.get(doc) ?? 0) >= needed)) keep(found);
     if (whole.has(doc) || named.has(doc)) keep(exact);
   }
+  // A common word has dozens of sections with one score: first those of an article that is itself about it, as its opening
+  // section's score says, then the order they are read in.
+  const about = (ref: string) => found.get(ref.split('#')[0]) ?? 0;
   const ranked = (sections: Map<string, number>): HelpRankedSection[] =>
-    [...sections].map(([ref, score]) => ({ ref, score })).sort((a, b) => b.score - a.score || order.get(a.ref)! - order.get(b.ref)!);
+    [...sections]
+      .map(([ref, score]) => ({ ref, score }))
+      .sort((a, b) => b.score - a.score || about(b.ref) - about(a.ref) || order.get(a.ref)! - order.get(b.ref)!);
   return { found: ranked(found), exact: ranked(exact) };
 }
 
