@@ -419,6 +419,12 @@ describe('where a Project health finding leads', () => {
       nodeId: node.id,
       setting: 'fieldChoices'
     });
+    expect(destinationForDiagnostic(s, finding('FORM_CHECKBOX_LABEL'))).toEqual({
+      kind: 'form',
+      owner,
+      nodeId: node.id,
+      setting: 'fieldLabel'
+    });
     expect(destinationForDiagnostic(s, finding('FORM_NAME_DUPLICATE'))).toEqual({
       kind: 'form',
       owner,
@@ -506,6 +512,13 @@ describe('where a Project health finding leads', () => {
       label: 'Fields',
       itemId: 'f_pick',
       field: 'options'
+    });
+    node.props.fields = [fields[0], { id: 'f_agree', label: '', name: 'agree', type: 'checkbox' }];
+    expect(formDestinationField(s, { ...dest, setting: 'fieldLabel' })).toEqual({
+      prop: 'fields',
+      label: 'Fields',
+      itemId: 'f_agree',
+      field: 'label'
     });
     node.props.fields = [fields[0]];
     expect(formDestinationField(s, { ...dest, setting: 'fieldKeys' })).toEqual({ prop: 'fields', label: 'Fields' });

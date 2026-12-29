@@ -6,7 +6,7 @@
  *
  * Those snippets are theme code, copied into exported websites with the form: like the themes, they are MIT-0.
  */
-import type { ComponentDefinition, SiteDoc } from '@shared/types';
+import type { ComponentDefinition, PropSchema, SiteDoc } from '@shared/types';
 import { isCalendarDate } from '@shared/dates';
 import { runsOnNode } from '@shared/deploy-target';
 import { publicUrl } from '@shared/public-url';
@@ -47,7 +47,7 @@ export const formNoun = (def: Pick<ComponentDefinition, 'componentId' | 'provena
 
 /** Hidden "honeypot" field names each service recognises as spam traps. */
 export const FORM_PROVIDERS: Array<[string, string]> = [
-  ['endpoint', 'Form endpoint (Formspree, Basin, Getform…)'],
+  ['endpoint', 'Form endpoint (Formspree, Basin…)'],
   ['web3forms', 'Web3Forms'],
   ['netlify', 'Netlify Forms'],
   ['builtin', 'Built-in (the site’s own server)']
@@ -78,6 +78,9 @@ export const FIELD_NAME_SOURCE = `	function fieldName(field, i) {
 export const AMBIGUOUS_SOURCE = `	const ambiguous = $derived(new Set(names.map((name) => name.replace(/\\[\\]$/, ''))).size < names.length);`;
 /** The form refuses to send while a single-choice question, a group of checkboxes or a dropdown offers nothing to choose. */
 export const UNCHOOSABLE_SOURCE = `	const unchoosable = $derived((fields ?? []).some((field) => ['choice', 'select', 'checkboxes'].includes(field?.type) && !choicesOf(field).length));`;
+
+/** The form refuses to send while a checkbox has no words for the visitor to agree to. */
+export const UNSTATED_SOURCE = `	const unstated = $derived((fields ?? []).some((field) => field?.type === 'checkbox' && !has(field.label)));`;
 
 /**
  * How the form reads its service settings, and when they connect it. Every version of the theme's form so far has
@@ -169,14 +172,24 @@ export function projectEndpointPath(value: unknown): string | undefined {
     : undefined;
 }
 
+/** Whether an endpoint's file appears to answer a POST. */
+const answersPost = (e: Pick<EndpointFile, 'methods'>): boolean => e.methods.includes('POST') || e.methods.includes('fallback');
+
+/**
+ * What the inspector says when it has no endpoint to offer (formEndpointRoutes): that none answers a POST, or that those
+ * which do are at an address no form can send to.
+ */
+export const noFormEndpoints = (endpoints: readonly Pick<EndpointFile, 'methods'>[]): string =>
+  endpoints.some(answersPost)
+    ? 'A form can’t send to any of your site’s endpoints that answer a POST: its address has to start with /api/ and have no parameter, such as [id]. Add one in Site settings, under API endpoints.'
+    : 'None of your site’s endpoints answers a POST yet. Add one in Site settings, under API endpoints.';
+
 /**
  * The site's own API endpoints a form can be sent to, as the inspector offers them: each route a form's endpoint can
  * name (projectEndpointPath, so not one with a parameter), whose file appears to answer a POST, once each, in order.
  */
 export function formEndpointRoutes(endpoints: readonly Pick<EndpointFile, 'route' | 'methods'>[]): string[] {
-  const routes = endpoints
-    .filter((e) => e.methods.includes('POST') || e.methods.includes('fallback'))
-    .flatMap((e) => projectEndpointPath(e.route) ?? []);
+  const routes = endpoints.filter(answersPost).flatMap((e) => projectEndpointPath(e.route) ?? []);
   return [...new Set(routes)].sort();
 }
 
@@ -292,6 +305,39 @@ export const FORM_SERVICES: Record<
       'The built-in form handler runs on the site’s server, or on Cloudflare Pages: Publish to web publishes the site with a server by itself, an export as a Node.js server needs Site with server under Deployment in Site settings, and a static website exported for Cloudflare Pages runs it there. Or choose a form service.'
   }
 };
+
+/** Getform's addresses, under its own name and its newer one. */
+const GETFORM_HOST = /(?:^|\.)(?:forminit|getform)\.(?:com|io)$/;
+
+/** The endpoint choice's label in theme releases that still suggest Getform. */
+const GETFORM_LABEL = 'Form endpoint (Formspree, Basin, Getform…)';
+
+/**
+ * A form's service setting as its editor shows it: the endpoint choice under Studio's own name for it where the theme's
+ * label still suggests Getform. A label a copy's author wrote, and any other property's schema, stay as they are.
+ */
+export function formServiceSchema<T extends PropSchema>(def: ComponentDefinition, prop: string, schema: T): T {
+  if (prop !== 'provider' || schema.type !== 'enum' || !isFormDefinition(def)) return schema;
+  const label = FORM_PROVIDERS.find(([v]) => v === 'endpoint')![1];
+  return { ...schema, options: schema.options.map((o) => (o.value === 'endpoint' && o.label === GETFORM_LABEL ? { ...o, label } : o)) };
+}
+
+/**
+ * What the inspector says under Form service while the form sends to one of Getform's addresses: its newer forms drop
+ * what this form sends (FORM_SERVICES). Undefined for any other endpoint or service, and while none is entered.
+ */
+export function getformNote(def: ComponentDefinition | undefined, props: Record<string, unknown>): string | undefined {
+  if (!readsFormServices(def) || exported(def, props, 'provider') !== 'endpoint') return undefined;
+  const endpoint = exported(def, props, 'endpoint');
+  if (isBinding(endpoint)) return undefined;
+  try {
+    if (!GETFORM_HOST.test(new URL(text(endpoint ?? '').trim()).hostname)) return undefined;
+  } catch {
+    // Empty, or not a full address.
+    return undefined;
+  }
+  return 'Getform is now called Forminit, and forms made there since the change drop the name, email and message this form sends. Choose another service, such as Formspree or Basin.';
+}
 
 /** What the editor says of an endpoint that is still the example address. */
 export const EXAMPLE_ENDPOINT_PROBLEM =
@@ -991,6 +1037,7 @@ export function formUnsendable(
     const fields = formFieldsAsSent(def, props.fields);
     if (formKeyClashes(fields).length) return 'two of its fields are sent under the same name';
     if (formRefusesUnchoosable(def) && formUnchoosable(fields).length) return 'a question has no choices to pick';
+    if (formRefusesUnstated(def) && formUnstated(fields).length) return 'a checkbox has no label';
   } catch {
     // A setting written by hand that cannot be read: the form's own notice says what is wrong.
   }
@@ -1086,7 +1133,7 @@ const TURNSTILE_SECRET: Array<[RegExp, string]> = [
     /(?:^|\.)usebasin\.com$/,
     'At Basin, open the form’s Settings, then Spam: paste the site key and the secret key, and turn on Require valid a Turnstile response.'
   ],
-  [/(?:^|\.)(?:forminit|getform)\.(?:com|io)$/, 'The secret key goes in the form’s settings at Forminit (formerly Getform), under CAPTCHA.']
+  [GETFORM_HOST, 'The secret key goes in the form’s settings at Forminit (formerly Getform), under CAPTCHA.']
 ];
 
 /** What the inspector says under the site key: what it is for, and where its secret key goes for this form's service. */
@@ -1500,10 +1547,14 @@ export function formFieldsAsSent(def: ComponentDefinition, value: unknown): Form
  * code may name them differently, so the editor shows and keeps keys only for a definition this says yes to.
  */
 export function namesFormFields(def: ComponentDefinition | undefined): boolean {
+  return !!def && isFormContract(def.componentId) && keepsFormFieldNames(def);
+}
+
+/** Whether a form's code, a copy made unique included, still names its fields the way the theme's contact form does. */
+export function keepsFormFieldNames(def: ComponentDefinition): boolean {
   return (
-    !!def &&
     def.kind === 'code' &&
-    isFormContract(def.componentId) &&
+    isFormDefinition(def) &&
     def.properties.fields?.type === 'list' &&
     !!def.source?.includes(RESERVED_SOURCE) &&
     def.source.includes(FIELD_NAME_SOURCE)
@@ -1636,3 +1687,10 @@ export function formUnchoosable(fields: readonly FormField[]): number[] {
 export function formRefusesUnchoosable(def: ComponentDefinition): boolean {
   return !!def.source?.includes(UNCHOOSABLE_SOURCE);
 }
+
+/** The positions of a form's single checkboxes with no label, so nothing to agree to: the component's `unstated`. */
+export const formUnstated = (fields: readonly FormField[]): number[] =>
+  fields.flatMap((f, i) => (f?.type === 'checkbox' && !text(f.label ?? '').trim() ? [i] : []));
+
+/** Whether the form refuses to send while a checkbox has no label. */
+export const formRefusesUnstated = (def: Pick<ComponentDefinition, 'source'>): boolean => !!def.source?.includes(UNSTATED_SOURCE);

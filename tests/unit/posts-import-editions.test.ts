@@ -373,3 +373,44 @@ describe('a Polylang export’s posts in their own languages (#6313)', () => {
     expect(plan.posts.every((p) => !p.collectionId)).toBe(true);
   });
 });
+
+describe('a required field and the posts of another language', () => {
+  const told = (row: string, subtitle: string) =>
+    row.replace(
+      '<content:encoded>',
+      `<wp:postmeta><wp:meta_key>subtitle</wp:meta_key><wp:meta_value><![CDATA[${subtitle}]]></wp:meta_value></wp:postmeta><content:encoded>`
+    );
+  const required = { subtitle: { type: 'string', label: 'Subtitle', default: '', required: true } };
+  const FRENCH = item('post', 24, 'Voix du phare', '/fr/2026/11/voix-du-phare/', 'fr');
+
+  it('keeps a post without it as a draft in a collection the import makes for its language', async () => {
+    const s = applyOperations(createStarterState('business', 'Harbour', false), [
+      { type: 'collection.create', collectionId: 'posts', fields: required }
+    ] as unknown as EditOperation[]).state;
+    const file = exportOf([told(ITEMS[3], 'Told by the crew'), told(ITEMS[4], 'Par les marins'), FRENCH]);
+    const plan = planPostImport(s, await read(file, s), '2026-11-24', { customFields: ['subtitle'] });
+    expect(plan.posts.find((p) => p.title === 'Voix du phare')).toMatchObject({
+      draft: true,
+      draftReason: 'Subtitle is required and has nothing in it'
+    });
+    const after = commit(s, plan);
+    expect(after.collections['posts-fr'].settings.fields!.subtitle).toMatchObject({ required: true });
+    expect(['Harbour voices', 'Voix du port', 'Voix du phare'].map((t) => entry(after, t).draft)).toEqual([false, false, true]);
+  });
+
+  it('is brought to a language’s collection already here without being required of the posts it has', async () => {
+    const s = createStarterState('business', 'Harbour', false);
+    const first = commit(s, planPostImport(s, await read(exportOf(ITEMS), s), '2026-11-24'));
+    const here = applyOperations(first, [
+      { type: 'collection.update', collectionId: 'posts', fields: { subtitle: { ...required.subtitle, required: undefined } } },
+      { type: 'entry.update', collectionId: 'posts', entryId: entry(first, 'Harbour voices').id, values: { subtitle: 'Told by the crew' } },
+      { type: 'collection.update', collectionId: 'posts', fields: required }
+    ] as unknown as EditOperation[]).state;
+    const plan = planPostImport(here, await read(exportOf([...ITEMS, told(FRENCH, 'Par le gardien')]), here), '2026-11-25', {
+      customFields: ['subtitle']
+    });
+    const after = commit(here, plan);
+    expect(entry(after, 'Voix du phare')).toMatchObject({ draft: false, values: { subtitle: 'Par le gardien' } });
+    expect(entry(after, 'Voix du port').draft).toBe(false);
+  });
+});

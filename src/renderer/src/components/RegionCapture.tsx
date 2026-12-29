@@ -72,8 +72,8 @@ function Selector() {
     window.addEventListener('keydown', key, true);
     window.addEventListener('blur', blur);
     // So does the application menu, whose keys and bar never come through here (F10's menu, a menu bar command or
-    // shortcut, Undo and Redo): what it does, it does with the selector gone, as after a click elsewhere.
-    const off = [api.on('menu:command', blur), api.on('menu:open', blur), api.on('menu:history', blur)];
+    // shortcut, Undo and Redo, Cut or Copy): what it does, it does with the selector gone, as after a click elsewhere.
+    const off = [api.on('menu:command', blur), api.on('menu:open', blur), api.on('menu:history', blur), api.on('menu:edit', blur)];
     return () => {
       window.removeEventListener('resize', measure);
       window.removeEventListener('keydown', key, true);

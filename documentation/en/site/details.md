@@ -73,7 +73,7 @@ When you change one of these, Studio also changes it on your site. Every section
 
 Under **Telephone** and **Email**, a note lists links that call or write to a different number or address. Choose a link’s name to go to it and change it yourself.
 
-You can also change the email address or telephone number in a section on a page. If the old one still shows elsewhere, Studio asks what to do. **Update Site details** changes it here and everywhere that follows it. **Change only here** keeps it to that section. You aren’t asked in Content mode, or as a guest in a live session.
+You can also change the email address or telephone number in a section on a page. If the old one still shows elsewhere, Studio asks what to do. **Update Site details** changes it here and everywhere that follows it. **Change only here** keeps it to that section. You aren’t asked while the design is locked, or as a guest in a live session.
 
 Clearing a detail, opening hours included, doesn’t remove it from your pages. A note under the field says where it is still shown. If you enter a new value later, those places keep the old one until you choose the button in that note, such as **Use the new address there**. It updates them in one step, and they follow later changes again.
 

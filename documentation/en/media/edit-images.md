@@ -35,11 +35,11 @@ With the keyboard, the arrow keys move the frame, or the edge or corner in focus
 
 The change shows in every place that uses the picture. Where a place has its own [image focus](help:media.edit-images#focus), the point moves to stay on the same subject, or to the nearest edge if you cropped that part away. A focus set in a shared design stays where it is.
 
-This works for still JPEG, PNG, WebP and AVIF pictures, and the preview must be running. An animated picture, or a result over 25 MB, is refused when you choose **Apply**. It is also refused in [Content mode](help:together.content-mode#blocked). There is no control for turning by a small angle, so straighten a tilted photo in a photo app.
+This works for still JPEG, PNG, WebP and AVIF pictures, and the preview must be running. An animated picture, or a result over 25 MB, is refused when you choose **Apply**. The button is off while the [design is locked](help:together.content-mode#blocked). There is no control for turning by a small angle, so straighten a tilted photo in a photo app.
 
 ## Go back to the uncropped picture {#restore}
 
-Studio keeps the original when you crop or rotate. Open the picture in **Assets** and choose **Restore original**, either in its details or in the **Crop and rotate…** dialog. This changes every place that uses it, and moves their focus points back to match. It is refused in [Content mode](help:together.content-mode#blocked).
+Studio keeps the original when you crop or rotate. Open the picture in **Assets** and choose **Restore original**, either in its details or in the **Crop and rotate…** dialog. This changes every place that uses it, and moves their focus points back to match. It is off while the [design is locked](help:together.content-mode#blocked).
 
 If the original file is missing, the dialog offers **Locate the original…** so you can find it on your computer. Only that exact file is accepted.
 
@@ -52,7 +52,7 @@ Open a picture in **Assets**, choose **Convert format…**, pick a format and ch
 - **AVIF**: usually the smallest. Every current browser shows it.
 - **WebP**: small, and quicker to make. It isn't offered when a side is longer than 16,383 pixels.
 
-The dialog shows the size of the file now. You can't preview the result or choose a quality. After converting, a message says how much lighter the file is. Look at the picture, and use Undo if you don't like it. Alt text and credits stay. The option isn't available in [Content mode](help:together.content-mode#blocked).
+The dialog shows the size of the file now. You can't preview the result or choose a quality. After converting, a message says how much lighter the file is. Look at the picture, and use Undo if you don't like it. Alt text and credits stay. The option isn't available while the [design is locked](help:together.content-mode#blocked).
 
 Studio leaves the picture as it was and says why if:
 
@@ -84,7 +84,7 @@ Select the image on the page, open **Style** in the **Inspector**, then **Size**
 - **Original size**: shows the picture at its own size and cuts off the rest.
 - **Scale down**: shows the whole picture, never larger than it is.
 
-The picture file isn't changed. These work with **Aspect ratio** or a set height. **Style** isn't shown in [Content mode](help:together.content-mode).
+The picture file isn't changed. These work with **Aspect ratio** or a set height. **Style** isn't shown while the [design is locked](help:together.content-mode).
 
 When you pick a new image in the **Inspector**, you can see how the frame will crop it. Point at a picture in the list, or move to it with the arrow keys. The panel beside the list shows it under **Trying in this frame**, with the current picture below to compare. The panel appears when the window has room for it.
 
@@ -101,7 +101,7 @@ There are two shortcuts from **Content** in the **Inspector**:
 - **Adjust framing**: beside the picture of a section such as **Split hero**. It opens the size and focus settings of that picture.
 - **Set image focus**: on a picture in a list, such as a **Gallery** image. It sets the focus for that one picture. The row then says **Own focus point**.
 
-Neither shows in [Content mode](help:together.content-mode), because focus is part of the design.
+Neither shows while the [design is locked](help:together.content-mode), because focus is part of the design.
 
 The focus applies to the screen size you are styling. Set it for all sizes, then give the phone its own if needed. See [screen sizes](help:editing.screen-sizes).
 

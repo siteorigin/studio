@@ -511,7 +511,8 @@ export function MyThemes({ onBrowse }: { onBrowse: () => void }) {
         <div className="settings-aside">
           <Info aria-hidden="true" />
           <span>
-            Use any installed theme’s patterns and layouts in any project. To move a site to a different theme, use Redesign in the project.
+            Use any installed theme’s patterns and layouts in any project. To move a site to a different theme, open it and choose Change
+            theme in Site styles.
           </span>
         </div>
       </section>

@@ -684,9 +684,35 @@ function moveProps(state: ProjectState, def: ComponentDefinition, renames: PropR
 }
 
 /**
+ * Whether saving property `name`, removed and added again with the schema `raw`, clears what placements hold in it. A
+ * schema that is not valid yet clears nothing: it can't be saved.
+ */
+export function readdingClears(state: ProjectState, definitionId: string, name: string, raw: unknown): boolean {
+  const def = own(state.components, definitionId);
+  if (!def || !own(def.properties, name)) return false;
+  let schema: PropSchema;
+  try {
+    schema = normalizePropSchema(raw, state, name);
+  } catch (e) {
+    if (!(e instanceof EngineError)) throw e;
+    return false;
+  }
+  // Tried on a copy: nothing changes here.
+  const trial = clone(state);
+  try {
+    applyPropSchema(trial, trial.components[def.id], name, schema);
+    return false;
+  } catch (e) {
+    if (!(e instanceof EngineError)) throw e;
+    return true;
+  }
+}
+
+/**
  * Replace a definition's whole property schema (used when saving a code component's manifest, and by a design built
  * whole). `renames` names the stored properties that the new schema keeps under another name, so their content moves
- * instead of being removed. `bindingsChecked`: the design in place has had every binding checked against `raw` already,
+ * instead of being removed. `readded` names those to start over under the same name, clearing
+ * what placements hold: only ones the author was told of (readdingClears). `bindingsChecked`: the design in place has had every binding checked against `raw` already,
  * so only the placements' content is moved and checked here.
  */
 export function replaceProperties(
@@ -694,10 +720,16 @@ export function replaceProperties(
   def: ComponentDefinition,
   raw: Record<string, unknown>,
   renames: PropRename[] = [],
-  { bindingsChecked = false } = {}
+  { bindingsChecked = false, readded = [] as string[] } = {}
 ) {
   const next = normalizeProperties(raw, state);
   checkRenames(def, next, renames);
+  for (const name of readded) {
+    if (!own(def.properties, name)) fail(`"${def.name}" has no property "${name}" to remove and add again.`);
+    if (!Object.hasOwn(next, name)) fail(`"${name}" is added again, but is not one of the new properties.`);
+    if (renames.some((r) => r.from === name || r.to === name)) fail(`"${name}" is both renamed and added again.`);
+  }
+  const again = new Set(readded);
   // Each label checked against the ones before it, so the message names the first of two that read the same.
   const seen: Record<string, PropSchema> = {};
   for (const [name, schema] of Object.entries(next)) {
@@ -706,9 +738,9 @@ export function replaceProperties(
   }
   const from = new Set(renames.map((r) => r.from));
   const to = new Set(renames.map((r) => r.to));
-  // Removed: a stored property the new schema leaves out, or whose name a renamed one takes over.
+  // Removed: a stored property the new schema leaves out or starts over, or whose name a renamed one takes over.
   for (const name of Object.keys(def.properties))
-    if (!from.has(name) && (!Object.hasOwn(next, name) || to.has(name))) removeProp(state, def, name, bindingsChecked);
+    if (!from.has(name) && (!Object.hasOwn(next, name) || to.has(name) || again.has(name))) removeProp(state, def, name, bindingsChecked);
   if (renames.length) moveProps(state, def, renames);
   // Each property then takes its new schema, checked against the content it moved with.
   const ordered: Record<string, PropSchema> = {};
@@ -721,7 +753,7 @@ export function replaceProperties(
   // Examples keep only the properties the component has, with values their schemas accept.
   for (const ex of def.examples ?? []) {
     for (const [name, v] of Object.entries(ex.props ?? {})) {
-      const schema = own(def.properties, name);
+      const schema = again.has(name) ? undefined : own(def.properties, name);
       try {
         if (schema) ex.props[name] = normalizeProp(schema, v, state, `${def.name} example`);
         else delete ex.props[name];

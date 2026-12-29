@@ -1,29 +1,13 @@
 import type { MailboxClient } from './api';
-import { all, get, type GrantRecord, type SubmissionRecord } from './db';
-import { announce, h, icon, ICONS } from './dom';
-import { send, submissionPackage } from './outbox';
-import { formatTime, packageFileName, submissionStatus } from './status';
+import { all, type GrantRecord, type SubmissionRecord } from './db';
+import { h } from './dom';
+import { send } from './outbox';
+import { formatTime, submissionStatus } from './status';
 
 /**
- * The list of what the writer sent for one assignment, newest first: each submission's state in words, any feedback,
- * and its encrypted copy to download (urged when the mailbox is about to let it go uncollected).
+ * The list of what the writer sent for one assignment, newest first: each submission's state in words and any
+ * feedback. The words themselves stay in the writer above it, to read and copy.
  */
-
-/** Save a submission's encrypted copy as a file; its ciphertext is read from the browser only now. */
-export async function downloadPackage(grant: GrantRecord, record: SubmissionRecord): Promise<void> {
-  const sealed = await get('sealed', record.submissionId);
-  if (!sealed) {
-    announce('This browser no longer holds the encrypted copy.');
-    return;
-  }
-  const blob = new Blob([JSON.stringify(submissionPackage(grant, record, sealed), null, 2)], { type: 'application/json' });
-  const url = URL.createObjectURL(blob);
-  const a = h('a', { href: url, download: packageFileName(record), class: 'visually-hidden' });
-  document.body.append(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 60_000);
-}
 
 export async function historyList(
   client: MailboxClient,
@@ -45,7 +29,7 @@ export async function historyList(
 
 function historyItem(client: MailboxClient, grant: GrantRecord, record: SubmissionRecord, onChange: () => void): HTMLElement {
   const status = submissionStatus(record, Date.now(), grant.claim.expiresAt);
-  // Once the link has ended the mailbox takes nothing more from it: the copy is what is left to do.
+  // Once the link has ended the mailbox takes nothing more from it.
   const retry =
     !record.receipt && !record.refused && grant.claim.expiresAt > Date.now()
       ? h(
@@ -79,20 +63,6 @@ function historyItem(client: MailboxClient, grant: GrantRecord, record: Submissi
     h('p', { class: 'muted small' }, `Sealed ${formatTime(record.sealedAt)}`),
     h('p', { class: 'history-detail' }, status.detail),
     status.feedback ? h('blockquote', { class: 'feedback' }, status.feedback) : null,
-    h(
-      'div',
-      { class: 'row' },
-      retry,
-      h(
-        'button',
-        {
-          type: 'button',
-          class: status.urgeDownload ? 'button primary small' : 'button small',
-          on: { click: () => void downloadPackage(grant, record) }
-        },
-        icon(ICONS.download),
-        'Download encrypted copy'
-      )
-    )
+    retry ? h('div', { class: 'row' }, retry) : null
   );
 }

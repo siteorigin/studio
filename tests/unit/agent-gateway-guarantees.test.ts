@@ -197,7 +197,7 @@ describe('what the author set since a proposal began', () => {
     await r.session.setEditingMode('full');
     expect((await r.call('studio_edit', { changes: [styled(r)], proposal: words, proposalVersion: 1 })).body.status).toBe('proposed');
     await r.session.setEditingMode('content');
-    expect((await finish(r, words, 2)).body.message).toMatch(/Content mode/);
+    expect((await finish(r, words, 2)).body.message).toMatch(/The design is locked: unlock design editing/);
     const only = await propose(r, setHeading(r, 'Only words'));
     expect((await finish(r, only)).body.status).toBe('applied');
   });
@@ -215,7 +215,7 @@ describe('what the author set since a proposal began', () => {
     await byHand(r, { type: 'component.setPropDefault', definitionId, prop: 'heading', value: '' });
     await r.session.setEditingMode('content');
     const before = headingNow();
-    expect((await finish(r, proposal)).body.message).toMatch(/Content mode/);
+    expect((await finish(r, proposal)).body.message).toMatch(/The design is locked: unlock design editing/);
     expect(headingNow()).toBe(before);
   });
 

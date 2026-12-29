@@ -1106,7 +1106,7 @@ export function placeOf(state: ProjectState, op: EditOperation): string {
   if (typeof o.assetId === 'string') return has(state.assets.assets, o.assetId)?.name ?? 'File';
   if (typeof o.definitionId === 'string') return has(state.components, o.definitionId)?.name ?? 'Component';
   if (op.type === 'brief.update') return 'Project brief';
-  if (op.type === 'handover.update') return 'Handover note';
+  if (op.type === 'handover.update') return 'Welcome note';
   if (isTaskOp(op)) return 'Project tasks';
   if (op.type === 'collection.update') {
     const c = has(state.collections ?? {}, op.collectionId);

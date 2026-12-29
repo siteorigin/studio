@@ -56,7 +56,7 @@ Changes happen at once unless you ease them. Set [Animate changes](help:design.m
 
 ## Add a ready-made hover effect {#hover-effects}
 
-**Hover effect** sets the hover, focus and timing styles in one step you can undo. It writes them for the size chosen in **Edit styles for**, and replaces any **Animate changes** you had there. **Lift card** also replaces the **Shadow** and **Shift up or down** you set for hover and focus.
+**Hover effect** sets the hover, focus and timing styles in one step you can undo. It writes them for the size chosen in **Edit styles for**, and adds its timing to your own **Animate changes**, which stay. **Lift card** also replaces the **Shadow** and **Shift up or down** you set for hover and focus.
 
 - **Lift card**: on a container. It rises 4 pixels and gets a shadow.
 - **Zoom image**: on a picture. It grows slightly inside its frame.
@@ -64,7 +64,7 @@ Changes happen at once unless you ease them. Set [Animate changes](help:design.m
 
 Only the effects that suit the element are listed. For a picture inside a placed component, a note can say that **Zoom image** needs the box around it to clip it first. That box belongs to the design. In a visual component of your own, set its **Overflow** to **Clip** with **Edit everywhere…**.
 
-Choose **None** to take the effect off. That doesn’t bring back what the effect replaced, but undo does. You can also change its styles afterward under **State**. **Hover effect** then says **None**, with a note that the effect **was changed here**. Everything still works. **Remove them** in that note clears the effect’s
+Choose **None** to take the effect off. Your own **Animate changes** stay, but a **Shadow** or shift that **Lift card** replaced doesn’t come back. Undo brings it back. You can also change its styles afterward under **State**. **Hover effect** then says **None**, with a note that the effect **was changed here**. Everything still works. **Remove them** in that note clears the effect’s
 remaining styles and keeps the ones you changed. **Reset** those rows to clear them too. The field isn’t shown while you are editing a container width.
 
 The underline is an ordinary setting called **Drawn underline**, which is **Ready, not drawn** at rest and **Drawn** on hover.
@@ -107,7 +107,7 @@ with its contents. The container comes back when any of them shows. Select the c
   container has a rule of its own there. A list of entries inside the container counts as shown here. Inside a list that is itself in an entry layout, the switch shows only if it is on already.
 - **In a component’s design**: **Hide container when all items inside are hidden**, under **Conditions**. See [hiding a container in a component](help:components.conditions#containers).
 
-[Content mode](help:together.content-mode) leaves the switch out. To hide the items themselves, see [conditions](help:components.conditions) for components and
+The switch isn’t there while the [design is locked](help:together.content-mode). To hide the items themselves, see [conditions](help:components.conditions) for components and
 [layouts](help:content.layouts) for entries.
 
 ## Find out what is hiding an element {#find-hidden}

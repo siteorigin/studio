@@ -18,7 +18,7 @@ That section does not know every address the old site had. Before you switch the
 
 The import reads the address each post and page had, when the file gives it. Where something has moved, it adds a redirect, which sends visitors from the old address to the new one. It does the same for the category, tag and author pages of the posts it brings, and for the site's main feed. The review counts the addresses that can't keep working and says why.
 
-Once an import has made 1,000 redirects, it adds no more for custom taxonomies, numbered pages such as `/page/2/`, or [Redirection rules](help:importing.wordpress-checks#redirection-plugin). A redirect to a draft starts working once that draft is published. A large import can go over [Cloudflare's limit on redirects](help:health.checks-links#host-redirects), where each old page address takes three of 2,000 rules.
+Once an import has made 1,000 redirects, it adds no more for custom taxonomies, numbered pages such as `/page/2/`, or [Redirection rules](help:importing.wordpress-checks#redirection-plugin). The review names the ones left out. A redirect to a draft starts working once that draft is published. A large import can go over [Cloudflare's limit on redirects](help:health.checks-links#host-redirects), where each old page address takes three of 2,000 rules.
 
 Two kinds of address may need your help:
 
@@ -29,7 +29,7 @@ Later pages of an old archive, such as `/category/news/page/2/`, go to the page 
 
 ## Old addresses Studio does not check or redirect {#not-covered}
 
-Project health can say that all URLs work while some old addresses do not. It counts only the addresses the import recorded. These stop working when the old site goes, unless you add a redirect or the new site has something at the same address:
+Project health counts only the addresses the import recorded, so some old addresses can fail while every counted one works. These stop working when the old site goes, unless you add a redirect or the new site has something at the same address:
 
 - **Date archives**, such as `/2024/05/`. One is kept only when an imported post or page links to it.
 - **Category and tag pages marked unverified in the review**. Redirects were added for WordPress's usual folder, which may be the wrong one.
@@ -89,7 +89,7 @@ Some rows have more to say:
 
 A note above the lists counts imported items whose old address was never known, because the database did not say where their post type was. They are not in the lists or the totals. Add a redirect for each address you know.
 
-Category and tag pages that the review marked unverified are not listed or counted here, and no note says so. Neither are the other [addresses Studio does not check](help:importing.wordpress-checks#not-covered).
+Another note names the groupings whose old pages are not counted, such as categories and tags that the review marked unverified. The other [addresses Studio does not check](help:importing.wordpress-checks#not-covered) have no note.
 
 ## Fill in missing search and sharing settings {#seo}
 
@@ -117,4 +117,4 @@ Choose **Dismiss** beside the **WordPress migration** heading when the move is f
 
 Collaborators in a live session never see this section. In a project open read-only, you can read it but not change anything.
 
-With [Content mode](help:together.content-mode) on, you can still mark items resolved and dismiss the section. The buttons that add a redirect, open Redirects or set the Public URL are hidden until design editing is unlocked.
+While the [design is locked](help:together.content-mode), you can still mark items resolved and dismiss the section. The buttons that add a redirect, open Redirects or set the Public URL are hidden until design editing is unlocked.

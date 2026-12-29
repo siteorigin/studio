@@ -835,7 +835,7 @@ export function DuplicateProjectModal({ onClose, onOpen }: { onClose: () => void
             <span className="duplicate-mode-text">
               <strong>An exact working copy</strong>
               <span className="duplicate-mode-desc">
-                Everything as it is now, including the site’s name, business details, settings, brief and tasks.
+                The site as it is now, including its name, business details, settings, brief and tasks.
               </span>
             </span>
           </label>
@@ -850,6 +850,10 @@ export function DuplicateProjectModal({ onClose, onOpen }: { onClose: () => void
             </span>
           </label>
         </fieldset>
+        <p className="field-hint">
+          Undo history, saved versions, pinned notes, AI chats and the host you publish to stay with the original project, and so do private
+          files such as .env.
+        </p>
         <Field
           label="Copy name"
           controlId="duplicate-name"

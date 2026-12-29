@@ -97,7 +97,7 @@ These open a smaller tool directly:
 - **Ask AI a question…** and **Edit whole site with AI…**: open the chat set to answer only, or to change any page.
 - **Find, rename or delete AI conversations…**: manages earlier chats.
 - **Switch AI chats and branches…**: goes back to another draft of the design, or starts a separate one.
-- **Compare AI designs…**: shows the branches of this conversation side by side.
+- **Design Variations**: shows the branches of this conversation side by side.
 - **AI chat guide**: explains what the assistant can change.
 - **Personalize with AI…**: asks a few questions and rewrites the design’s sample words. It appears only while the project still has them, and uses the model on this computer. If the model isn’t ready, the name says what is needed and the command opens **Downloads**.
 - **AI assistant settings…**: opens the switch, keys and models in **App settings**.

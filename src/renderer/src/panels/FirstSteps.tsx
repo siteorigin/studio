@@ -177,6 +177,12 @@ export function restoreContactStep() {
   setState({ leftTab: 'pages' });
 }
 
+/** The form step (VisitorRoute) offered in the list again, from the command menu: the list opens in Pages to show it. */
+export function restoreVisitorRoute() {
+  update({ visitor: { ...getState().firstSteps?.visitor, dismissed: undefined }, folded: false });
+  setState({ leftTab: 'pages' });
+}
+
 /** The steps the owner can leave out, and the button that does. */
 const SKIPS: Partial<Record<FirstStepId, { label: string; run: () => void }>> = {
   contact: { label: 'Skip adding contact details', run: skipAddingContact },

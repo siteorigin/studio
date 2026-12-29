@@ -25,6 +25,7 @@ import {
   type EndpointLanguage,
   type EndpointWrite
 } from '@shared/endpoints';
+import { trashName } from '@shared/chrome-platform';
 import { atomicWrite, RenameConflict, safeJoin } from './fsutil';
 import { hashFileAt } from './stable-read';
 import { endpointMatcherProblem } from './param-matchers';
@@ -629,15 +630,18 @@ export async function createEndpoint(
 }
 
 /**
- * Delete an endpoint the author has open, only while it still holds the text whose hash is `expected` (one changed
- * meanwhile is a conflict, and nothing goes), then the folders below src/routes/api (kept) it leaves empty: a folder
- * with anything else in it stays, as does anything reached through a link, and an endpoint elsewhere leaves its folders.
+ * Move an endpoint the author has open to the system's Trash (`trash`, Electron's shell.trashItem), only while it still
+ * holds the text whose hash is `expected` (one changed meanwhile is a conflict, and nothing goes), then delete the
+ * folders below src/routes/api (kept) it leaves empty: a folder with anything else in it stays, as does anything reached
+ * through a link, and an endpoint elsewhere leaves its folders.
+ * A Trash that cannot take the file leaves it where it is.
  */
 export async function deleteEndpoint(
   dir: string,
   file: string,
   expected: string,
-  fence: (write: () => Promise<void>) => Promise<boolean>
+  fence: (write: () => Promise<void>) => Promise<boolean>,
+  trash: (abs: string) => Promise<void>
 ): Promise<EndpointDelete> {
   const no = await endpointRefusal(dir, file);
   if (no) return { ok: false, message: no };
@@ -657,13 +661,21 @@ export async function deleteEndpoint(
       }
       // Looked at again just before it goes, as a save looks just before it replaces: a file or folder replaced since
       // the read above, or a folder on the way turned into a link, keeps the file. A write landing between this look and
-      // the unlink cannot be told apart on a path-based filesystem, as with any save.
+      // the move goes to the Trash with the file, where it can be taken back.
       const still = lookPlain(dir, file).kind === 'file' ? await fs.readFile(abs, 'utf8').catch(() => null) : null;
       if (still === null || endpointHash(still) !== expected) {
         outcome = { ok: false, message: changed, conflict: true };
         return;
       }
-      await fs.unlink(abs);
+      try {
+        await trash(abs);
+      } catch (e) {
+        outcome = {
+          ok: false,
+          message: `${file} could not be moved to the ${trashName(process.platform)}, so it was kept: ${e instanceof Error ? e.message : String(e)}`
+        };
+        return;
+      }
       outcome = { ok: true, removed: await removeEmptyFolders(dir, file) };
     });
     if (!wrote) return { ok: false, message: 'The project can’t be changed here now.' };

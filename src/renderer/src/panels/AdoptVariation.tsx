@@ -45,7 +45,7 @@ export function adoptHeld(s: { snapshot: { aiBusy: boolean; readOnly?: unknown; 
   if (!snap) return 'That project is no longer open.';
   if (snap.readOnly) return 'This project is open read-only, so its design can’t be changed here.';
   if (snap.aiBusy) return 'Wait for the AI to finish, then try again.';
-  if (snap.state.manifest.editingMode === 'content') return 'Content mode is on, so the site’s design can’t be changed.';
+  if (snap.state.manifest.editingMode === 'content') return 'The design is locked: unlock design editing to use a variation.';
   return null;
 }
 

@@ -36,7 +36,7 @@ const env = vi.hoisted(() => ({ userData: '' }));
 vi.mock('electron', () => ({
   app: { isPackaged: false, getPath: () => env.userData, getVersion: () => '0.0.0', getAppPath: () => process.cwd() },
   BrowserWindow: class {},
-  shell: { showItemInFolder: () => undefined },
+  shell: { showItemInFolder: () => undefined, trashItem: async (path: string) => rmSync(path) },
   nativeImage: { createFromPath: () => ({ isEmpty: () => true }) },
   dialog: {
     showSaveDialog: async () => ({ canceled: true }),

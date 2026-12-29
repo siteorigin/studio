@@ -165,6 +165,21 @@ describe.skipIf(!browserInstalled)('Page settings in Content mode (#5243)', { ti
       .toEqual([[expect.objectContaining({ type: 'page.update', pageId: 'pg_about', title: 'Our story' })]]);
   });
 
+  it('turns Page scripts off while the design is locked, saying why', async () => {
+    const scripts = () => page.getByLabel('Page scripts', { exact: true });
+    const show = () => page.locator('summary, button').filter({ hasText: 'Performance' }).first().click();
+    await open(false);
+    await show();
+    expect(await scripts().isDisabled()).toBe(false);
+    await page.close();
+    await open(true);
+    await show();
+    expect(await scripts().isDisabled()).toBe(true);
+    expect(await page.locator('.panel-body').textContent()).toContain(
+      'The design is locked: unlock design editing to change which scripts'
+    );
+  });
+
   it('shows a page’s address left to right in a right-to-left editor, its leading year first (#5925)', async () => {
     await open(false, { pageId: 'pg_writing', dir: 'rtl' });
     const direction = (selector: string) => directionOf(page.locator(selector));

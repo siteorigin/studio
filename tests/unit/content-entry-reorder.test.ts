@@ -9,7 +9,7 @@ import { createStarterState } from '@catalogue/starters';
 import { applyOperations } from '@pipeline/apply';
 import { orderedEntries } from '@shared/collections';
 import { publishedEntries } from '@shared/entry-feed';
-import { movedEntryOrder, postRows } from '../../src/renderer/src/lib/posts';
+import { movedEntryOrder, orderFixedNote, postRows } from '../../src/renderer/src/lib/posts';
 
 const run = (s: ProjectState, ...ops: EditOperation[]) => applyOperations(s, ops).state;
 
@@ -47,6 +47,13 @@ describe('moving an entry in its collection order (#6718)', () => {
     expect(postRows(moved.collections.posts, '', 'order').map((r) => r.id)).toEqual(ids);
     // The site's feeds lead with it too.
     expect(publishedEntries(moved, moved.collections.posts).map((e) => e.id)).toEqual(ids);
+  });
+
+  it('says the order is kept from now on, and where a new entry goes', () => {
+    const posts = articles().collections.posts;
+    expect(orderFixedNote(posts)).toMatch(/ now keeps this order\. A new .+ joins it by date\..+Reset to date order/);
+    const records = { ...posts, settings: { ...posts.settings, kind: 'structured' as const } };
+    expect(orderFixedNote(records)).toMatch(/ goes last\./);
   });
 
   it('moves one place up or down in a chosen order', () => {

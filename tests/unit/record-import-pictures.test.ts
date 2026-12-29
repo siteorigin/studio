@@ -360,3 +360,24 @@ describe('importing records with pictures by their addresses', () => {
     expect(s.state.collections.courses.entries.en_made00000001.slug).toBe('a');
   });
 });
+
+describe('a required picture', () => {
+  it('publishes the record that gives one, and keeps the record without as a draft', async () => {
+    const { c, s, request } = await opened({ 'https://cdn.example.com/soil.png': image(await png(120)) });
+    const fields = s.state.collections.courses.settings.fields as Record<string, object>;
+    const required = await c.apply({
+      operations: [
+        { type: 'collection.update', collectionId: 'courses', fields: { ...fields, photo: { ...fields.photo, required: true } } }
+      ] as unknown as EditOperation[],
+      expectedRevision: s.revision
+    });
+    expect(required.ok).toBe(true);
+    const r = await c.importRecords(
+      request([HEADER, ['Soil', 'soil', 'published', '', 'https://cdn.example.com/soil.png'], ['Loam', 'loam', 'published', '', '']])
+    );
+    if (!r.ok) throw new Error(JSON.stringify(r));
+    expect([r.creates, r.published]).toEqual([2, 1]);
+    const drafts = Object.values(s.state.collections.courses.entries).map((e) => [e.slug, e.draft]);
+    expect(Object.fromEntries(drafts)).toEqual({ soil: false, loam: true });
+  });
+});

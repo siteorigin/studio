@@ -74,7 +74,7 @@ Choose **Typed in** to go back to a list you write. The choices you typed before
 
 A static website can’t send email by itself, so a service receives each message.
 
-- **Form endpoint (Formspree, Basin, Getform…)**: make a form at the service and paste its HTTPS address in **Form endpoint URL**. The service keeps messages and emails them to you. Formspree and Basin suit Foundation’s forms. Getform is now called Forminit, and its newer forms may drop the answers, so choose another service.
+- **Form endpoint (Formspree, Basin…)**: make a form at the service and paste its HTTPS address in **Form endpoint URL**. The service keeps messages and emails them to you. Formspree and Basin suit Foundation’s forms. Getform is now called Forminit, and its newer forms drop the answers, so choose another service. A note under the menu says so if you enter one of its addresses.
 - **Web3Forms**: enter your email address at Web3Forms and paste the key it sends you in **Web3Forms access key**. The key is public by design.
 - **Netlify Forms (Netlify hosting only)**: works only for a site on Netlify. Publishing the live site there from Studio turns on form detection. If Studio says it couldn’t confirm this, turn it on under Forms in the site’s Netlify settings and publish again. Give each form its own **Form name**.
 - **The site’s own endpoint**: a site with a server can use a path such as `/api/contact`. See [Receive a form at your own endpoint](help:site.forms-reference#endpoint).
@@ -144,7 +144,7 @@ Studio marks most forms that can’t work and says why. Common causes:
 - A question with choices has none.
 - Two fields share a **Field name**.
 - The form uses the site’s own endpoint, and **Site type** is **Static site**. See [Receive a form at your own endpoint](help:site.forms-reference#endpoint).
-- A **Checkbox** has no **Label**. Studio may not warn you about this one, but visitors can’t send the form.
+- A **Checkbox** has no **Label**. Visitors would have nothing to agree to, so they can’t send the form.
 - The Turnstile key isn’t a site key.
 
 Select the form and fix the field with the message. Then [test delivery](help:editing.contact-form#test).

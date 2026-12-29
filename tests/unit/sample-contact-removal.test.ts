@@ -197,7 +197,7 @@ describe('removing a starter’s sample contact detail (#6832)', () => {
     content.manifest.editingMode = 'content';
     const held = review(content, chosen, 'address');
     expect(held.plan.operations).toEqual([]);
-    expect(held.plan.error).toContain('Content mode');
+    expect(held.plan.error).toContain('The design is locked');
     const grant = { props: copyEditableProps(s), paused: false };
     expect(review(s, chosen, 'address', { role: 'copy-editor', grant }).guestRefusal).toBeTruthy();
     expect(review(s, chosen, 'address', { role: 'collaborator' }).guestRefusal).toBeNull();

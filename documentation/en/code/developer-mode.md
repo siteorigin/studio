@@ -45,7 +45,7 @@ If you turn it off while an API endpoint has unsaved changes, Studio asks first.
 Some projects limit the code tools even with Developer mode on:
 
 - **The project is read-only**: you can open code, search it, run **Svelte check**, read the **Preview log**, look at packages and send endpoint test requests. You can’t save, add, rename or remove anything, run tests, or use **Open in editor** and **Open project**.
-- **[Content mode](help:together.content-mode) is on**: **Site settings** shows only the project’s own settings, so **Custom code**, endpoints and variables are out of reach there. Code components can’t be created or changed, because they are part of the design.
+- **The [design is locked](help:together.content-mode)**: **Site settings** shows only the project’s own settings, so **Custom code**, endpoints and variables are out of reach there. Code components can’t be created or changed, because they are part of the design.
 - **You are a guest in a [live session](help:together.live-sessions)**: the host’s code workspace, packages, endpoints and variables aren’t available to you. Only the host can create, copy, convert or edit code components, or change **Custom code**.
 
 ## Open project files in VS Code, Cursor or another editor {#code-editor}

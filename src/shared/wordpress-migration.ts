@@ -158,6 +158,11 @@ export interface WordpressMigrationBatch {
   site?: string;
   items: WordpressMigrationItem[];
   urls: WordpressMigrationUrl[];
+  /**
+   * The groupings of `collectionId` whose terms' old archives are not known, by name: an export didn't say which folder
+   * they were in (#6294), or nothing did (#6153). Their addresses are not among `urls`, so nothing can say they work.
+   */
+  unknownArchives?: Array<{ collectionId: string; taxonomy: string; label: string }>;
 }
 
 /** The inventory as stored in siteorigin/wordpress-migration.json. */
@@ -262,7 +267,12 @@ export const WORDPRESS_MIGRATION_BATCH = z
       .refine(isWordpressSiteKey, 'The site is its http(s) address and installation path, with no user name, query or fragment.')
       .optional(),
     items: z.array(WORDPRESS_MIGRATION_ITEM).max(MAX_MIGRATION_ITEMS),
-    urls: z.array(WORDPRESS_MIGRATION_URL).max(MAX_MIGRATION_URLS)
+    urls: z.array(WORDPRESS_MIGRATION_URL).max(MAX_MIGRATION_URLS),
+    unknownArchives: z
+      .array(z.object({ collectionId: ID, taxonomy: ID, label: z.string().min(1).max(200) }).strict())
+      .min(1)
+      .max(100)
+      .optional()
   })
   .strict()
   .superRefine((b, ctx) => {

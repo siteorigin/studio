@@ -153,6 +153,7 @@ export function mount(target, context) {
 export const HYVOR_TALK_COMMENTS: CommentAdapter = {
   id: 'hyvor-talk',
   name: 'Hyvor Talk',
+  warning: 'Hyvor Talk is a paid service with a free trial. Check its current plans before you choose it.',
   setup: { label: 'Hyvor Talk’s setup guide', url: 'https://hyvor.com/talk/docs/install-html' },
   fields: [
     {

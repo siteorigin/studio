@@ -37,7 +37,7 @@ After the first publish, **Next steps** can appear. Choose **Show QR code** to o
 
 Choose **Preview** on the toolbar to try the page and its links without publishing. [Check phone and tablet widths](help:editing.screen-sizes#preview) before you go live.
 
-Check that the canvas shows the design you want. **Publish** uses the design on the canvas, and [opening an earlier chat](help:ai.chat#chat-design) can put an older one there. On a [design branch](help:ai.branches-and-variations#current-branch), the toolbar opens **Publish** first, which names the branch.
+Check that the canvas shows the design you want. **Publish** uses the design on the canvas, and [opening an earlier chat](help:ai.chat#chat-design) can put an older one there. Then, or on a [design branch](help:ai.branches-and-variations#current-branch), the toolbar opens **Publish** first, which says whose design it is.
 
 For later updates, **Publish changes** can send all saved changes ready for publication straight to the connected site. The site status beside it says where you stand:
 

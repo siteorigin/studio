@@ -95,6 +95,14 @@ export function protectedDocuments(state: ProjectState): { pages: PageDoc[]; col
   return { pages, collections };
 }
 
+/** The protected documents of `live`, the website as it is delivered, that have an address there (protectedRoutes). */
+export function protectedPublished(live: ProjectState): { pages: PageDoc[]; collections: CollectionDoc[] } {
+  const { pages, collections } = protectedDocuments(live);
+  if (!collections.length) return { pages, collections };
+  const addressed = new Set([...siteEntries(live).map((e) => e.collection.settings.id), ...archivePages(live).map((a) => a.collectionId)]);
+  return { pages, collections: collections.filter((c) => addressed.has(c.id)) };
+}
+
 /** Whether any page or collection asks for the password, drafts included: the Site visibility section then offers the password. */
 export const anyProtected = (state: ProjectState): boolean => {
   const { pages, collections } = protectedDocuments(state);

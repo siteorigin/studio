@@ -37,13 +37,16 @@ export interface Conversation {
 
 /**
  * What opening a conversation did to the site's design (#5170). `applied`: the site now holds the design the
- * conversation's own changes left it with, put in place as one History step (Undo takes it back). `unchanged`: the site
+ * conversation's own changes left it with, put in place as one History step (Undo takes it back); `opened` when that
+ * is not the design the author was working on (OpenedDesign), so publishing it asks first. `unchanged`: the site
  * already held it, or the conversation has none of its own and carries on from the site as it is; `message` says when
  * its design could not be read. `blocked`: the conversation is open to read, but its design could not be loaded now
  * (`message` says why), and nothing sent in it goes until it is.
  */
 export type ConversationCheckout =
-  { status: 'applied'; revision: number } | { status: 'unchanged'; message?: string } | { status: 'blocked'; message: string };
+  | { status: 'applied'; revision: number; opened?: true }
+  | { status: 'unchanged'; message?: string }
+  | { status: 'blocked'; message: string };
 
 /**
  * Where a forked conversation's site design starts and stands (#5168), each a ref to a design state main stores with
@@ -203,6 +206,8 @@ export interface ConversationSummary {
    * and only for a fork whose states can be compared.
    */
   design?: DesignSwatches;
+  /** It has a design of its own, which opening it puts on the canvas when the site holds another. */
+  ownDesign?: true;
 }
 
 export interface AiEvent {

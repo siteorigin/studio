@@ -138,6 +138,8 @@ import { ConvertFormatDialog, convertPlan } from './ConvertFormatDialog';
 import { aiFeaturesOn } from '../lib/ai-features';
 import { rowStep } from '../lib/row-keys';
 import { contentMode } from '../lib/content-mode';
+import { designLockedTo } from '@shared/content-mode';
+import { replaceHeld as lockHolds } from '../lib/replace-held';
 import './AssetsPanel.css';
 import { AltRunStrip } from './AltRunDialog';
 import { isRemoteShell } from '../lib/remote-session';
@@ -686,6 +688,8 @@ function FileList({
   const EmptyIcon = video ? FileVideo : kind === 'audio' ? AudioLines : FileText;
   const [open, setOpen] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // A locked design keeps the files its players and links use, and the library's list of them.
+  const locked = useStore((s) => contentMode(s.snapshot));
   // Which of a video's or a recording's uses are players and which links: a document is only ever linked.
   const counts = useMemo(() => (kind === 'document' ? null : mediaUseCounts(state)), [kind, state]);
   const usesOf = (id: string): MediaUses => (counts ? (counts.get(id) ?? { players: 0, links: 0 }) : { players: 0, links: usage[id] ?? 0 });
@@ -1048,14 +1052,16 @@ function FileList({
                     {/* A missing file is located from its note; a present one gets a new version here, and every use follows. */}
                     {!gone && (
                       <div className="doc-action">
-                        <button
-                          className="btn btn-sm"
-                          disabled={busy}
-                          onClick={() => void replaceFile(a)}
-                          aria-describedby={used ? `doc-replace-${a.id}` : undefined}
-                        >
-                          <FileUp /> Replace file…
-                        </button>
+                        <Tooltip side="right" state={locked ? designLockedTo('replace a file') : undefined}>
+                          <button
+                            className="btn btn-sm"
+                            disabled={busy || locked}
+                            onClick={() => void replaceFile(a)}
+                            aria-describedby={used ? `doc-replace-${a.id}` : undefined}
+                          >
+                            <FileUp /> Replace file…
+                          </button>
+                        </Tooltip>
                         {used > 0 && (
                           <p className="asset-why" id={`doc-replace-${a.id}`}>
                             {words.replaced(uses)}
@@ -1074,13 +1080,16 @@ function FileList({
                       )}
                       {canSwitch && (
                         <div className="doc-action">
-                          <button
-                            className="btn btn-sm doc-switch-open"
-                            onClick={() => startSwitch(a)}
-                            aria-describedby={`doc-switch-hint-${a.id}`}
-                          >
-                            <Replace /> {words.switchOpen}
-                          </button>
+                          <Tooltip side="right" state={locked ? designLockedTo('switch to another file') : undefined}>
+                            <button
+                              className="btn btn-sm doc-switch-open"
+                              disabled={locked}
+                              onClick={() => startSwitch(a)}
+                              aria-describedby={`doc-switch-hint-${a.id}`}
+                            >
+                              <Replace /> {words.switchOpen}
+                            </button>
+                          </Tooltip>
                           <p className="asset-why" id={`doc-switch-hint-${a.id}`}>
                             {words.switchHint(uses)}
                           </p>
@@ -1096,9 +1105,11 @@ function FileList({
                               : words.keep(uses, canSwitch, editable)}
                           </p>
                         ) : (
-                          <button className="btn btn-sm btn-danger" onClick={() => void remove(a)}>
-                            <Trash2 /> Remove {words.noun}
-                          </button>
+                          <Tooltip side="right" state={locked ? designLockedTo('remove a file') : undefined}>
+                            <button className="btn btn-sm btn-danger" disabled={locked} onClick={() => void remove(a)}>
+                              <Trash2 /> Remove {words.noun}
+                            </button>
+                          </Tooltip>
                         )}
                       </div>
                     </div>
@@ -2073,6 +2084,18 @@ export function AssetsPanel({ narrow }: { narrow: boolean }) {
   selectedNow.current = selected;
   const importRun = useRef(0);
   const places = useMemo(() => (snap && sel?.kind === 'image' ? imageUseRows(snap.state, sel.id) : []), [snap, sel]);
+  // What the locked design refuses of replacing it: everywhere at once, or at all. Another picture in its one place is content.
+  const replaceLock = useMemo(
+    () =>
+      snap && sel?.kind === 'image' && contentMode(snap)
+        ? lockHolds(
+            snap.state,
+            sel.id,
+            places.flatMap((u) => (u.target ? [u.target] : []))
+          )
+        : { everywhere: null, atAll: null },
+    [snap, sel, places]
+  );
   useEffect(() => {
     setNameError(null);
     setAllPlaces(false);
@@ -2469,7 +2492,8 @@ export function AssetsPanel({ narrow }: { narrow: boolean }) {
     setPickQ('');
     pickSeries.choose('');
     pickGroup.choose('');
-    setChoosing(null);
+    // Where it can't change everywhere but can in the places offered, those are what the picker starts on.
+    setChoosing(replaceLock.everywhere ? { chosen: places.flatMap((u) => (u.target ? [u.key] : [])), pick: null } : null);
     setReplacing(true);
     // The picker starts at what is being replaced, however far down the details were scrolled.
     requestAnimationFrame(() => {
@@ -3659,14 +3683,16 @@ export function AssetsPanel({ narrow }: { narrow: boolean }) {
               many: kindWords.many
             })}
           </p>
-          <button className="btn btn-sm btn-danger" onClick={() => void removeMany(removable)}>
-            <Trash2 />{' '}
-            {removable.length === 1
-              ? 'Remove it'
-              : needle || narrowed
-                ? `Remove these ${removable.length}`
-                : `Remove all ${removable.length}`}
-          </button>
+          <Tooltip state={contentMode(snap) ? designLockedTo('remove images') : undefined}>
+            <button className="btn btn-sm btn-danger" disabled={contentMode(snap)} onClick={() => void removeMany(removable)}>
+              <Trash2 />{' '}
+              {removable.length === 1
+                ? 'Remove it'
+                : needle || narrowed
+                  ? `Remove these ${removable.length}`
+                  : `Remove all ${removable.length}`}
+            </button>
+          </Tooltip>
         </div>
       )}
       {!wide && altStrip}
@@ -3817,9 +3843,11 @@ export function AssetsPanel({ narrow }: { narrow: boolean }) {
             >
               <Replace /> {chosen.length ? `Replace in ${plural(chosen.length, 'place', 'places')}` : 'Replace'}
             </button>
-            <button className="btn btn-sm btn-ghost" onClick={stopChoosing}>
-              Every place instead
-            </button>
+            <Tooltip state={replaceLock.everywhere ?? undefined}>
+              <button className="btn btn-sm btn-ghost" disabled={!!replaceLock.everywhere} onClick={stopChoosing}>
+                Every place instead
+              </button>
+            </Tooltip>
           </div>
         </div>
       );
@@ -3974,6 +4002,9 @@ export function AssetsPanel({ narrow }: { narrow: boolean }) {
     const editable = sel.kind === 'image' && isCopyMime(editSource.mime) && editSource.width > 0 && editSource.height > 0;
     const sameSize = !!offer && offer.width === sel.width && offer.height === sel.height;
     const onePlace = (places.length || used) === 1;
+    // What the locked design refuses here is off, with its reason.
+    const locked = contentMode(snap);
+    const replaceHeld = replaceLock.atAll ?? undefined;
     const place = async () => {
       if (placingNow.current || !placement.at) return;
       // Placed, the image shows on the page: widened Assets goes back to the sidebar so the page is in view (#5229).
@@ -4199,9 +4230,11 @@ export function AssetsPanel({ narrow }: { narrow: boolean }) {
                       <FileSearch /> Locate file…
                     </button>
                     {used > 0 && (
-                      <button className="btn btn-sm asset-replace-open" onClick={openReplace}>
-                        <Replace /> Replace everywhere…
-                      </button>
+                      <Tooltip state={replaceHeld}>
+                        <button className="btn btn-sm asset-replace-open" disabled={!!replaceHeld} onClick={openReplace}>
+                          <Replace /> Replace everywhere…
+                        </button>
+                      </Tooltip>
                     )}
                   </>
                 ) : (
@@ -4397,13 +4430,15 @@ export function AssetsPanel({ narrow }: { narrow: boolean }) {
                 state={
                   snap.readOnly
                     ? snap.readOnly.reason
-                    : 'Shows a new version of the picture everywhere it is used. Its uses and alt text stay.'
+                    : locked
+                      ? designLockedTo('replace a file')
+                      : 'Shows a new version of the picture everywhere it is used. Alt text written where it is used stays; the suggested alt text is cleared.'
                 }
               >
                 <button
                   className="btn btn-sm btn-ghost asset-action"
                   data-testid="asset-replace-file"
-                  disabled={!!snap.readOnly || fixing || editing}
+                  disabled={!!snap.readOnly || locked || fixing || editing}
                   onClick={() => void locateFile(sel, true)}
                 >
                   <FileUp /> Replace file…
@@ -4416,18 +4451,20 @@ export function AssetsPanel({ narrow }: { narrow: boolean }) {
                 state={
                   snap.readOnly
                     ? snap.readOnly.reason
-                    : originalUnusable(gone) && !sel.edit
-                      ? 'Locate the file to crop or rotate this image'
-                      : !devUrl
-                        ? 'The picture appears once the site preview is running'
-                        : 'Crops or rotates the picture everywhere it is used. The original is kept.'
+                    : locked
+                      ? designLockedTo('crop or rotate images')
+                      : originalUnusable(gone) && !sel.edit
+                        ? 'Locate the file to crop or rotate this image'
+                        : !devUrl
+                          ? 'The picture appears once the site preview is running'
+                          : 'Crops or rotates the picture everywhere it is used. The original is kept.'
                 }
               >
                 <button
                   className="btn btn-sm btn-ghost asset-action"
                   data-testid="asset-crop"
                   // An edited image is made again from its original, so one whose own file has gone can still be cropped.
-                  disabled={!devUrl || !!snap.readOnly || (originalUnusable(gone) && !sel.edit) || editing || fixing}
+                  disabled={!devUrl || !!snap.readOnly || locked || (originalUnusable(gone) && !sel.edit) || editing || fixing}
                   onClick={() => setCropping({ asset: sel, opening: snap.workspaceKey })}
                 >
                   <Crop /> Crop and rotate…
@@ -4440,8 +4477,8 @@ export function AssetsPanel({ narrow }: { narrow: boolean }) {
                 state={
                   snap.readOnly
                     ? snap.readOnly.reason
-                    : contentMode(snap)
-                      ? 'Content mode protects how pictures look: unlock design editing to convert one.'
+                    : locked
+                      ? designLockedTo('convert an image')
                       : originalUnusable(gone)
                         ? 'Locate the file to convert this image'
                         : `Makes it ${convertTargets(sel)
@@ -4452,7 +4489,7 @@ export function AssetsPanel({ narrow }: { narrow: boolean }) {
                 <button
                   className="btn btn-sm btn-ghost asset-action"
                   data-testid="asset-convert"
-                  disabled={!!snap.readOnly || contentMode(snap) || originalUnusable(gone) || convertBusy || fixing}
+                  disabled={!!snap.readOnly || locked || originalUnusable(gone) || convertBusy || fixing}
                   onClick={() => setConverting({ asset: sel, opening: snap.workspaceKey })}
                 >
                   <FileType /> Convert format…
@@ -4463,13 +4500,15 @@ export function AssetsPanel({ narrow }: { narrow: boolean }) {
               <p className="asset-meta" data-testid="asset-edited">
                 {sel.edit.crop && sel.edit.rotate ? 'Cropped and rotated' : sel.edit.crop ? 'Cropped' : 'Rotated'} from the{' '}
                 {sel.edit.source.width} × {sel.edit.source.height} original.{' '}
-                <button
-                  className="link-btn"
-                  disabled={editing || fixing || !!snap.readOnly}
-                  onClick={() => void applyEdit({ asset: sel, opening: snap.workspaceKey }, null)}
-                >
-                  Restore original
-                </button>
+                <Tooltip state={locked ? designLockedTo('restore the original') : undefined}>
+                  <button
+                    className="link-btn"
+                    disabled={editing || fixing || !!snap.readOnly || locked}
+                    onClick={() => void applyEdit({ asset: sel, opening: snap.workspaceKey }, null)}
+                  >
+                    Restore original
+                  </button>
+                </Tooltip>
               </p>
             )}
           </div>
@@ -4498,14 +4537,21 @@ export function AssetsPanel({ narrow }: { narrow: boolean }) {
               </span>
               {offer && (
                 <div className="asset-note-actions">
-                  <button className="btn btn-sm" data-testid="asset-web-copy" disabled={copying} onClick={() => void makeWebCopy()}>
-                    {copying ? <Spinner /> : <ImagePlus />}{' '}
-                    {used
-                      ? `Use a ${sameSize ? `lighter ${offer.format}` : 'web-sized'} copy in ${plural(places.length || used, 'place', 'places')}`
-                      : sameSize
-                        ? `Make a lighter ${offer.format} copy`
-                        : 'Make a web-sized copy'}
-                  </button>
+                  <Tooltip state={used ? (replaceLock.everywhere ?? undefined) : undefined}>
+                    <button
+                      className="btn btn-sm"
+                      data-testid="asset-web-copy"
+                      disabled={copying || (!!used && !!replaceLock.everywhere)}
+                      onClick={() => void makeWebCopy()}
+                    >
+                      {copying ? <Spinner /> : <ImagePlus />}{' '}
+                      {used
+                        ? `Use a ${sameSize ? `lighter ${offer.format}` : 'web-sized'} copy in ${plural(places.length || used, 'place', 'places')}`
+                        : sameSize
+                          ? `Make a lighter ${offer.format} copy`
+                          : 'Make a web-sized copy'}
+                    </button>
+                  </Tooltip>
                 </div>
               )}
             </div>
@@ -4638,18 +4684,22 @@ export function AssetsPanel({ narrow }: { narrow: boolean }) {
               <>
                 {/* A missing original offers Replace everywhere in its note, beside Locate file. */}
                 {!originalUnusable(gone) && (
-                  <button className="btn btn-sm asset-replace-open" onClick={openReplace}>
-                    <Replace /> Replace everywhere…
-                  </button>
+                  <Tooltip side="right" state={replaceHeld}>
+                    <button className="btn btn-sm asset-replace-open" disabled={!!replaceHeld} onClick={openReplace}>
+                      <Replace /> Replace everywhere…
+                    </button>
+                  </Tooltip>
                 )}
                 <p className="asset-why">
                   To remove this image, replace it or take it out of {places.length === 1 ? 'the place' : 'the places'} above first.
                 </p>
               </>
             ) : (
-              <button className="btn btn-sm btn-danger" onClick={() => void removeOne(sel)}>
-                <Trash2 /> Remove image
-              </button>
+              <Tooltip side="right" state={locked ? designLockedTo('remove an image') : undefined}>
+                <button className="btn btn-sm btn-danger" disabled={locked} onClick={() => void removeOne(sel)}>
+                  <Trash2 /> Remove image
+                </button>
+              </Tooltip>
             )}
           </div>
         </section>
@@ -4717,14 +4767,15 @@ export function AssetsPanel({ narrow }: { narrow: boolean }) {
       const hiddenBy = searched && narrowedAlso ? 'the search and filters' : searched ? 'the search' : 'the filters';
       // Why a file action can't run, said in its tooltip, which stays reachable from the keyboard.
       const convertWhy = locked
-        ? 'Content mode protects how pictures look: unlock design editing to convert them.'
+        ? designLockedTo('convert images')
         : overCap
           ? `Convert works on up to ${BATCH_CAP} images at a time.`
           : !records.length
             ? 'Select the images to convert first.'
             : undefined;
-      const removeWhy =
-        records.length && !removablePicks.length
+      const removeWhy = locked
+        ? designLockedTo('remove images')
+        : records.length && !removablePicks.length
           ? records.length === 1
             ? 'This image is in use, so it can’t be removed.'
             : `All ${records.length} selected images are in use, so none can be removed.`
@@ -4736,7 +4787,7 @@ export function AssetsPanel({ narrow }: { narrow: boolean }) {
                 ? `${inUse === 1 ? '1 selected image is' : `${inUse} selected images are`} in use, so Remove keeps ${inUse === 1 ? 'it' : 'them'}.`
                 : undefined;
       const canConvert = !!records.length && !busy && !locked && !overCap;
-      const canRemove = !!removablePicks.length && !busy && !overCap;
+      const canRemove = !!removablePicks.length && !busy && !locked && !overCap;
       // The count Remove would take, and when some selected images stay because they are in use, that they do.
       // Counted even for one while some are out of view, so the button says it leaves those alone.
       const counted = hiddenPicks > 0;

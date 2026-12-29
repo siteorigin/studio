@@ -387,7 +387,7 @@ describe.skipIf(!browserInstalled)('restoring one item from a saved version’s 
     await open();
     await run("window.bump(1, { state: { ...window.__project, manifest: { ...window.__project.manifest, editingMode: 'content' } } })");
     await expect.poll(() => button('Restore page “About”').isDisabled()).toBe(true);
-    expect(await rows().first().locator('.version-item-why').textContent()).toMatch(/^Part of the site’s design\. Content mode protects/);
+    expect(await rows().first().locator('.version-item-why').textContent()).toMatch(/^Part of the site’s design\. The design is locked/);
     expect(await button('Restore entry “Winter workshop”').isEnabled()).toBe(true);
     // A file is held for what it is, not for being a file: the font is the design's, the picture isn't.
     expect(await button('Restore file brand.woff2').isDisabled()).toBe(true);

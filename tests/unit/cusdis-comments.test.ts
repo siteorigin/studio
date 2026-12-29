@@ -40,6 +40,10 @@ const journal = (value: CollectionComments | null): ProjectState =>
 
 afterEach(() => forgetCommentHosts());
 
+it('says beside the choice that its own project calls it deprecated', () => {
+  expect(commentAdapter('cusdis')?.warning).toMatch(/says it is deprecated/);
+});
+
 describe('Cusdis’s settings', () => {
   it('need an App ID as Cusdis gives it, and keep a server of the author’s own as its https origin', () => {
     expect(checkCollectionComments(on())).toEqual({ ok: true, value: on() });

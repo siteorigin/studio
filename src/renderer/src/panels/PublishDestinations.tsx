@@ -310,7 +310,7 @@ export function PublishDestinations({
                         className="btn btn-sm"
                         data-testid="publish-destination-go"
                         aria-disabled={off || undefined}
-                        onClick={() => !off && void publishToDestination(d.id, d.name)}
+                        onClick={() => !off && void publishToDestination(d.id, d.name, d.target.provider)}
                         {...ignoreHeldKey}
                       >
                         Publish to {d.name}

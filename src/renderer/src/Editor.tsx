@@ -82,7 +82,7 @@ import { waitingPreview } from './lib/posts';
 import { useDueEntriesNotice } from './lib/due-entries';
 import { followSmallWindowEdits, keepingPages } from './lib/small-window-pages';
 import { entriesInSentence, entryNounLower } from '@shared/content';
-import { layoutStepOut } from '@shared/breadcrumb';
+import { stepOut } from '@shared/breadcrumb';
 import { withoutSlot } from '@shared/model';
 import { HealthModal, StatusBar } from './panels/StatusBar';
 import { PagesPanel } from './panels/PagesPanel';
@@ -260,7 +260,7 @@ import { perfMark } from './lib/perf';
 import { Hideable, RevealPanel, ShownOnce } from './lib/hideable';
 import { PanelFailure } from './components/PanelFailure';
 import { canFocus, cyclePane, notePaneFocus, paneTarget } from './lib/pane-cycle';
-import { sameEditorViewMenuSnapshot, type EditorViewMenuSnapshot } from '@shared/view-menu';
+import { sameEditorViewMenuSnapshot, type EditMenuAction, type EditorViewMenuSnapshot } from '@shared/view-menu';
 import {
   cancelPendingAiFocus,
   editorViewMenuSnapshot,
@@ -324,8 +324,8 @@ export function editorWideKey(k: ShortcutChord, mac: boolean): boolean {
   );
 }
 
-function isTyping(e: KeyboardEvent) {
-  const t = e.target as HTMLElement | null;
+const isTyping = (e: KeyboardEvent) => takesTyping(e.target as HTMLElement | null);
+function takesTyping(t: HTMLElement | null) {
   // An option of an open list (a customizable select's) has focus while the list is open: its keys are the list's.
   return (
     !!t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.tagName === 'OPTION' || t.isContentEditable)
@@ -576,8 +576,8 @@ export function handleShortcut(key: string, mod: boolean, shift: boolean, askAi 
         selection: { owner: sel.owner, instancePath: sel.instancePath.slice(0, -1), nodeId: sel.instancePath[sel.instancePath.length - 1] }
       });
     }
-    // An element of a collection's layout steps out one layer at a time, through the wrappers a click passes over (#6945).
-    else if (s.selection) setState({ selection: s.snapshot ? layoutStepOut(s.snapshot.state, s.selection) : null });
+    // Anything else steps out to the layer that holds it, one at a time (#6945); a section lets the selection go.
+    else if (s.selection) setState({ selection: s.snapshot ? stepOut(s.snapshot.state, s.selection) : null });
     // While Component Studio previews, Escape is the visitor's (it closes the component's drawer or dialog): it never
     // ends the studio.
     else if (s.definitionMode) {
@@ -592,6 +592,22 @@ export function handleShortcut(key: string, mod: boolean, shift: boolean, askAi 
     return true;
   }
   return false;
+}
+
+/**
+ * Edit → Cut, Copy, Paste or Delete, chosen from the menu: what its key does from what has the focus now, on the selected
+ * sections and elements. False where the key is not the editor's (a text field, another panel's control) or did nothing:
+ * the choice is then the focused text's.
+ */
+export function runEditMenu(action: EditMenuAction): boolean {
+  const at = document.activeElement as HTMLElement | null;
+  const { selection, definitionMode } = getState();
+  // Component Studio's board covers the selection, as for the keys (Editor's key handler).
+  if (takesTyping(at) || definitionMode?.studio?.board) return false;
+  const from = at ?? document.body;
+  if (action === 'delete') return deleteKeyIsEditors(from, document.body, selection) && handleShortcut('Delete', false, false);
+  const key = { cut: 'x', copy: 'c', paste: 'v' }[action];
+  return clipKeyIsEditors(action, from, document.body, selection) && handleShortcut(key, true, false);
 }
 
 /** Each side's preferred width, or null while it is closed: the right side's one width while the dock or the AI shows (#3021). */

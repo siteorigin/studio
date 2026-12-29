@@ -729,6 +729,8 @@ export class DestinationPublishing extends HostingReceipts {
       if (signal.aborted) return stopped();
       if (built.message === HOSTING_WANTS_FULL || built.message === HOSTING_WANTS_STATIC) return fail('unsupported-target', built.message);
       if (built.message === HOSTING_CHANGED_SINCE_CHECKS) return fail('busy', built.message);
+      if (built.privateValues)
+        return { ok: false, code: 'private-values', message: redact(built.message), warnings: [], privateValues: built.privateValues };
       return fail('build-failed', redact(built.message), built.warnings.map(redact));
     } catch (e) {
       return fail('failed', redact(`The website could not be published: ${e instanceof Error ? e.message : String(e)}`));

@@ -72,6 +72,7 @@ import {
   postSummarizer,
   listedCollection,
   movedEntryOrder,
+  orderFixedNote,
   deleteAsksWhere,
   deleteFingerprint,
   deleteHolds,
@@ -1787,13 +1788,12 @@ export function PostsPanel() {
             row?.scrollIntoView({ block: 'nearest' });
             if (row && (!document.activeElement || document.activeElement === document.body)) row.focus({ preventScroll: true });
           });
-        if (move === 'first') {
+        // The first move of any kind stops the collection sorting itself by date: said once, with where new entries go.
+        const fixed = c.settings.entryOrder === undefined ? orderFixedNote(c) : '';
+        if (move === 'first' || fixed) {
           const title = c.entries[target.entryId]?.title || 'Untitled';
-          toast(
-            `Moved “${title}” to first in ${c.settings.name}.${turned ? ' The list now shows the collection’s own order.' : ''}`,
-            'success',
-            undoOf(r)
-          );
+          const moved = move === 'first' ? `Moved “${title}” to first in ${c.settings.name}.` : `Moved “${title}” ${move}.`;
+          toast([moved, turned && 'The list now shows the collection’s own order.', fixed].filter(Boolean).join(' '), 'success', undoOf(r));
         }
         return;
       }
@@ -2012,7 +2012,7 @@ export function PostsPanel() {
   /** The collection's options: its order, its groupings, imports, settings, layout and source. */
   const openOptions = (el: HTMLElement) => {
     if (!collection) return;
-    const { main, terms, source, order } = actions.commands();
+    const { main, terms, source, order, remove } = actions.commands();
     const items: MenuItem[] = [
       ...main,
       { heading: 'Sort' },
@@ -2061,6 +2061,7 @@ export function PostsPanel() {
       if (more.length) items.push({ separator: true }, ...more);
       if (source.length) items.push({ separator: true }, ...source);
     }
+    if (remove.length) items.push({ separator: true }, ...remove);
     menu.openAt(el, items, `${heading} options`);
   };
 

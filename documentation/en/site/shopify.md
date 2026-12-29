@@ -39,7 +39,7 @@ Open **Pages** and find **Shopify storefront**. It has two templates:
 
 Choose **Edit template**. The first time, Studio makes the default design your own. A change reaches every page of that kind, so check it with a few different products.
 
-Leave **Product** empty in a template’s **Product details** section. It then shows the product of each page. If you choose a product, every product page shows that one. In a live session only the host can change templates, and Content mode locks them.
+Leave **Product** empty in a template’s **Product details** section. It then shows the product of each page. If you choose a product, every product page shows that one. In a live session only the host can change templates, and only while the design is unlocked.
 
 ## How visitors use the shopping cart {#cart}
 

@@ -3,13 +3,15 @@
  * with how to get it and why the form cannot send without it, and keeps the other services' values for a switch back.
  */
 import { describe, expect, it } from 'vitest';
-import type { ComponentDefinition, InstanceNode, ProjectState } from '@shared/types';
+import type { ComponentDefinition, EnumProp, InstanceNode, ProjectState } from '@shared/types';
 import { createStarterState } from '@catalogue/starters';
 import { getTheme } from '@catalogue/index';
 import {
   ENDPOINT_ACTION_SOURCE,
   EXAMPLE_ENDPOINT_PROBLEM,
   formConnected,
+  formServiceSchema,
+  getformNote,
   FORM_FILE_PLANS,
   FORM_PROVIDERS,
   FORM_SERVICES,
@@ -111,6 +113,30 @@ describe('contact form service settings', () => {
     expect(formServiceSetup(contactForm, {})?.links).toEqual(FORM_SERVICES.endpoint.links);
     expect(formServiceSetup(contactForm, { provider: 'web3forms' })?.links).toEqual(FORM_SERVICES.web3forms.links);
     expect(formServiceSetup(contactForm, { provider: 'netlify' })?.links).toEqual([]);
+  });
+
+  it('says beside the choice that Getform’s newer forms drop the answers, once its address is entered, and never before', () => {
+    for (const endpoint of ['https://getform.io/f/abcd1234', 'https://forminit.com/f/abcd1234'])
+      expect(getformNote(contactForm, { provider: 'endpoint', endpoint }), String(endpoint)).toMatch(/Getform is now called Forminit/);
+    for (const endpoint of [undefined, '', 'https://formspree.io/f/abcd1234', '/api/contact', 'https://notgetform.io/f/a'])
+      expect(getformNote(contactForm, { provider: 'endpoint', endpoint }), String(endpoint)).toBeUndefined();
+    expect(getformNote(contactForm, { provider: 'web3forms' })).toBeUndefined();
+  });
+
+  it('names no Getform in the service menu, whatever the theme’s own label says', () => {
+    const provider = contactForm.properties.provider as EnumProp;
+    const shown = formServiceSchema(contactForm, 'provider', provider).options;
+    expect(shown.find((o) => o.value === 'endpoint')?.label).toBe('Form endpoint (Formspree, Basin…)');
+    expect(shown.filter((o) => o.value !== 'endpoint')).toEqual(provider.options.filter((o) => o.value !== 'endpoint'));
+    // A copy whose author named the choice keeps their words.
+    const own = { ...provider, options: [{ value: 'endpoint', label: 'Our own form service' }] };
+    expect(
+      formServiceSchema(
+        { ...contactForm, componentId: 'project.enquiry', provenance: { componentId: 'contact.form' } } as ComponentDefinition,
+        'provider',
+        own
+      )
+    ).toEqual(own);
   });
 
   it('shows only the selected service’s setting, with how to get it', () => {

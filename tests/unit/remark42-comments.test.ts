@@ -50,10 +50,14 @@ afterEach(() => {
   forgetCommentHosts();
 });
 
+it('says beside the choice that a new address leaves its comments behind', () => {
+  expect(commentAdapter('remark42')?.warning).toMatch(/full address/);
+});
+
 describe('Remark42’s settings', () => {
   it('is offered after Cusdis, so turning comments on still starts with a provider that needs no server', () => {
-    expect(commentAdapters().map((a) => a.id)).toEqual(['cusdis', 'remark42', 'hyvor-talk', 'giscus', 'disqus']);
-    expect(draftNewComments()?.provider).toBe('cusdis');
+    expect(commentAdapters().map((a) => a.id)).toEqual(['hyvor-talk', 'remark42', 'giscus', 'disqus', 'cusdis']);
+    expect(draftNewComments()?.provider).toBe('hyvor-talk');
     expect(commentAdapter('remark42')?.origins).toEqual([]);
   });
 

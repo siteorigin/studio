@@ -1,16 +1,26 @@
 /**
  * The design branch on the canvas, in the status bar (#5406): while the site holds a forked conversation's design, it
  * says so whether the chat is open or not, with a way back to the main design, to the branch's conversation, and to
- * Design Variations. Publish and Export name it too (lib/canvas-branch).
+ * Design Variations. A design that opening another conversation put there is said the same way, with a way back to the
+ * one the author was working on. Publish and Export name either too (lib/canvas-branch).
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
-import { ChevronRight, GitBranch } from 'lucide-react';
+import { ChevronRight, GitBranch, MessagesSquare } from 'lucide-react';
 import type { RunState } from '@shared/api';
 import { afterEditsOpen, errorText, getState, openThread, setState, toast, useStore, api } from '../store';
 import { Tooltip } from '../components/Tooltip';
 import { useMenu, type MenuItem } from '../components/ui';
-import { branchName, branchReadNote, canvasBranch, type CanvasBranch } from '../lib/canvas-branch';
+import {
+  branchName,
+  branchReadNote,
+  canvasBranch,
+  canvasOpened,
+  openedInstead,
+  openedName,
+  type CanvasBranch,
+  type CanvasOpened
+} from '../lib/canvas-branch';
 import { openDesignVariations } from '../lib/actions';
 import { isRemoteShell } from '../lib/remote-session';
 import { aiFeaturesOn } from '../lib/ai-features';
@@ -78,6 +88,13 @@ export function useCanvasBranch(): CanvasBranch | null {
       guest || !owner ? null : canvasBranch({ snapshot: { designOwner: owner, workspaceKey: opening }, conversation, canvasConversations }),
     [guest, owner, opening, conversation, canvasConversations]
   );
+}
+
+/** The design opening a conversation put on the canvas (lib/canvas-branch), worked out again only as what it is made from changes. */
+export function useCanvasOpened(): CanvasOpened | null {
+  const guest = useStore(isRemoteShell);
+  const opened = useStore((s) => JSON.stringify(guest ? null : canvasOpened(s)));
+  return useMemo(() => JSON.parse(opened) as CanvasOpened | null, [opened]);
 }
 
 /**
@@ -150,17 +167,87 @@ export function canvasBranchRows(
   return rows;
 }
 
+/** The rows of an opened design's menu: back to the one the author was working on, and the chat it came from. */
+export function canvasOpenedRows(
+  o: CanvasOpened,
+  { chatShowsIt, ai, reading }: { chatShowsIt: boolean; ai: boolean; reading?: string | null }
+): MenuItem[] {
+  const { id, back } = o;
+  const backName = back?.title ? `“${back.title}”` : 'the design you were working on';
+  const rows: MenuItem[] = [
+    back
+      ? {
+          id: 'back',
+          label: reading && ai ? `Read ${backName} in chat` : `Switch to ${backName}`,
+          description: reading ?? 'Puts the design you were working on back on the canvas',
+          disabled: !!reading && !ai,
+          onSelect: () =>
+            void openConversation(back.id).then((shown) => {
+              if (shown && reading && ai) setState({ aiOpen: true });
+            })
+        }
+      : {
+          id: 'back',
+          label: 'Switch to the design you were working on',
+          description: 'The chat it was in was deleted',
+          disabled: true
+        }
+  ];
+  if (ai && id && !chatShowsIt)
+    rows.push({
+      id: 'chat',
+      label: o.title ? `Open “${o.title}” in chat` : 'Open its chat',
+      onSelect: () => void openConversation(id).then((shown) => shown && setState({ aiOpen: true }))
+    });
+  return rows;
+}
+
 export function CanvasBranchStatus() {
   useCanvasConversations();
   const branch = useCanvasBranch();
-  const chatShowsIt = useStore((s) => s.aiOpen && !!branch && s.conversation?.id === branch.id);
+  return branch ? <BranchStatus branch={branch} /> : <OpenedStatus />;
+}
+
+/** A design that opening a conversation put on the canvas, in the status bar until it is published or left. */
+function OpenedStatus() {
+  const opened = useCanvasOpened();
+  const chatShowsIt = useStore((s) => s.aiOpen && !!opened && s.conversation?.id === opened.id);
+  const ai = useStore(aiFeaturesOn);
+  const reading = useStore((s) => branchReadNote(s.snapshot));
+  const menu = useMenu();
+  const rows = useRef<() => MenuItem[]>(() => []);
+  if (opened) rows.current = () => canvasOpenedRows(opened, { chatShowsIt, ai, reading });
+  if (!opened) return null;
+  const said = `The canvas shows ${openedName(opened)}`;
+  return (
+    <>
+      <span className="status-sep" aria-hidden="true" />
+      <Tooltip side="top" label={said} state={reading ?? `It is ${openedInstead(opened)}. Publishing asks before sending it.`}>
+        <button
+          className="design-branch"
+          data-opened-design={opened.id ?? ''}
+          {...menu.triggerProps('opened')}
+          onClick={(e) => menu.openAt(e.currentTarget, () => rows.current(), said, { above: true })}
+        >
+          <MessagesSquare aria-hidden="true" />
+          <span className="design-branch-label">Design from</span>
+          <span className="design-branch-name">{opened.title ?? 'an earlier chat'}</span>
+          <ChevronRight className="go" aria-hidden="true" />
+        </button>
+      </Tooltip>
+      {menu.node}
+    </>
+  );
+}
+
+function BranchStatus({ branch }: { branch: CanvasBranch }) {
+  const chatShowsIt = useStore((s) => s.aiOpen && s.conversation?.id === branch.id);
   const ai = useStore(aiFeaturesOn);
   const reading = useStore((s) => branchReadNote(s.snapshot));
   const menu = useMenu();
   // Read as the menu renders, so an open menu follows the branch as it is now (its list read, its parent deleted).
   const rows = useRef<() => MenuItem[]>(() => []);
-  if (branch) rows.current = () => canvasBranchRows(branch, { chatShowsIt, ai, reading });
-  if (!branch) return null;
+  rows.current = () => canvasBranchRows(branch, { chatShowsIt, ai, reading });
   const name = branchName(branch);
   return (
     <>

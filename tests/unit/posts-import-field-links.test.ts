@@ -13,6 +13,7 @@ import { normalizeLink } from '@engine/values';
 import { resolveLink } from '@generator/index';
 import { linkToTarget, MAX_LINK_QUERY } from '@shared/richtext';
 import { sectionLinkShape } from '@engine/page-links';
+import type { EditOperation } from '@shared/ops';
 import type { ProjectState } from '@shared/types';
 import { readWordPress } from '../../src/main/posts-import/wxr';
 import { knownPosts, planOperations, planPostImport, readerPages, selectPlan } from '../../src/main/posts-import/plan';
@@ -216,5 +217,59 @@ describe('a link field’s link to a page with a query (#6136)', () => {
       type: 'url',
       target: 'https://example.com/'
     });
+  });
+});
+
+describe('a required field of the collection', () => {
+  /** The site's posts with their link field required, as an earlier import made it. */
+  const requiring = async (items: string[]) => {
+    const state = createStarterState('business', 'Studio', false);
+    const first = planPostImport(state, await read(state, true, items), '2026-12-14', { customFields: ['viewing_url'] });
+    const after = applyOperations(state, planOperations(first, new Map())).state;
+    const fields = after.collections.posts.settings.fields as Record<string, object>;
+    return applyOperations(after, [
+      { type: 'collection.update', collectionId: 'posts', fields: { viewingUrl: { ...fields.viewingUrl, required: true } } }
+    ] as unknown as EditOperation[]).state;
+  };
+  const plain = (id: number, title: string, slug: string) => item(id, 'property', title, slug, `https://old.example/property/${slug}/`);
+  const cottage = property(3, 'Mill cottage', 'mill-cottage', 'https://venue.example/viewings/?ref=3');
+  const definition = acfField(901, 'field_viewing', 'Request a viewing', 'viewing_url', 'url');
+
+  it('keeps a post without it as a draft the review names, and publishes the rest, one linking to a later post too', async () => {
+    const state = await requiring([cottage, definition]);
+    const items = [
+      property(2, 'Garden house', 'garden-house', 'https://old.example/property/old-barn/'),
+      property(4, 'Old barn', 'old-barn', 'https://venue.example/barn/'),
+      plain(5, 'Boat shed', 'boat-shed'),
+      definition
+    ];
+    const plan = planPostImport(state, await read(state, true, items), '2026-12-14', { customFields: ['viewing_url'] });
+    expect(plan.problems).toEqual([]);
+    const planned = (t: string) => plan.posts.find((p) => p.title === t)!;
+    expect(planned('Boat shed')).toMatchObject({ draft: true, draftReason: 'Request a viewing is required and has nothing in it' });
+    expect(planned('Garden house').draftReason).toBeUndefined();
+    const after = applyOperations(state, planOperations(plan, new Map())).state;
+    const drafts = Object.values(after.collections.posts.entries).map((e) => [e.title, e.draft]);
+    expect(Object.fromEntries(drafts)).toMatchObject({
+      'Garden house': false,
+      'Old barn': false,
+      'Boat shed': true,
+      'Mill cottage': false
+    });
+  });
+
+  it('is never taken from a post already here that the export no longer gives it', async () => {
+    const state = await requiring([cottage, definition]);
+    const items = [
+      plain(3, 'Mill cottage', 'mill-cottage'),
+      property(4, 'Old barn', 'old-barn', 'https://venue.example/barn/'),
+      definition
+    ];
+    const plan = planPostImport(state, await read(state, true, items), '2026-12-14', { customFields: ['viewing_url'] });
+    const here = plan.posts.find((p) => p.title === 'Mill cottage')!;
+    expect(here.notes).toContain('Its Request a viewing stays as it is here: the export has none, and the field is required.');
+    const after = applyOperations(state, planOperations(selectPlan(plan, 'update'), new Map())).state;
+    const entry = Object.values(after.collections.posts.entries).find((e) => e.title === 'Mill cottage')!;
+    expect(entry).toMatchObject({ draft: false, values: { viewingUrl: { target: 'https://venue.example/viewings/?ref=3' } } });
   });
 });

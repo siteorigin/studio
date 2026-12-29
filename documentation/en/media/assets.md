@@ -100,7 +100,7 @@ With pictures selected you can:
 - choose **Convert** to [change their format](help:media.edit-images#convert)
 - choose **Remove** to delete the ones nothing uses
 
-**Convert** and **Remove** show how many pictures they affect. Neither works in [Content mode](help:together.content-mode#blocked).
+**Convert** and **Remove** show how many pictures they affect. Neither works while the [design is locked](help:together.content-mode#blocked).
 
 Pictures in use are kept. If you selected pictures and then changed the search or filters, the hidden ones are not changed until you show them again. Choose **Done** to finish.
 
@@ -125,7 +125,7 @@ There are three ways:
 - Open the picture in Assets and choose **Place on page**, or **Add as new section** when that is what's offered. The text beside the button says where it will go.
 - Start from the page and [replace the picture there](help:editing.first-edits#replace-picture). In its image field you can also drop a file from your computer, import one or search for a stock photo. If a picture is open in Assets, the list offers it first as **Use** and its name, marked **Selected in Assets**.
 
-The first two work in Edit with a page open, not in Preview, while the AI is working or while you edit a component or collection layout. In [Content mode](help:together.content-mode#blocked) you can put a picture in an image that is already on the page, but you can't add a new image. In a read-only project you can't place pictures at all. A picture with a missing file can't be placed until you repair it. If you remove a picture from a place, it stays in Assets.
+The first two work in Edit with a page open, not in Preview, while the AI is working or while you edit a component or collection layout. While the [design is locked](help:together.content-mode#blocked) you can put a picture in an image that is already on the page, but you can't add a new image. In a read-only project you can't place pictures at all. A picture with a missing file can't be placed until you repair it. If you remove a picture from a place, it stays in Assets.
 
 What happens to the alt text depends on how you change the picture:
 
@@ -154,7 +154,7 @@ Choose the option that matches what you have:
 
 To replace a picture with a HEIC or TIFF photo, or one over 25 MB, use **Add images** first, then **Replace everywhere…**.
 
-In [Content mode](help:together.content-mode#allowed) you can only use **Replace everywhere…**. The picture must be used in only one place, as an image on a page or in the shared header or footer. A post's picture, a background or a sharing image doesn't count. Unlock the design for the rest.
+While the [design is locked](help:together.content-mode#allowed) you can only use **Replace everywhere…**. The picture must be used in only one place, as an image on a page or in the shared header or footer. A post's picture, a background or a sharing image doesn't count. If the editor's sample shop shows the picture too, **Replace everywhere…** changes only the place on the page. Unlock the design for the rest.
 
 You can undo a replacement. The change reaches the live site the next time you publish.
 
@@ -193,7 +193,7 @@ Open an unused file and choose **Remove image**, **Remove video**, **Remove reco
 
 To clear out many pictures, choose **Unused** on the **Images** tab. Look through them first: a picture you plan to use later counts as unused. Then choose the button that removes them, such as **Remove all 12**. They go at once, without a question first.
 
-You can't remove files in [Content mode](help:together.content-mode#blocked).
+You can't remove files while the [design is locked](help:together.content-mode#blocked).
 
 You can undo removing files. Removing a file here doesn't free disk space right away, because Undo still needs it. See [freeing space](help:media.assets#storage).
 
@@ -225,6 +225,8 @@ When there is something to clear, a **Free** button shows how much. Clearing del
 
 **You can lose more Undo steps than the removed files need.** Studio drops steps from the ends of the history only. Every Undo step from the oldest up to the newest one that needs a deleted file goes, and so does every Redo step from the first one that needs a deleted file onward. That includes edits that have nothing to do with the files, and it can be all your steps.
 
-Choose the button to see how many steps go and which ones. Then choose **Free** again to confirm, or **Cancel** to keep them. See [how far back Undo goes](help:history.undo-and-steps#limits).
+The designs Studio keeps for recent AI replies can go too, if they use a deleted file. You can then no longer [branch](help:ai.branches-and-variations) from those replies.
+
+Choose the button to see which steps go, and how many replies lose their design. Then choose **Free** again to confirm, or **Cancel** to keep them. See [how far back Undo goes](help:history.undo-and-steps#limits).
 
 You can't do it in a read-only project, while the AI is working or while Project health has file conflicts to resolve.

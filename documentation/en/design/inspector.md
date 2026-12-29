@@ -23,7 +23,7 @@ The heading names the selection and says what it is, such as a basic element, on
 - **Component**: actions on a placed component, and how many times it is used.
 - **Advanced**: the HTML tag, anchor ID, motion and other less common settings.
 
-A section is left out when the selection has nothing for it. In Content mode, the design sections are hidden.
+A section is left out when the selection has nothing for it. While the design is locked, the design sections are hidden.
 
 ## Buttons in the Inspector heading {#header}
 

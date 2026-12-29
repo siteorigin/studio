@@ -300,6 +300,7 @@ export abstract class ConversationStore {
     // A fork whose parent is no longer listed says so (#5166): it is whole without it, and keeps its family.
     const listed = new Set(summaries.map((s) => s.id));
     for (const s of summaries) if (s.lineage && !listed.has(s.lineage.parentId)) s.lineage.parentDeleted = true;
+    for (const s of summaries) if (session?.branchHead?.(s.id)) s.ownDesign = true;
     if (opts.design && session?.branchDesignSwatches) {
       for (const s of summaries) {
         // A comparison that fails leaves its row without a design: the list is never lost for it.

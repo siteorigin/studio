@@ -6,7 +6,18 @@
  * not asked for less motion, and every transition finishes at once for those who have.
  */
 import { canonicalStyleValue, partStyleControls } from './styles';
-import { styleScopeKey, type ComponentDefinition, type ResponsiveStyles, type StyleScope, type StyleState, type StyleValue } from './types';
+import { responsiveScopesAt } from './responsive-scopes';
+import { canonicalTransition, isTransitionValue, presetTransitionLayers } from './transitions';
+import {
+  isContainerScope,
+  styleScopeKey,
+  type ComponentDefinition,
+  type ResponsiveStyles,
+  type StyleScope,
+  type StyleState,
+  type StyleValue,
+  type TransitionLayer
+} from './types';
 
 export const HOVER_PRESETS = ['lift-card', 'zoom-image', 'underline-link'] as const;
 export type HoverPreset = (typeof HOVER_PRESETS)[number];
@@ -71,10 +82,79 @@ export const hoverPresetProps = (preset: HoverPreset): string[] => [...new Set(R
 const same = (a: StyleValue | undefined, b: StyleValue): boolean =>
   a !== undefined && JSON.stringify(canonicalStyleValue(a)) === JSON.stringify(canonicalStyleValue(b));
 
-/** Whether one rule of a preset holds its value in `styles`, at `scope`. */
+const sameLayer = (a: TransitionLayer, b: TransitionLayer): boolean =>
+  JSON.stringify(canonicalTransition({ transitions: [a] })) === JSON.stringify(canonicalTransition({ transitions: [b] }));
+
+/** Whether one rule of a preset holds its value in `styles`, at `scope`: what eases, as one entry of the list there. */
 export function presetRuleHolds(styles: ResponsiveStyles | undefined, scope: StyleScope, rule: PresetRule): boolean {
   const bucket = styles?.[styleScopeKey(scope, rule.state)];
-  return !!bucket && typeof bucket === 'object' && Object.hasOwn(bucket, rule.property) && same(bucket[rule.property], rule.value);
+  if (!bucket || typeof bucket !== 'object' || !Object.hasOwn(bucket, rule.property)) return false;
+  const value = bucket[rule.property];
+  if (isTransitionValue(value) && isTransitionValue(rule.value))
+    return rule.value.transitions.every((entry) => value.transitions.some((l) => sameLayer(l, entry)));
+  return same(value, rule.value);
+}
+
+type Sources = readonly (ResponsiveStyles | undefined)[];
+
+/** The transitions `sources` (strongest first) give at `scopes`, a preset named by one word read as the list it is. */
+function transitionsAt(sources: Sources, scopes: readonly StyleScope[]): TransitionLayer[] {
+  const first = (property: string) => sources.flatMap((styles) => scopes.map((s) => styles?.[s]?.[property])).find((v) => v !== undefined);
+  const value = first('transition');
+  if (isTransitionValue(value)) return value.transitions;
+  if (typeof value !== 'string') return [];
+  const [duration, easing] = [first('transitionDuration'), first('transitionEasing')];
+  return presetTransitionLayers(
+    value.trim(),
+    typeof duration === 'number' ? duration : undefined,
+    typeof easing === 'string' ? easing : undefined
+  );
+}
+
+/** The sizes whose styles reach `scope`, its own first. */
+const reaching = (scope: StyleScope): StyleScope[] =>
+  scope === 'base' || isContainerScope(scope) ? [scope] : [...responsiveScopesAt(scope)].reverse();
+
+/** The one entry a preset adds to what eases. */
+const presetEntry = (preset: HoverPreset): TransitionLayer =>
+  RECIPES[preset].flatMap((r) => (isTransitionValue(r.value) ? r.value.transitions : []))[0];
+
+/**
+ * The transitions `sources` give at `scopes` beside the preset's: without the first entry like its own where the preset
+ * is on in the styles they come from. Any other such entry is the author's.
+ */
+function authoredAt(sources: Sources, scopes: readonly StyleScope[], preset: HoverPreset): TransitionLayer[] {
+  const layers = [...transitionsAt(sources, scopes)];
+  const from = sources
+    .flatMap((styles) => scopes.map((scope) => ({ styles, scope })))
+    .find((x) => x.styles?.[x.scope]?.transition !== undefined);
+  const at = layers.findIndex((l) => sameLayer(l, presetEntry(preset)));
+  if (from && at >= 0 && hoverPresetMatch(from.styles, preset, from.scope) !== 'none') layers.splice(at, 1);
+  return layers;
+}
+
+/**
+ * What eases once a preset is on at `scope`: its own entry, then every transition the element already has there, which
+ * keep their timing where both name a property, as CSS takes the later one. An entry of the author's like the preset's
+ * is kept beside it, so removing the preset leaves theirs. Transitions turned off at `scope` itself are remembered as a
+ * hidden copy of the entry, since a list of the preset's alone would read as if nothing had been set there.
+ * `sources`: the element's own styles, the strongest first (one item's, then those every item shares).
+ */
+export function transitionWithPreset(sources: Sources, preset: HoverPreset, scope: StyleScope): StyleValue {
+  const entry = presetEntry(preset);
+  const turnedOff = sources[0]?.[scope]?.transition !== undefined && !transitionsAt([sources[0]], reaching(scope)).length;
+  return { transitions: [entry, ...(turnedOff ? [{ ...entry, hidden: true }] : authoredAt(sources, reaching(scope), preset))] };
+}
+
+/** What is left of the list at `scope` once the preset's entry goes; null when that is only what shows there without it. */
+export function transitionWithoutPreset(sources: Sources, preset: HoverPreset, scope: StyleScope): StyleValue | null {
+  const [own, ...shared] = sources;
+  const left = authoredAt([own], [scope], preset);
+  const { [scope]: _here, ...elsewhere } = own ?? {};
+  const under = authoredAt([elsewhere, ...shared], reaching(scope), preset);
+  if (!left.length || (left.length === under.length && left.every((l, i) => sameLayer(l, under[i])))) return null;
+  // Transitions were turned off here before the preset, and are again.
+  return { transitions: left.length === 1 && sameLayer(left[0], { ...presetEntry(preset), hidden: true }) ? [] : left };
 }
 
 /**

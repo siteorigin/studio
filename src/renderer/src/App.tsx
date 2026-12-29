@@ -48,6 +48,7 @@ import {
   forwardedCursorChatRuns,
   forwardedKeyRuns,
   forwardedVisitorStep,
+  historyOwner,
   menuHistoryOwner,
   type HistoryContext
 } from './lib/history';
@@ -393,6 +394,13 @@ export function App() {
         if (owner === 'text') void (action === 'redo' ? api.edit.redo() : api.edit.undo());
         // The writer's own step of what its text shows (an empty table, #6301) is newer than anything of the project's.
         else if (owner === 'project' && !(action === 'undo' && runWriterShownUndo())) projectHistory(action);
+      }),
+      // Edit → Cut, Copy, Paste and Delete chosen from the menu: the selected sections and elements' where their keys are
+      // the editor's, and otherwise the focused text's, a dialog's or Welcome's too.
+      api.on('menu:edit', ({ action }) => {
+        if (getState().leaving) return;
+        const ours = getState().screen === presented && historyOwner(historyContext()) === 'project';
+        if (!(ours && editorModule()?.runEditMenu(action))) void api.edit.native(action).catch(() => undefined);
       }),
       // While the preview frame has focus, the editor's own keydown handler cannot see keys; the main
       // process forwards the real key presses instead. In Preview the page is the visitor's.

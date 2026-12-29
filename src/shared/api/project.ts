@@ -109,12 +109,23 @@ export interface CanvasBranch {
   known: boolean;
 }
 
+/**
+ * The site shows a design that opening a conversation put there, in place of the one the author was working on:
+ * `insteadOf` is the conversation that one is in, null when it is in none now. It holds, whatever is changed on it or
+ * whichever new conversation carries on from it, until the author opens that conversation again or publishes.
+ */
+export interface OpenedDesign {
+  insteadOf: string | null;
+}
+
 export interface ProjectSnapshot {
   dir: string;
   /** The running preview shows the shop as visitors see it without a store (#6474, shared/shop-view.ts); else samples. */
   shopView?: 'visitors';
   state: ProjectState;
   revision: number;
+  /** In a live session's guest's editor alone: the host's site has a password set, whose record guests are not sent. */
+  sitePasswordSet?: true;
   history: HistoryInfo;
   diagnostics: Diagnostic[];
   runtime: RuntimeState;
@@ -239,6 +250,8 @@ export interface ProjectSnapshot {
   designOwner?: string;
   /** Set when the site holds a design no conversation is known to have (a switch that couldn't read its design, say). */
   designUnknown?: true;
+  /** Set while the site shows a design that opening a conversation put there: publishing asks first. */
+  openedDesign?: OpenedDesign;
   /**
    * How many times another conversation's design has been put on the site (#5406). An export or a publish sends the
    * count it was asked for on as `designSeen`, and stops if another design landed before the project is captured.
@@ -666,6 +679,8 @@ export interface ReclaimPlan {
   /** Undo and redo steps that stay. */
   keptUndo: number;
   keptRedo: number;
+  /** Recent AI replies whose kept design goes, as it names a deleted file: none can be branched from afterwards. */
+  replies: number;
 }
 
 /** What the open project's media and undo history take on disk. */

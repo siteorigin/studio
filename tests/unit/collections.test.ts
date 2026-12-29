@@ -14,7 +14,7 @@ import { normalizeLink, normalizeRichText } from '@engine/values';
 import { EngineError } from '@engine/tree';
 import { entryLinkUses, pageLinkUses } from '@engine/page-links';
 import { validateState } from '@pipeline/validate';
-import { entryPickerLabel, orderedEntries, routeOwners } from '@shared/collections';
+import { entryPickerLabel, orderWithNewEntry, orderedEntries, routeOwners } from '@shared/collections';
 import { byPublication } from '@shared/entry-feed';
 import { todayDate } from '@shared/dates';
 import { featuredPicture } from '@shared/entry-fields';
@@ -454,7 +454,7 @@ describe('collections', () => {
     expect(orderedEntries({ ...posts, entries })).toEqual(before);
   });
 
-  it('orders entries newest first, or in a chosen order that new entries join at the end', () => {
+  it('orders entries newest first, or in a chosen order that a new article joins by its date', () => {
     let s = blog();
     const ids = (st: ProjectState) => orderedEntries(st.collections.posts).map((e) => e.id);
     expect(ids(s)).toEqual(['en_spring', 'en_winter']);
@@ -464,7 +464,8 @@ describe('collections', () => {
     s = run(s, { type: 'entry.reorder', collectionId: 'posts', entryIds: ['en_spring', 'en_winter'] });
     expect(s.collections.posts.settings.entryOrder).toEqual(['en_spring', 'en_winter']);
     s = run(s, { type: 'entry.create', collectionId: 'posts', entryId: 'en_third', title: 'Third', publishedAt: '2030-01-01' });
-    expect(ids(s)).toEqual(['en_spring', 'en_winter', 'en_third']);
+    // The one put first stays first; the newest leads the rest.
+    expect(ids(s)).toEqual(['en_spring', 'en_third', 'en_winter']);
     expect(() => apply(s, [{ type: 'entry.reorder', collectionId: 'posts', entryIds: ['en_spring', 'en_winter'] }])).toThrow(
       /exactly once/
     );
@@ -533,6 +534,27 @@ describe('collections', () => {
     s = run(s, { type: 'entry.reorder', collectionId: 'posts', entryIds: null });
     expect(s.collections.posts.settings).not.toHaveProperty('entryOrder');
     expect(ids(s)).toEqual(['en_third', 'en_spring']);
+  });
+
+  it('puts a new entry of a chosen order where its readers expect it', () => {
+    const order = (c: ProjectState['collections'][string], ids: string[], id: string) => orderWithNewEntry(c, ids, id);
+    const dated = (dates: Record<string, string>) => {
+      const posts = structuredClone(blog().collections.posts);
+      posts.entries = Object.fromEntries(
+        Object.entries(dates).map(([id, publishedAt]) => [id, { ...posts.entries.en_winter, id, title: id, publishedAt }])
+      );
+      return posts;
+    };
+    const posts = dated({ en_a: '2026-01-01', en_b: '2026-02-01', en_c: '2026-03-01', en_new: '2026-04-01', en_old: '2025-01-01' });
+    expect(order(posts, ['en_c', 'en_b', 'en_a'], 'en_new')).toEqual(['en_new', 'en_c', 'en_b', 'en_a']);
+    expect(order(posts, ['en_a', 'en_c', 'en_b'], 'en_new')).toEqual(['en_a', 'en_new', 'en_c', 'en_b']);
+    // Older than all of them, it goes last.
+    expect(order(posts, ['en_c', 'en_b', 'en_a'], 'en_old')).toEqual(['en_c', 'en_b', 'en_a', 'en_old']);
+    // An order that runs oldest first goes on so.
+    expect(order(posts, ['en_a', 'en_b', 'en_c'], 'en_new')).toEqual(['en_a', 'en_b', 'en_c', 'en_new']);
+    // Records have no date to go by.
+    const records = { ...posts, settings: { ...posts.settings, kind: 'structured' as const } };
+    expect(order(records, ['en_c', 'en_b', 'en_a'], 'en_new')).toEqual(['en_c', 'en_b', 'en_a', 'en_new']);
   });
 
   it('assigns terms and custom field values, and settles entries when groupings and fields change', () => {

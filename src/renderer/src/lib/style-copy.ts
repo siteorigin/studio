@@ -28,6 +28,7 @@ import { CONTAINER_SCOPES, STYLE_STATES, isContainerScope, parseStyleScopeKey, s
 import { RESPONSIVE_SCOPES, SCOPE_LABELS, responsiveScopesAt } from '@shared/responsive-scopes';
 import {
   CONTAINER_SCOPE_LABEL,
+  INSET_SIDES,
   STYLE_PROP_MAP,
   containerStyleError,
   canonicalStyleValue,
@@ -209,8 +210,10 @@ export interface PasteRow {
 /** A row's identity in a review: the part it lands on and the property. */
 export const pasteRowKey = (r: { part: string | null; property: string }) => `${r.part ?? ''}:${r.property}`;
 
-/** Where a style sits in its parent rather than how it looks: a paste starts with these left out. */
-export const PLACEMENT_PROPS: readonly string[] = ['gridArea', 'columnStart', 'columnSpan', 'rowSpan', 'order'];
+/** An element's place in the grid or stack around it, which the inspector offers on any part that sits in one. */
+const PARENT_PLACEMENT_PROPS: readonly string[] = ['gridArea', 'columnStart', 'columnSpan', 'rowSpan', 'order'];
+/** Where an element sits on the page or in its parent rather than how it looks: a paste starts with these left out. */
+export const PLACEMENT_PROPS: readonly string[] = ['position', ...INSET_SIDES, 'zIndex', ...PARENT_PLACEMENT_PROPS];
 
 export interface PastePlan {
   /** Null when the selection takes no style changes. */
@@ -708,7 +711,7 @@ export function planStylePaste(
       else if (property === 'customCss') skip('Custom CSS can set several properties at once, so it isn’t pasted. Copy it by hand.');
       // A placement takes spans and Order whatever its design lists: they place it in the box around it. Whether that box
       // is a grid or stack can change with this same paste, and outside one they do nothing. (An element's own set offers them.)
-      else if (!variable && !target.offered.includes(property) && !(target.partId && PLACEMENT_PROPS.includes(property)))
+      else if (!variable && !target.offered.includes(property) && !(target.partId && PARENT_PLACEMENT_PROPS.includes(property)))
         skip(
           `${destination.kind === 'section' ? `${destination.label}’s ${target.label.toLowerCase()}` : destination.label} doesn’t offer ${label.toLowerCase()}.`
         );

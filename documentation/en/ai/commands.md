@@ -38,7 +38,7 @@ Press **Cmd+K** (Ctrl+K on Windows and Linux) and type part of a name:
 - **New AI conversation**: starts with no messages, from the design on the canvas.
 - **Find, rename or delete AI conversations…**: opens **AI conversations**.
 - **Switch AI chats and branches…**: returns to a draft or another design.
-- **Compare AI designs…**: compares the conversation's branches.
+- **Design Variations**: compares the conversation's branches.
 - **AI chat guide**: shows what the assistant can change.
 - **Ask AI a question…**: opens the chat in **Ask** mode.
 - **Edit whole site with AI…**: opens the chat in **Edit**, with **Whole site** as the target.

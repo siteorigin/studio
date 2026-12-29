@@ -88,8 +88,8 @@ export async function readDeclaredEnvNames(dir: string): Promise<string[]> {
  * The project's .env as it is on disk, or null when there is none. Read through the file opened, never a link put in its
  * place since it was looked at: what is read goes to a host, or into a website's build.
  */
-async function readLocalDotenv(dir: string): Promise<string | null> {
-  const { abs, kind } = plainAt(dir, LOCAL_ENV_FILE);
+async function readLocalDotenv(dir: string, file = LOCAL_ENV_FILE): Promise<string | null> {
+  const { abs, kind } = plainAt(dir, file);
   if (kind === 'missing') return null;
   const handle = await fs
     .open(abs, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0))
@@ -225,6 +225,46 @@ export async function readPublicEnvValues(
     else values[name] = value;
   }
   return { values, missing };
+}
+
+/** A private variable's value in one of the project's .env files: for the main process alone, never shown or logged. */
+export interface PrivateEnvValue {
+  name: string;
+  /** The file that sets it. */
+  from: string;
+  value: string;
+}
+
+/**
+ * Every private value the project's .env files set (.env, and those read in its place in development or a build), to
+ * search a website for: none whose name starts with PUBLIC_, nor one a public variable is given too. One made from
+ * another variable is left out, as what it is made from is searched for itself. `unread` names the files that are
+ * there and couldn't be read.
+ */
+export async function readPrivateEnvValues(dir: string): Promise<{ values: PrivateEnvValue[]; unread: string[] }> {
+  const all: PrivateEnvValue[] = [];
+  const unread: string[] = [];
+  for (const from of [LOCAL_ENV_FILE, ...LOCAL_ENV_OVERRIDES, '.env.production', '.env.production.local']) {
+    let text: string | null;
+    try {
+      text = await readLocalDotenv(dir, from);
+    } catch {
+      unread.push(from);
+      continue;
+    }
+    if (text === null) continue;
+    for (const [name, raw] of Object.entries(parseEnv(text)))
+      if (typeof raw === 'string' && !/(^|[^\\])\$(\{|[A-Za-z_])/.test(raw)) all.push({ name, from, value: raw.replace(/\\\$/g, '$') });
+  }
+  const open = new Set(all.filter((v) => isPublicEnvName(v.name)).map((v) => v.value));
+  const seen = new Set<string>();
+  const values = all.filter((v) => {
+    const key = JSON.stringify([v.name, v.value]);
+    if (isPublicEnvName(v.name) || open.has(v.value) || seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+  return { values, unread };
 }
 
 /** A .env value made from another variable (`${OTHER}`), which is not sent to a host as it is. */

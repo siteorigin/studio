@@ -469,9 +469,7 @@ describe.skipIf(!browserInstalled)('what Pages offers each person (#2723)', { ti
       expect(await form(page).count()).toBe(0);
       await expect
         .poll(() => page.evaluate<string[]>('window.store.getState().toasts.map((t) => t.text)'))
-        .toContain(
-          'Adding a page changes how the site is arranged. Content mode protects the site’s design: unlock design editing to change it.'
-        );
+        .toContain('Adding a page changes how the site is arranged. The design is locked: unlock design editing to change it.');
       const find = page.getByRole('textbox', { name: 'Find a page by title or address' });
       await find.fill('zzz nothing');
       await page.locator('.pages-empty').waitFor();

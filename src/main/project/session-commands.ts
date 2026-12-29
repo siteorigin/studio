@@ -191,7 +191,7 @@ export function setEditingMode(session: CommandsHost, mode: 'full' | 'content'):
       return {
         ok: false,
         revision: session.revision,
-        error: { code: 'BUSY', message: 'Stop the AI before changing Content mode.', recoverable: true }
+        error: { code: 'BUSY', message: 'Stop the AI before locking or unlocking the design.', recoverable: true }
       };
     const blocked = await session.writeBlocked();
     if (blocked) return blocked;
@@ -201,7 +201,7 @@ export function setEditingMode(session: CommandsHost, mode: 'full' | 'content'):
     try {
       await session.persist(
         { ...session.state, manifest: mode === 'content' ? { ...manifest, editingMode: 'content' } : manifest },
-        { label: mode === 'content' ? 'Turn on Content mode' : 'Unlock design editing', history: false, source: 'user' }
+        { label: mode === 'content' ? 'Lock design' : 'Unlock design editing', history: false, source: 'user' }
       );
     } catch (e) {
       if (e instanceof DiskConflictError) return { ok: false, revision: session.revision, error: session.diskConflict(e) };

@@ -30,6 +30,7 @@ import { api, commitOps, getState, trackHistory, useStore } from '../../store';
 import { viewRole } from '../../lib/remote-session';
 import { openSiteSettings, siteSettingsGroups } from '../../lib/site-settings';
 import { useScheduleTick } from '../../lib/schedule-tick';
+import { listOf } from '../../lib/list-of';
 import { Segmented } from '../../components/ui';
 import type { MigrationSeo } from '../../lib/migration-seo';
 import { MigrationCleanup, type CleanupLeaving } from './MigrationCleanup';
@@ -194,10 +195,12 @@ export function WordpressMigration({
       setBusy(false);
     }
   };
+  // Said of those counted alone while others' old addresses are not known.
+  const some = parity.unverified || parity.unknownArchives.length ? 'counted ' : '';
   return (
     <section
       ref={section}
-      className={`health-group wordpress-migration ${counts.unmapped || parity.unverified || parity.replaced || seo?.counts.attention || cleanup.some((r) => !r.resolved) ? 'warn' : 'quiet'}`}
+      className={`health-group wordpress-migration ${counts.unmapped || parity.unverified || parity.unknownArchives.length || parity.replaced || seo?.counts.attention || cleanup.some((r) => !r.resolved) ? 'warn' : 'quiet'}`}
       aria-labelledby={`${id}-head`}
       data-group="wordpress-migration"
     >
@@ -227,6 +230,12 @@ export function WordpressMigration({
           {`${parity.unverified.toLocaleString('en')} imported ${parity.unverified === 1 ? 'item’s old URL is' : 'items’ old URLs are'} unverified and not counted here: the database didn’t say where the old site put ${parity.unverified === 1 ? 'its post type' : 'their post types'}. Once you know ${parity.unverified === 1 ? 'it' : 'them'}, add a redirect in Redirects to keep ${parity.unverified === 1 ? 'it' : 'them'} working.`}
         </p>
       )}
+      {parity.unknownArchives.length > 0 && (
+        // Archives whose old addresses the import could only guess at, or not know: none of the counts below has them.
+        <p className="health-note" data-testid="migration-unknown-archives">
+          {`The old archive pages for ${listOf(parity.unknownArchives)} are not counted here, because the import didn’t say where the old site put them. Open one on the old site to see its address, then try that path in Redirects.`}
+        </p>
+      )}
       {total === 0 ? (
         <p className="health-note">The import named none of the old site’s URLs.</p>
       ) : (
@@ -234,7 +243,7 @@ export function WordpressMigration({
           <p className="health-note">
             {counts.unmapped
               ? `${(total - counts.unmapped).toLocaleString('en')} of ${total.toLocaleString('en')} ${total === 1 ? 'URL works' : 'URLs work'} on the website ${when}. Visitors to an unmapped one would not find what was there.`
-              : `${total === 1 ? 'The URL works' : `All ${total.toLocaleString('en')} URLs work`} on the website ${when}.`}
+              : `${total === 1 ? `The ${some}URL works` : `All ${total.toLocaleString('en')} ${some}URLs work`} on the website ${when}.`}
           </p>
           {parity.replaced > 0 && (
             // Working, but not with what was imported for them (#6100): fine when meant, so said, not counted as lost.

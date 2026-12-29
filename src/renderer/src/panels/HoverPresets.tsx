@@ -26,7 +26,8 @@ export interface HoverPresetsAt {
   subject?: string;
 }
 
-const HINT = 'Writes the hover and focus styles for you, in one step you can undo. Visitors who ask for reduced motion see no movement.';
+const HINT =
+  'Writes the hover and focus styles for you, in one step you can undo, and keeps your own Animate changes. Visitors who ask for reduced motion see no movement.';
 
 /**
  * Named hover effects for a card, a picture or a text link (#3492). The one whose styles are all set shows as chosen;

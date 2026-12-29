@@ -44,6 +44,7 @@ These arrive as drafts, off the website until you publish them:
 - drafts, scheduled posts and posts pending review, and any with a status Studio does not know
 - private and password-protected posts and pages
 - posts without a date
+- posts without a value for a field the collection marks **Required**
 - posts and pages whose text could not be read, or is longer than an entry or page holds
 - posts and pages whose text and builder layout differ, when the file cannot say which one visitors saw
 - posts and pages whose Elementor layout hides content that the text brought in its place may show

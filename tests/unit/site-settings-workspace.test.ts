@@ -309,7 +309,7 @@ describe('who has Site settings', () => {
       expect(siteSectionShown('site-shopify'), role).toBe(false);
       expect(openProjectSettings('notes'), role).toBe(false);
       expect(getState(), role).toMatchObject({ leftTab: 'pages', workspace: null });
-      expect(getState().toasts.at(-1)?.text, role).toBe('The project’s brief and handover note are the host’s.');
+      expect(getState().toasts.at(-1)?.text, role).toBe('The project’s brief and welcome note are the host’s.');
       // Nor any way to it from the Command Menu.
       for (const id of ['brief', 'brief-notes', 'handover', 'content-mode'])
         expect(guestCommand(id, role, true), `${role} ${id}`).toBe(false);

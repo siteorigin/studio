@@ -62,7 +62,7 @@ If the style is written into custom CSS, change that CSS first. The style's row 
 
 A token named like one of the theme's styles sets that style. For example, `color.brand` sets **Brand** and `spacing.md` sets the medium spacing step. The rest are added to **Yours**.
 
-Nothing changes until you apply, and one undo takes the whole import back. **Import tokens…** is unavailable while a project is read-only, and isn't there in Content mode or for a guest in a live session.
+Nothing changes until you apply, and one undo takes the whole import back. **Import tokens…** is unavailable while a project is read-only, and isn't there while the design is locked or for a guest in a live session.
 
 **Choose another file…** starts the review again with a different file. A dark file you added stays, so remove it if it doesn't belong to the new one.
 

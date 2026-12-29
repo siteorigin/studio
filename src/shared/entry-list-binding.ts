@@ -54,7 +54,7 @@ function requiredCellProblem(cell: ListFieldCellSchema, target: ScalarPropSchema
     return `“${target.label}” is required, but “${cell.label}” is ${cell.type === 'string' ? 'text' : `a ${cell.type}`}, which can show as nothing`;
   return guaranteesValue(cell)
     ? null
-    : `“${target.label}” is required, but “${cell.label}” can be empty: make it required in the collection's settings`;
+    : `“${target.label}” is required, but “${cell.label}” can be empty: tick Required for it first (Content, the collection’s options, Collection settings: only the person editing the site can)`;
 }
 
 /** Whether a cell can fill an item field, its being required included. */

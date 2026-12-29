@@ -578,13 +578,14 @@ describe.skipIf(!browserInstalled)('Publish changes in the toolbar (#2650)', { t
         {
           id: 'hd_aaaaaaaaaaaaaaaaaaaaaaaa',
           name: 'Staging',
+          provider: 'netlify',
           host: 'Netlify',
           site: 'test-studio',
           state: 'live',
           url: 'https://staging--test-studio.netlify.app/',
           publishedAt: '2026-11-30T09:00:00.000Z'
         },
-        { id: 'hd_bbbbbbbbbbbbbbbbbbbbbbbb', name: 'Client Review', host: 'Netlify', site: 'review', state: 'never' }
+        { id: 'hd_bbbbbbbbbbbbbbbbbbbbbbbb', name: 'Client Review', provider: 'netlify', host: 'Netlify', site: 'review', state: 'never' }
       ]
     });
     await page.getByTestId('publish-state').click();

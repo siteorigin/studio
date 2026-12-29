@@ -246,9 +246,9 @@ function SwitcherPopover({
   }, [opening, edited, ended]);
   const list = listed && 'list' in listed ? listed.list : null;
   const organization = listed && 'list' in listed ? listed.organization : null;
-  // Once the project has branches, opening a row can change the canvas as well as the chat: said before a row is picked,
+  // Once another row has a design of its own, opening it can change the canvas as well as the chat: said before a row is picked,
   // as the conversation manager says it, rather than only by the notice after.
-  const branched = !!open.lineage || !!list?.some((c) => !!c.lineage);
+  const branched = !!open.lineage || !!list?.some((c) => !!c.lineage || (!!c.ownDesign && c.id !== open.id));
   // The open conversation as the tree knows it: listed, or, new and unsaved, as it is.
   const openRow = useMemo(
     () =>

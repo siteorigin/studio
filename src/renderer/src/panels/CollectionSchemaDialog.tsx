@@ -44,6 +44,7 @@ import {
   defaultEntryType,
   typePhrase
 } from '@shared/entry-structured-data';
+import { runsOnNode } from '@shared/deploy-target';
 import { RECORD_CARD_FACTS, isFactField } from '@shared/entry-feed';
 import { api, claimRefusals, commitOps, confirmDialog, getState, useStore } from '../store';
 import { ChoiceField, Facts, Field, Modal, SwitchRow, useMenu } from '../components/ui';
@@ -53,6 +54,7 @@ import {
   ADDABLE_CELL_TYPES,
   FIELD_TYPE_LABELS,
   addCell,
+  canRequire,
   cellProblems,
   draftCardChoice,
   draftCardFields,
@@ -88,6 +90,7 @@ import {
   type ListCellType,
   type SchemaDraft
 } from '@shared/content';
+import { taxonomyRemovalProblem } from '@engine/terms';
 import { isImeComposing } from '../lib/ime';
 import {
   collectionLanguage,
@@ -132,6 +135,8 @@ function placeOf(route: string | undefined, detail: boolean, archive: boolean): 
   if (!detail) return 'Lists only';
   return route ? (archive ? route : `in ${route}`) : '';
 }
+
+const isRequired = (s: CollectionFieldSchema): boolean => 'required' in s && !!s.required;
 
 /** The names of a saved list field's own fields (its cells), which a new one's name must not take; none for another kind. */
 const listFieldsOf = (f: CollectionFieldSchema | undefined) => (f?.type === 'list' ? (f.fields ?? {}) : {});
@@ -328,6 +333,17 @@ export function CollectionSchemaDialog({
     }
     const op = schemaUpdateOp(c, settled);
     if (!op) return onClose();
+    // A section that chooses entries by a grouping would list nothing, or everything, without it: changed there first.
+    const groups = new Set(settled.taxonomies.map((t) => t.id));
+    const groupingInUse = (state: ProjectState): string | null => {
+      for (const id of Object.keys(c.settings.taxonomies ?? {})) {
+        const held = groups.has(id) ? null : taxonomyRemovalProblem(state, collectionId, id);
+        if (held) return held;
+      }
+      return null;
+    };
+    const inUse = groupingInUse(now.state);
+    if (inUse) return setError(inUse);
     const losses = schemaLosses(c, settled);
     if (losses.length) {
       const ok = await confirmDialog({
@@ -350,6 +366,8 @@ export function CollectionSchemaDialog({
         if (!latest || !sameSettings(latest) || schemaLosses(latest, settled).join() !== losses.join()) return changedMeanwhile();
         at = { collection: latest, revision: after.revision };
         setBase(at);
+        const taken = groupingInUse(after.state);
+        if (taken) return setError(taken);
       }
     }
     // With the settings, in the one change: the links go where the author said, read against the links there are now.
@@ -454,6 +472,7 @@ export function CollectionSchemaDialog({
   const sourceId = collection.settings.sourceId;
   const sources = state.sources ?? {};
   const sourceName = sourceId && Object.hasOwn(sources, sourceId) ? sources[sourceId].name : undefined;
+  const synced = isSyncedCollection(collection.settings);
   // The fields on the index cards, by label, in the order the cards show them (the fields' order).
   const labelOf = (f: FieldRow) => f.schema.label.trim() || 'Untitled field';
   const chosen = draft.fields.filter((f) => cards?.includes(keyOf(f))).map(labelOf);
@@ -590,7 +609,9 @@ export function CollectionSchemaDialog({
                 const preview = previews.get(rowKey);
                 const onCards = !!cards?.includes(rowKey);
                 // Said apart from the summary, so a long summary never cuts them off, and kept while the row is open.
-                const flags = [f.added && 'New', hasCards && onCards && 'On cards'].filter((x): x is string => !!x);
+                const flags = [f.added && 'New', isRequired(sch) && 'Required', hasCards && onCards && 'On cards'].filter(
+                  (x): x is string => !!x
+                );
                 // After a refused Save, a row says what is wrong with it even folded, beside its kind.
                 const problem = !checked
                   ? undefined
@@ -691,6 +712,7 @@ export function CollectionSchemaDialog({
                           checked={checked}
                           collectionId={collectionId}
                           collections={collections}
+                          synced={synced}
                           onChange={(row) => setField(i, row)}
                         />
                         {/* The field's last yes-or-no settings share the line Remove is on, rather than a line of their own. */}
@@ -704,6 +726,25 @@ export function CollectionSchemaDialog({
                                   onChange={(e) => setField(i, { ...f, schema: { ...sch, multiline: e.target.checked || undefined } })}
                                 />
                                 <span>Several lines</span>
+                              </label>
+                            )}
+                            {/* Not a synced collection's, whose source decides what its entries hold. */}
+                            {(isRequired(sch) || (!synced && canRequire(sch))) && (
+                              <label className="cs-check">
+                                <input
+                                  type="checkbox"
+                                  aria-label={`Required: ${name}`}
+                                  checked={isRequired(sch)}
+                                  onChange={(e) =>
+                                    setField(i, {
+                                      ...f,
+                                      schema: { ...sch, required: e.target.checked || undefined } as CollectionFieldSchema
+                                    })
+                                  }
+                                />
+                                <span>
+                                  Required <span className="cs-check-why">(before an entry leaves drafts)</span>
+                                </span>
                               </label>
                             )}
                             {hasCards && cards && isFactField(f.schema) && (
@@ -877,7 +918,7 @@ export function CollectionSchemaDialog({
                 label="Require a password"
                 hint={
                   draft.passwordProtected
-                    ? 'Visitors need the site’s password (set under Site visibility) to open its pages. Lists on public pages leave its entries out, and only a site exported as a Node.js server checks the password.'
+                    ? `Visitors need the site’s password (set under Site visibility) to open its pages, where the website checks it: ${runsOnNode(state.site) ? 'only in a Node.js server export' : 'on Cloudflare Pages or in a Node.js server export'}. Anywhere else, anyone with their address can open them. Lists on public pages leave its entries out.`
                     : 'Off, its pages are as public as the rest of the site.'
                 }
               />
@@ -1484,6 +1525,7 @@ function FieldSettings({
   checked,
   collectionId,
   collections,
+  synced,
   onChange,
   labelError
 }: {
@@ -1498,6 +1540,8 @@ function FieldSettings({
   checked: boolean;
   collectionId: string;
   collections: Array<{ id: string; name: string }>;
+  /** Its entries are written by its source, which decides what they hold: nothing is newly made required. */
+  synced: boolean;
   onChange: (row: FieldRow) => void;
   /** Why a refused Save was refused, when it is this field's label. */
   labelError?: string;
@@ -1667,7 +1711,9 @@ function FieldSettings({
         </div>
       )}
       {s.type === 'enum' && <EnumOptions schema={s} onChange={put} owner={name} />}
-      {s.type === 'list' && <ListCells row={row} listName={name} savedCells={savedCells} checked={checked} onChange={onChange} />}
+      {s.type === 'list' && (
+        <ListCells row={row} listName={name} savedCells={savedCells} checked={checked} synced={synced} onChange={onChange} />
+      )}
     </div>
   );
 }
@@ -1784,6 +1830,7 @@ function ListCells({
   listName,
   savedCells,
   checked,
+  synced,
   onChange
 }: {
   row: FieldRow;
@@ -1791,6 +1838,8 @@ function ListCells({
   listName: string;
   savedCells: string[];
   checked: boolean;
+  /** Its entries' rows are written by their source: none of their fields is newly made required. */
+  synced: boolean;
   onChange: (row: FieldRow) => void;
 }) {
   const uid = useId();
@@ -1921,6 +1970,7 @@ function ListCells({
           );
           const put = (schema: ListFieldCellSchema) => setCell(i, { ...c, schema });
           const id = `${uid}-${key}`;
+          const requirable = !!cell.required || (!synced && canRequire(cell));
           return (
             <li key={key} className="cs-cell" data-cell={`${uid}:${key}`}>
               <div className="cs-cell-group" role="group" aria-label={cell.label.trim() ? name : `Field ${i + 1}`}>
@@ -2016,22 +2066,37 @@ function ListCells({
                   </span>
                 </div>
                 {/* What this field of the row takes hangs under it on a guide, so it never reads as another field of the row. */}
-                {cell.type === 'string' && (
+                {(cell.type === 'string' || cell.type === 'enum' || requirable) && (
                   <div className="cs-cell-own">
-                    <label className="cs-check">
-                      <input
-                        type="checkbox"
-                        aria-label={`Several lines: ${name}`}
-                        checked={!!cell.multiline}
-                        onChange={(e) => put({ ...cell, multiline: e.target.checked || undefined })}
-                      />{' '}
-                      Several lines
-                    </label>
-                  </div>
-                )}
-                {cell.type === 'enum' && (
-                  <div className="cs-cell-own">
-                    <EnumOptions schema={cell} onChange={put} owner={`${name} in ${listName}`} caption={`Options for ${name}`} />
+                    {cell.type === 'enum' && (
+                      <EnumOptions schema={cell} onChange={put} owner={`${name} in ${listName}`} caption={`Options for ${name}`} />
+                    )}
+                    {(cell.type === 'string' || requirable) && (
+                      <div className="cs-cell-checks">
+                        {cell.type === 'string' && (
+                          <label className="cs-check">
+                            <input
+                              type="checkbox"
+                              aria-label={`Several lines: ${name}`}
+                              checked={!!cell.multiline}
+                              onChange={(e) => put({ ...cell, multiline: e.target.checked || undefined })}
+                            />{' '}
+                            Several lines
+                          </label>
+                        )}
+                        {requirable && (
+                          <label className="cs-check">
+                            <input
+                              type="checkbox"
+                              aria-label={`Required: ${name}`}
+                              checked={!!cell.required}
+                              onChange={(e) => put({ ...cell, required: e.target.checked || undefined } as ListFieldCellSchema)}
+                            />{' '}
+                            Required
+                          </label>
+                        )}
+                      </div>
+                    )}
                   </div>
                 )}
               </div>

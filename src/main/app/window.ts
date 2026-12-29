@@ -9,7 +9,7 @@ import { perf } from '../perf';
 import { PERF_ARG } from '@shared/perf';
 import { APP_NAME } from '@shared/app-name';
 import { externalLink } from '@shared/links';
-import { isCommandMenuKey, canvasKeyRoute, forwardsCursorChatKey, forwardsKey } from '../history-keys';
+import { isCommandMenuKey, isEditMenuKey, canvasKeyRoute, forwardsCursorChatKey, forwardsKey } from '../history-keys';
 import { DEFAULT_WINDOW, minimumWindowSize, windowChromeOptions, opensMenuKey } from '@shared/window-chrome';
 import { trace, traced } from '../trace';
 import { writingMenuTemplate } from '../writing-menu';
@@ -48,7 +48,7 @@ import { here, editorCodeCache, headless, automated, isEditorUrl, desktop, edito
 import { controller, helpRequests, pastedImages, stockPhotos } from './services';
 import { launchLine, logging, crashLog } from './log';
 import { menuCommands, leaveGate, opensWindowWith } from './commands';
-import { hideMenuBar, setCommandMenuKeyAt, refreshRecentMenu, clearViewState } from './menu';
+import { hideMenuBar, setCommandMenuKeyAt, setEditKeyAt, refreshRecentMenu, clearViewState } from './menu';
 import { themeCatalogue, packs } from './themes';
 import {
   thumbCapturer,
@@ -186,6 +186,8 @@ function hearShortcuts(editorContents: WebContents) {
     const chord = { key: input.key, code: input.code, meta: input.meta, ctrl: input.control, shift: input.shift, alt: input.alt };
     // Cmd/Ctrl+K is the editor's to hear (#4195): View > Command Menu run for it soon after is that press, not a choice.
     if (isCommandMenuKey(chord, process.platform === 'darwin')) setCommandMenuKeyAt(performance.now());
+    // So are Cut, Copy and Paste: their items in Edit, run for the key, leave the canvas selection to the editor.
+    if (isEditMenuKey(chord, process.platform === 'darwin')) setEditKeyAt(performance.now());
     // The canvas's zoom and Edit and Preview keys (#4198): from a frame on the page, the editor's alone.
     const canvasRoute = canvasKeyRoute(chord, process.platform === 'darwin', !!editorContents.focusedFrame?.parent);
     if (canvasRoute) {

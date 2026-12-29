@@ -5,6 +5,7 @@ import { propRuleProblems, renameRuleRefs } from '@shared/prop-rules';
 import { checkPropName } from '@engine/schema';
 import { DEFAULT_TEXT_MAX, normalizeProp } from '@engine/values';
 import { isGroupValue } from '@shared/site-grid';
+import { holdsCredential, unkeptProp } from '@shared/draft-copies';
 
 /** Text as a valid code name, or null when it makes none: "Hero Title" becomes heroTitle. */
 export function toCodeName(text: string): string | null {
@@ -139,6 +140,77 @@ export function propertiesFromRows(rows: SchemaRow[]): Record<string, unknown> {
 /** Stored properties saved under a new name, so their placement content moves with them. */
 export function renamesFromRows(rows: SchemaRow[]): Array<{ from: string; to: string }> {
   return rows.filter((r) => r.orig !== undefined && r.orig !== r.name.trim()).map((r) => ({ from: r.orig!, to: r.name.trim() }));
+}
+
+/**
+ * Stored properties taken out and added again under the same name: saving keeps what placements set in the old one
+ * where the new one can hold it, and otherwise clears it. `saved` is the stored schema the rows were made from.
+ */
+export function readdedFromRows(rows: SchemaRow[], saved: Record<string, unknown>): string[] {
+  const kept = new Set(rows.map((r) => r.orig));
+  return rows
+    .filter((r) => r.orig === undefined)
+    .map((r) => r.name.trim())
+    .filter((name) => Object.hasOwn(saved, name) && !kept.has(name));
+}
+
+/** A row as a copy of unsaved properties keeps it: `unkept` where what it held is never kept outside the editor. */
+type KeptRow = SchemaRow & { unkept?: true };
+
+const carriesCredential = (v: unknown): boolean =>
+  typeof v === 'string' ? holdsCredential(v) : !!v && typeof v === 'object' && Object.values(v).some(carriesCredential);
+
+const withoutCredentials = (v: unknown): unknown =>
+  typeof v === 'string'
+    ? holdsCredential(v)
+      ? ''
+      : v
+    : Array.isArray(v)
+      ? v.map(withoutCredentials)
+      : v && typeof v === 'object'
+        ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, withoutCredentials(x)]))
+        : v;
+
+/**
+ * The rows as they may be kept for a crash: a property named for a secret, or holding an address with sign-in details
+ * in it, is kept without its default and the text its settings refused. A list is judged by its stored fields and its
+ * items too, which still hold what a field just removed or renamed did.
+ */
+export function rowsToKeep(rows: SchemaRow[]): KeptRow[] {
+  return rows.map((row) => {
+    const { default: held, ...schema } = row.schema;
+    const { drafts, options, ...rest } = row;
+    const fields = row.fields && rowsToKeep(row.fields);
+    const stored = (schema.fields ?? {}) as Record<string, Record<string, unknown>>;
+    const items = Array.isArray(held) ? held.flatMap((item) => Object.keys((item as object | null) ?? {})) : [];
+    const unkept =
+      [row.name, row.orig ?? '', ...Object.keys(stored), ...items].some(unkeptProp) ||
+      fields?.some((f: KeptRow) => f.unkept) ||
+      carriesCredential([row.schema, drafts, options]);
+    if (!unkept) return { ...row, ...(fields ? { fields } : {}) };
+    // The stored fields hold defaults of their own, which the rows of the fields stand for.
+    if (schema.fields) schema.fields = Object.fromEntries(Object.entries(stored).map(([k, { default: _held, ...f }]) => [k, f]));
+    return { ...(withoutCredentials({ ...rest, schema }) as SchemaRow), ...(fields ? { fields } : {}), unkept: true };
+  });
+}
+
+/**
+ * Kept rows taken back into the editor, over the schema `saved` now: each a row of its own again, a default that was
+ * not kept as saved, and one whose saved property has gone since a new property.
+ */
+export function rowsFromKept(kept: SchemaRow[], saved: Record<string, unknown>): SchemaRow[] {
+  return kept.map(({ unkept, orig, ...row }: KeptRow) => {
+    const was = orig !== undefined && Object.hasOwn(saved, orig) ? (saved[orig] as Record<string, unknown>) : undefined;
+    const restored = unkept && was && was.type === row.schema.type && was.default !== undefined ? { default: was.default } : {};
+    return {
+      ...row,
+      key: rowKey(),
+      ...(was ? { orig } : {}),
+      schema: { ...row.schema, ...restored },
+      ...(row.fields ? { fields: rowsFromKept(row.fields, (was?.fields ?? {}) as Record<string, unknown>) } : {}),
+      ...(row.options ? { options: row.options.map((o) => ({ ...o, key: rowKey() })) } : {})
+    };
+  });
 }
 
 /**
@@ -373,6 +445,9 @@ export function renameNote(row: SchemaRow): string | null {
   if (row.orig === undefined || row.orig === name) return null;
   return `Renamed from “${row.orig}”. Placements keep their content; update the source to read ${name}.`;
 }
+
+/** Shown on a property added under the name of one just removed that cannot hold what placements set in it. */
+export const READDED_NOTE = 'Replaces the saved property of this name. Saving clears what placements set in it.';
 
 // ---------------------------------------------------------------------------
 // A choice's options

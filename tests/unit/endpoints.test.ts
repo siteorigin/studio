@@ -593,45 +593,69 @@ describe('endpoints on disk', () => {
     expect(existsSync(join(dir, 'src/routes/api/files'))).toBe(false);
   });
 
+  /** The system's Trash, as shell.trashItem leaves a file: gone from its folder. */
+  const trash = async (abs: string) => rmSync(abs);
+
+  it('moves a deleted endpoint to the Trash, and keeps it when the Trash can’t take it', async () => {
+    const dir = temp();
+    const file = 'src/routes/api/search/+server.js';
+    write(dir, file, 'mine');
+    const refuse = async () => {
+      throw new Error('no Trash on this disk');
+    };
+    expect(await deleteEndpoint(dir, file, endpointHash('mine'), open, refuse)).toEqual({
+      ok: false,
+      message: expect.stringMatching(/could not be moved to the (Trash|Recycle Bin), so it was kept: no Trash on this disk/)
+    });
+    expect(readFileSync(join(dir, file), 'utf8')).toBe('mine');
+    const taken: string[] = [];
+    const take = async (abs: string) => {
+      taken.push(readFileSync(abs, 'utf8'));
+      rmSync(abs);
+    };
+    expect(await deleteEndpoint(dir, file, endpointHash('mine'), open, take)).toEqual({ ok: true, removed: ['src/routes/api/search'] });
+    expect(taken).toEqual(['mine']);
+  });
+
   it('deletes an endpoint while it holds what was read, with the folders it leaves empty below src/routes/api (#2141)', async () => {
     const dir = temp();
     const file = 'src/routes/api/posts/latest/+server.ts';
     write(dir, file, 'one');
     write(dir, 'src/routes/api/search/+server.js', 'two');
     // Changed since it was opened: kept, and said as a conflict.
-    expect(await deleteEndpoint(dir, file, endpointHash('other'), open)).toMatchObject({ ok: false, conflict: true });
+    expect(await deleteEndpoint(dir, file, endpointHash('other'), open, trash)).toMatchObject({ ok: false, conflict: true });
     expect(existsSync(join(dir, file))).toBe(true);
     // Not this app's to write now: nothing goes.
-    expect(await deleteEndpoint(dir, file, endpointHash('one'), async () => false)).toMatchObject({ ok: false });
+    expect(await deleteEndpoint(dir, file, endpointHash('one'), async () => false, trash)).toMatchObject({ ok: false });
     expect(existsSync(join(dir, file))).toBe(true);
-    expect(await deleteEndpoint(dir, file, endpointHash('one'), open)).toEqual({
+    expect(await deleteEndpoint(dir, file, endpointHash('one'), open, trash)).toEqual({
       ok: true,
       removed: ['src/routes/api/posts/latest', 'src/routes/api/posts']
     });
     // api still holds another endpoint, so it stays.
     expect(existsSync(join(dir, 'src/routes/api/posts'))).toBe(false);
     expect(existsSync(join(dir, 'src/routes/api/search/+server.js'))).toBe(true);
-    expect(await deleteEndpoint(dir, file, endpointHash('one'), open)).toMatchObject({
+    expect(await deleteEndpoint(dir, file, endpointHash('one'), open, trash)).toMatchObject({
       ok: false,
       conflict: true,
       message: expect.stringContaining('removed')
     });
     // The last endpoint takes its now-empty folder with it, never src/routes/api.
-    expect(await deleteEndpoint(dir, 'src/routes/api/search/+server.js', endpointHash('two'), open)).toEqual({
+    expect(await deleteEndpoint(dir, 'src/routes/api/search/+server.js', endpointHash('two'), open, trash)).toEqual({
       ok: true,
       removed: ['src/routes/api/search']
     });
     expect(existsSync(join(dir, 'src/routes/api'))).toBe(true);
     // One outside src/routes/api (in a group of its own) leaves its folders as they are.
     write(dir, 'src/routes/(shop)/api/cart/+server.ts', 'cart');
-    expect(await deleteEndpoint(dir, 'src/routes/(shop)/api/cart/+server.ts', endpointHash('cart'), open)).toEqual({
+    expect(await deleteEndpoint(dir, 'src/routes/(shop)/api/cart/+server.ts', endpointHash('cart'), open, trash)).toEqual({
       ok: true,
       removed: []
     });
     expect(existsSync(join(dir, 'src/routes/(shop)/api/cart'))).toBe(true);
     // A folder whose name only starts with api is not below it.
     write(dir, 'src/routes/apiary/+server.js', 'bees');
-    expect(await deleteEndpoint(dir, 'src/routes/apiary/+server.js', endpointHash('bees'), open)).toEqual({ ok: true, removed: [] });
+    expect(await deleteEndpoint(dir, 'src/routes/apiary/+server.js', endpointHash('bees'), open, trash)).toEqual({ ok: true, removed: [] });
     expect(existsSync(join(dir, 'src/routes/apiary'))).toBe(true);
   });
 
@@ -639,18 +663,21 @@ describe('endpoints on disk', () => {
     const dir = temp();
     write(dir, 'src/routes/api/feed/+server.js', 'feed');
     write(dir, 'src/routes/api/feed/helpers.js', 'export {}');
-    expect(await deleteEndpoint(dir, 'src/routes/api/feed/+server.js', endpointHash('feed'), open)).toEqual({ ok: true, removed: [] });
+    expect(await deleteEndpoint(dir, 'src/routes/api/feed/+server.js', endpointHash('feed'), open, trash)).toEqual({
+      ok: true,
+      removed: []
+    });
     expect(existsSync(join(dir, 'src/routes/api/feed/helpers.js'))).toBe(true);
     write(dir, 'src/routes/+page.svelte', '<h1>Home</h1>');
-    expect(await deleteEndpoint(dir, 'src/routes/+page.svelte', endpointHash('<h1>Home</h1>'), open)).toMatchObject({ ok: false });
+    expect(await deleteEndpoint(dir, 'src/routes/+page.svelte', endpointHash('<h1>Home</h1>'), open, trash)).toMatchObject({ ok: false });
     write(dir, 'siteorigin/generated-manifest.json', JSON.stringify({ files: { 'src/routes/g/+server.js': 'x' } }));
     write(dir, 'src/routes/g/+server.js', 'x');
-    expect(await deleteEndpoint(dir, 'src/routes/g/+server.js', endpointHash('x'), open)).toMatchObject({ ok: false });
+    expect(await deleteEndpoint(dir, 'src/routes/g/+server.js', endpointHash('x'), open, trash)).toMatchObject({ ok: false });
     expect(existsSync(join(dir, 'src/routes/g/+server.js'))).toBe(true);
     const elsewhere = temp();
     write(elsewhere, 'x/+server.js', 'secret');
     symlinkSync(join(elsewhere, 'x'), join(dir, 'src/routes/api/linked'));
-    expect(await deleteEndpoint(dir, 'src/routes/api/linked/+server.js', endpointHash('secret'), open)).toMatchObject({
+    expect(await deleteEndpoint(dir, 'src/routes/api/linked/+server.js', endpointHash('secret'), open, trash)).toMatchObject({
       ok: false,
       message: expect.stringContaining('link')
     });

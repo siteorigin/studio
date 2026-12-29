@@ -213,6 +213,22 @@ describe('the project as guests are given it', () => {
     expect(snap.state.manifest).not.toHaveProperty('workingCopyName');
   });
 
+  it('says whether the site has a password, and never its record', () => {
+    const source = project();
+    const salt = 'c3Nzc3Nzc3Nzc3Nzc3Nzcw';
+    const hash = 'c3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3M';
+    source.site.password = { iterations: 100_000, salt, hash };
+    const shared = share(source);
+    expect(shared.passwordSet).toBe(true);
+    expect(shared.state.site).not.toHaveProperty('password');
+    for (const text of [JSON.stringify(shared), ...smallerSnapshots(shared).map((s) => JSON.stringify(s))]) {
+      expect(text).not.toContain(salt);
+      expect(text).not.toContain(hash);
+    }
+    delete source.site.password;
+    expect(share(source)).not.toHaveProperty('passwordSet');
+  });
+
   it('replaces the host’s folders wherever text names them, keys and lists included', () => {
     const snap = share();
     expect(snap.state.pages[snap.state.site.homePageId].title).toBe(`Notes in ${P}/notes.txt and ${P}/Desktop, by /Users/anna`);

@@ -1,6 +1,6 @@
 import './ContributorsDialog.css';
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
-import { Copy, FolderInput, Link2, Plus, RefreshCw, Trash2, UserX } from 'lucide-react';
+import { Copy, FolderInput, Inbox, Link2, Plus, RefreshCw, Trash2, UserX } from 'lucide-react';
 import {
   DEFAULT_INVITE_WINDOW,
   INVITE_WINDOWS,
@@ -17,6 +17,7 @@ import {
 } from '@shared/editorial/management';
 import { MAX_ASSIGNMENTS_PER_GRANT } from '@shared/editorial/limits';
 import { api, confirmDialog, dismissToast, getState, setState, toast, toastWithId, useStore } from '../store';
+import { openReviewInbox } from './ReviewInbox';
 import { dialogOpener, Facts, Field, Modal, Segmented, Spinner, SwitchRow } from '../components/ui';
 
 /**
@@ -292,9 +293,15 @@ export function ContributorsDialog({ opening, collectionId }: { opening: string;
       footer={
         <>
           {view.state === 'bound' && (
-            <button type="button" className="btn btn-ghost" onClick={() => void load(true)} disabled={busy}>
-              <RefreshCw aria-hidden="true" /> Refresh
-            </button>
+            <>
+              <button type="button" className="btn btn-ghost" onClick={() => void load(true)} disabled={busy}>
+                <RefreshCw aria-hidden="true" /> Refresh
+              </button>
+              {/* What writers sent, also when nothing waits and no panel shows its badge. */}
+              <button type="button" className="btn btn-ghost" onClick={() => openReviewInbox()} disabled={busy}>
+                <Inbox aria-hidden="true" /> Review inbox
+              </button>
+            </>
           )}
           <span className="grow" />
           {view.state === 'moved' ? (

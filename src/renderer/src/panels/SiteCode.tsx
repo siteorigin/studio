@@ -43,6 +43,9 @@ import {
   verificationSet,
   type VerificationService
 } from '@shared/site-verification';
+import { NO_PAGE_WAITS, type PageWaits } from '@generator/privacy-consent';
+import { searchService } from '@shared/site-search';
+import { isShopifyConnection } from '@shared/shopify/connection';
 import { customCssField, htmlField } from '../components/CodePaint';
 import {
   ChoiceField,
@@ -62,23 +65,15 @@ import { api, setState } from '../store';
 
 /**
  * What the Integrations section's closed heading says: how many are added, and whether visitors are asked first.
- * `turnstile`: a form on the website shows Cloudflare Turnstile's check, which waits for consent too; `widgets`: the
- * sites its embedded widgets load scripts from (#5511), `bookings` the sites its booking calendars load from (#5769),
- * and `comments` the providers its entries' comments come from (#5779), which wait as well.
+ * `pages`: what on the website's pages waits for consent too (generator/privacy-consent.ts pageWaits).
  */
-export function integrationsScope(
-  site: SiteDoc,
-  turnstile = false,
-  widgets: readonly string[] = [],
-  bookings: readonly string[] = [],
-  comments: readonly string[] = []
-): string | undefined {
+export function integrationsScope(site: SiteDoc, pages: PageWaits = NO_PAGE_WAITS): string | undefined {
   // Named while one or two are added, so the closed heading says which; counted past that.
   const names = addedIntegrations(site).map((id) => INTEGRATIONS.find((i) => i.id === id)?.name ?? id);
   const added = names.length > 2 ? `${names.length} added` : names.join(' and ');
   // Consent is said as what visitors meet: a banner only once something waits for it.
   const consent = asksConsent(site)
-    ? Object.values(waitingFor(site, turnstile, widgets, bookings, comments)).flat().length
+    ? Object.values(waitingFor(site, pages)).flat().length
       ? 'asks for consent'
       : 'consent on, nothing waiting'
     : '';
@@ -87,16 +82,11 @@ export function integrationsScope(
 
 /**
  * What waits for a visitor's yes to each purpose on a site that asks (generator/privacy-consent.ts): for Analytics, the
- * integrations that run but the advertising ones, the forms' Turnstile check, the embedded widgets, booking calendars
- * and comments, then what the head code holds back; for Marketing, the advertising integrations.
+ * integrations that run but the advertising ones, what waits on the pages (`pages`), then what the head code holds back;
+ * for Marketing, the advertising integrations.
  */
-function waitingFor(
-  site: SiteDoc,
-  turnstile: boolean,
-  widgets: readonly string[] = [],
-  bookings: readonly string[] = [],
-  comments: readonly string[] = []
-): Record<ConsentPurpose, string[]> {
+function waitingFor(site: SiteDoc, pages: PageWaits): Record<ConsentPurpose, string[]> {
+  const { turnstile, widgets, bookings, newsletters, comments } = pages;
   const services = (purpose: ConsentPurpose) =>
     usableIntegrations(purposeIntegrations(site, purpose)).map(({ integration }) => integration.name);
   const analytics = [
@@ -104,7 +94,8 @@ function waitingFor(
     ...(turnstile ? ['Cloudflare Turnstile in your forms'] : []),
     ...(widgets.length ? [`embedded widgets from ${listed([...widgets])}`] : []),
     ...(bookings.length ? [`booking calendars from ${listed([...bookings])}`] : []),
-    ...(comments.length ? [`comments from ${listed([...comments])}`] : [])
+    ...(newsletters.length ? [`newsletter sign-up forms from ${listed([...newsletters])}`] : []),
+    ...(comments.length ? [`comments from ${listed(comments.map((c) => c.name))}`] : [])
   ];
   if (headCodeByConsent(siteHeadCode(site)).waits) analytics.push('your head code’s scripts and outside resources');
   return { analytics, marketing: services('marketing') };
@@ -122,7 +113,17 @@ function waitsHint({ analytics, marketing }: Record<ConsentPurpose, string[]>): 
   ].join(' ');
 }
 
-const NO_WIDGETS: readonly string[] = [];
+/**
+ * What the consent switch says is not held back, whatever visitors answer: the site's Shopify store, which every page
+ * asks, and a search service, which is sent what visitors search for. '' for a site with neither.
+ */
+function neverWaitsHint(site: SiteDoc): string {
+  return [
+    ...(isShopifyConnection(site.shopify) ? ['Your Shopify store loads without asking.'] : []),
+    ...(searchService(site)?.endpoint ? ['Upstash search is sent what visitors search for without asking.'] : [])
+  ].join(' ');
+}
+
 const listed = (items: string[]) => (items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`);
 
 /** What the Search engine verification section's closed heading says: which services have a code, or nothing. */
@@ -534,9 +535,8 @@ const NOTHING_TYPED: Record<string, string> = {};
  * Site settings' Integrations section: services the website works with, each added from what it needs (its site ID,
  * domain or token, and any address of the author's own) and removed with one button (shared/integrations.ts). A new
  * one's settings stay in its form until Add saves them, so putting it back (Cancel, or Escape) adds nothing; an added
- * one's settings save one by one as they are changed, as other settings do. `turnstile`: a form on the website shows
- * Turnstile's check, `widgets` the sites its embedded widgets load scripts from, `bookings` the sites its booking
- * calendars load from, and `comments` the providers its entries' comments come from. `onChange` gives null when the change
+ * one's settings save one by one as they are changed, as other settings do. `pages`: what on the website's
+ * pages waits for consent (generator/privacy-consent.ts pageWaits). `onChange` gives null when the change
  * is refused.
  *
  * The card is composed in four parts, in the order a returning visit asks about them: the site-wide consent switch; the
@@ -553,17 +553,11 @@ const NOTHING_TYPED: Record<string, string> = {};
  */
 export function IntegrationFields({
   site,
-  turnstile = false,
-  widgets = NO_WIDGETS,
-  bookings = NO_WIDGETS,
-  comments = NO_WIDGETS,
+  pages = NO_PAGE_WAITS,
   onChange
 }: {
   site: SiteDoc;
-  turnstile?: boolean;
-  widgets?: readonly string[];
-  bookings?: readonly string[];
-  comments?: readonly string[];
+  pages?: PageWaits;
   onChange: (patch: Record<string, unknown>) => unknown;
 }) {
   const added = addedIntegrations(site);
@@ -725,10 +719,10 @@ export function IntegrationFields({
         label="Ask visitors for consent"
         hint={
           asks
-            ? waitsHint(waitingFor(site, turnstile, widgets, bookings, comments))
-            : 'Turn on to ask each visitor before analytics, advertising, embedded widgets, booking calendars and comments load.'
+            ? [waitsHint(waitingFor(site, pages)), neverWaitsHint(site)].filter(Boolean).join(' ')
+            : 'Turn on to ask each visitor before analytics, advertising, embedded widgets, booking calendars, newsletter forms and comments load.'
         }
-        info="Integrations, the forms’ Cloudflare Turnstile checks, the comments under entries, and the head code’s scripts and outside resources wait until a visitor accepts; with Reject, none loads. With an advertising service set up, visitors accept Analytics and Marketing separately: advertising waits for Marketing, comments that can carry ads for both, and everything else for Analytics, an advertising script in your head code included. A Privacy settings button after the footer changes the choice, and Visitor text changes the banner’s words."
+        info="Integrations, the forms’ Cloudflare Turnstile checks, newsletter services’ own forms, the comments under entries, and the head code’s scripts and outside resources wait until a visitor accepts; with Reject, none loads. With an advertising service set up, visitors accept Analytics and Marketing separately: advertising waits for Marketing, comments that can carry ads for both, and everything else for Analytics, an advertising script in your head code included. A Privacy settings button after the footer changes the choice, and Visitor text changes the banner’s words."
       />
       {/* The services, one row each: a list under the switch that governs them all. */}
       <div className="site-integration-tools">

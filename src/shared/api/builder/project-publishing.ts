@@ -284,6 +284,11 @@ export type BuilderProjectPublishingApi = {
    * carrying it, and hostingCancel(id) calls it off. `published` is as exportStatic's.
    */
   hostingPublish(request: HostingPublishRequest | HostingDestinationPublishRequest): Promise<HostingPublishOutcome>;
+  /**
+   * Let the private .env values the last publish or push stopped for (`ids`: PrivateValuesFound) go out from now on, each
+   * in that file alone, in the project opened as `opening`. False when it wasn't kept, so publishing would stop again.
+   */
+  allowPrivateValues(opening: string, ids: string[]): Promise<boolean>;
   /** Call off the publish asked for with `id`, unless the provider already confirmed it. */
   hostingCancel(id: string): Promise<HostingCancelResult>;
   /**

@@ -552,7 +552,7 @@ export function DesignVariations() {
       details: [
         { kind: 'note', text: `To apply it to another branch instead, open that branch in the chat first.` },
         { kind: 'keep', text: `“${b.title}” stays as it is, to compare and pick from again.` },
-        { kind: 'keep', text: 'Who can see the site, its password, the brief, the to-do list and the handover note stay as they are.' },
+        { kind: 'keep', text: 'Who can see the site, its password, the brief, the to-do list and the welcome note stay as they are.' },
         { kind: 'undo', text: 'Undo takes it back in one step.' }
       ]
     });

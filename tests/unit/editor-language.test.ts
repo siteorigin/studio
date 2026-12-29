@@ -185,6 +185,7 @@ describe('the main process’s own words', () => {
       command: vi.fn(),
       openRecent: vi.fn(),
       history: () => () => undefined,
+      edit: () => () => undefined,
       view: () => () => undefined,
       pastePlain: () => undefined,
       openLink: vi.fn(),

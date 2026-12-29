@@ -539,24 +539,6 @@ export type Page = z.infer<typeof PAGE_SCHEMA>;
 export const SIGNER_PROOF_SCHEMA = z.strictObject({ registration: GRANT_REGISTRATION_SCHEMA, claim: SIGNED_DEVICE_CLAIM_SCHEMA });
 export type SignerProof = z.infer<typeof SIGNER_PROOF_SCHEMA>;
 
-/**
- * A writer's own copy of a sealed submission, as the browser writer downloads it: the signed envelope and every
- * encrypted frame, with the writer's grant proof, for the owner's SiteOrigin Studio to check and open as it would the message
- * fetched from the mailbox, should the mailbox let it go before the owner collected it. It opens only for the
- * submission's recipients, and holds no key and nothing of the draft in the clear.
- */
-export const SUBMISSION_PACKAGE_FORMAT = 'siteorigin-editorial-submission';
-export const SUBMISSION_PACKAGE_SCHEMA = z.strictObject({
-  format: z.literal(SUBMISSION_PACKAGE_FORMAT),
-  v: VERSION_SCHEMA,
-  mailboxId: ID_SCHEMA,
-  envelope: SUBMISSION_ENVELOPE_SCHEMA,
-  body: BODY_FRAMES_SCHEMA,
-  attachments: z.array(z.array(FRAME_SCHEMA).min(1).max(MAX_ATTACHMENT_CHUNKS)).max(MAX_ATTACHMENTS),
-  signer: SIGNER_PROOF_SCHEMA
-});
-export type SubmissionPackage = z.infer<typeof SUBMISSION_PACKAGE_SCHEMA>;
-
 /** One fetched message: its receipt, its envelope and body, and its signer's proof (null when the owner signed it). */
 export const MESSAGE_SCHEMA = z.strictObject({
   receipt: RECEIPT_SCHEMA,

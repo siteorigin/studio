@@ -54,6 +54,7 @@ import {
   hintsEveryField,
   type FormServiceSetup,
   formServiceSetup,
+  getformNote,
   newsletterPasted,
   namesFormFields,
   TURNSTILE_PROP,
@@ -600,7 +601,7 @@ export function InstanceInspector({
     const r = await applyOps([{ type: 'component.convertToCode', owner, nodeId: node.id }], 'Convert to code');
     const id = r?.[0]?.definitionId as string | undefined;
     if (id)
-      toast('Converted to a code component. Its properties stay editable here.', 'info', {
+      toast(`This placement now uses a code copy, ${def.name} (code). ${def.name} itself has not changed.`, 'info', {
         label: 'Open code',
         run: () => setState({ modal: { kind: 'source', definitionId: id } })
       });
@@ -1272,6 +1273,8 @@ export function InstanceInspector({
                         <HeadingTextNote live={headingNote(key)!.live} toLevel={() => goToField(levelGroup!.group.prop)} />
                       ) : hostWarning && key === 'provider' ? (
                         <span className="field-warning">{hostWarning}</span>
+                      ) : key === 'provider' && getformNote(def, node.props) ? (
+                        getformNote(def, node.props)
                       ) : service && !service.newsletter && key === service.prop ? (
                         formServiceHint(
                           service,

@@ -246,6 +246,15 @@ describe.skipIf(!browserInstalled)('an editable copy of a theme code component (
     expect(homeUses(state, definitionId)).toEqual([]);
   });
 
+  it('names the theme the component came from, whichever it is', async () => {
+    const themes = listThemes().map((t) => (t.id === s.site.themeId ? { ...t, name: 'Meadow' } : t));
+    await page.evaluate((list) => (globalThis as unknown as { packs: (l: unknown) => void }).packs(list), themes as unknown);
+    await show({ selection, modal: { kind: 'edit-definition', ref: selection } });
+    const dialog = page.getByRole('dialog');
+    await expect.poll(() => dialog.getByText(/^From the Meadow theme, /).count()).toBe(1);
+    expect(await dialog.getByText(`The original ${name} stays in Insert, as it came with the Meadow theme.`).count()).toBe(1);
+  });
+
   it('copies a theme section the project has not placed from Insert, moving nothing, and opens it in the code workspace', async () => {
     await show({}, 'insert');
     const tile = page.locator('#dock-panel-insert .insert-tile.section', { hasText: unplaced.name }).first();

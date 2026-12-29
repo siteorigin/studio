@@ -26,7 +26,7 @@ In **Pages**, open **Page options** beside the page and choose **Page settings**
 
 You can change these settings while previewing. **Back to Edit** returns to the canvas.
 
-In Content mode, **Inside**, **Keep as draft**, **Require a password**, **Language** and **Header & footer** are hidden and the address is locked. **Performance** still shows, but Studio refuses changes to it. You can change the title, the search and sharing settings and **Structured data**, and mark a translation up to date.
+While the design is locked, **Inside**, **Keep as draft**, **Require a password**, **Language** and **Header & footer** are hidden and the address is locked. **Performance** still shows, but **Page scripts** can’t be changed. You can change the title, the search and sharing settings and **Structured data**, and mark a translation up to date.
 
 ## Change the title, address or parent {#address}
 

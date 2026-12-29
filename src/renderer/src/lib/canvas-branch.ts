@@ -5,15 +5,15 @@
  * always: an Undo of a switch gives the site back to the branch before it, and a branch's design the project opened
  * with stays on the site while another conversation is read.
  */
-import type { Conversation, ConversationSummary, ProjectSnapshot } from '@shared/api';
+import type { Conversation, ConversationSummary, OpenedDesign, ProjectSnapshot } from '@shared/api';
 import { contentModeOn } from '@shared/content-mode';
 
 /** When clicking a different design can open its messages but cannot put that design on the canvas. */
 export function branchReadNote(snapshot: Pick<ProjectSnapshot, 'readOnly' | 'aiBusy' | 'state'> | null): string | null {
-  if (snapshot?.readOnly) return 'This project is read-only. Opening a branch shows its messages and leaves the canvas unchanged.';
+  if (snapshot?.readOnly) return 'This project is read-only. Opening another chat shows its messages and leaves the canvas unchanged.';
   if (contentModeOn(snapshot?.state))
-    return 'You can read other branches in Content mode. Unlock design editing to load a different design.';
-  if (snapshot?.aiBusy) return 'While the AI is working, you can read other branches without switching designs.';
+    return 'You can read other chats while the design is locked. Unlock design editing to load a different design.';
+  if (snapshot?.aiBusy) return 'While the AI is working, you can read other chats without switching designs.';
   return null;
 }
 
@@ -89,6 +89,45 @@ export function canvasMayBeBranch(s: Parameters<typeof canvasBranch>[0]): boolea
   // for the main design. (Main names no conversation History no longer keeps a branch for.)
   return !listing?.some((c) => c.id === owner);
 }
+
+/** A design that opening a conversation never forked put on the canvas (ProjectSnapshot.openedDesign). */
+export interface CanvasOpened {
+  /** The conversation holding the site, null when none does, and its title, null when it isn't known. */
+  id: string | null;
+  title: string | null;
+  /** The conversation the author was working in, to go back to: null once it is gone. */
+  back: { id: string; title: string | null } | null;
+}
+
+type DesignSeen = Parameters<typeof canvasBranch>[0] & { snapshot: { openedDesign?: OpenedDesign } | null };
+
+/** The design opening a conversation put on the canvas in place of the one the author was working on, if one is there. */
+export function canvasOpened(s: DesignSeen): CanvasOpened | null {
+  const snap = s.snapshot;
+  if (!snap?.openedDesign || canvasBranch(s)) return null;
+  const list = s.canvasConversations?.opening === snap.workspaceKey ? s.canvasConversations.list : null;
+  const titleOf = (id: string) =>
+    (s.conversation?.id === id ? s.conversation.title : list?.find((c) => c.id === id)?.title)?.trim() || null;
+  const id = snap.designOwner ?? null;
+  const instead = snap.openedDesign.insteadOf;
+  // Listed without it, it was deleted: there is nothing to go back to.
+  const back = instead !== null && (!list || list.some((c) => c.id === instead)) ? { id: instead, title: titleOf(instead) } : null;
+  return { id, title: id && titleOf(id), back };
+}
+
+/**
+ * Whether publishing the design on the canvas is asked about first: it may be a branch's (canvasMayBeBranch), or one that
+ * opening a conversation put there. What publishes in one click waits for the dialog, which says which.
+ */
+export const publishAsks = (s: DesignSeen): boolean => canvasMayBeBranch(s) || !!s.snapshot?.openedDesign;
+
+/** The opened design as a sentence names it: “the design from the chat “Homepage””, or “an earlier design” while untitled. */
+export const openedName = (o: Pick<CanvasOpened, 'title'>): string =>
+  o.title ? `the design from the chat “${o.title}”` : 'an earlier design';
+
+/** What it is not, in the same sentence: the design the author was working on, and where. */
+export const openedInstead = (o: Pick<CanvasOpened, 'back'>): string =>
+  o.back?.title ? `not the one you were working on in “${o.back.title}”` : 'not the one you were working on';
 
 /** “Coastal”, as the branch is named in a sentence: its title in quotes, or what it is while it has none. */
 export const branchName = (b: Pick<CanvasBranch, 'title'>): string => (b.title.trim() ? `“${b.title.trim()}”` : 'an untitled branch');

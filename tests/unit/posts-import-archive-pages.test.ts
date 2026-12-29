@@ -14,7 +14,14 @@ import { readWxr } from '../../src/main/posts-import/wxr';
 import { readDumpSite } from '../../src/main/posts-import/wordpress-dump';
 import { wordpressSource } from '../../src/main/posts-import/wordpress-source';
 import { folderLookup } from '../../src/main/posts-import/pictures';
-import { checkPlan, planOperations, planPostImport, selectPlan, type PostImportPlan } from '../../src/main/posts-import/plan';
+import {
+  MAX_IMPORT_REDIRECTS,
+  checkPlan,
+  planOperations,
+  planPostImport,
+  selectPlan,
+  type PostImportPlan
+} from '../../src/main/posts-import/plan';
 import { applyOperations } from '@pipeline/apply';
 import type { ParsedSource } from '../../src/main/posts-import/source';
 import { postImportPreview } from '../../src/main/posts-import/preview';
@@ -157,6 +164,24 @@ describe('a WordPress site’s numbered archive pages (#6286)', () => {
     const last = later(small).filter(([from]) => from.startsWith('/latest/'));
     expect(last.at(-1)).toEqual(['/latest/page/13/', '/blog/page/3/']);
     expect(last.some(([, to]) => to === '/blog/page/4/')).toBe(false);
+  });
+
+  it('names each later page the import has no room to keep, in the review and the migration record', async () => {
+    const source = await fromDump('10');
+    // Other old addresses of its stories leave room for three archive addresses.
+    const spare = MAX_IMPORT_REDIRECTS - planPostImport(state, source, '2026-12-14').posts.filter((p) => p.redirectFrom).length - 3;
+    source.posts.slice(0, 1).forEach((p) => (p.oldAddresses = Array.from({ length: spare }, (_, i) => `/was/story-${i}/`)));
+    const plan = planPostImport(state, source, '2026-12-14');
+    const lost = plan.archiveRedirectsLost.filter((r) => r.from.includes('/page/')).map((r) => r.from);
+    expect(later(plan)).toHaveLength(2);
+    expect(later(plan).length + lost.length).toBe(10);
+    expect(lost).toContain('/author/anika/page/3/');
+    const chosen = selectPlan(plan, 'skip');
+    expect(chosen.archiveSeen?.filter((a) => a.status === 'unmapped' && a.address.includes('/page/')).map((a) => a.address)).toEqual(lost);
+    expect(postImportPreview('p', chosen).archiveRedirects.lost).toContainEqual({
+      from: '/author/anika/page/3/',
+      reason: `an import keeps at most ${MAX_IMPORT_REDIRECTS} old addresses working`
+    });
   });
 
   it('keeps a later page only while the archive here has it, as the posts already here are left or updated', async () => {

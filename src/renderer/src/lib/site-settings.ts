@@ -92,7 +92,7 @@ export const SITE_SETTINGS_CONTENT_MODE = `The site’s settings are part of how
 /** Why `group` (or the workspace, with none) is not offered now, as the author is told when something asks for it. */
 function refusal(s: Pick<State, 'snapshot' | 'remote'>, group: SiteSettingsGroup | null): string {
   if (group !== 'project' && contentMode(s.snapshot)) return SITE_SETTINGS_CONTENT_MODE;
-  if (group === 'project') return 'The project’s brief and handover note are the host’s.';
+  if (group === 'project') return 'The project’s brief and welcome note are the host’s.';
   return 'Site settings are the host’s to change.';
 }
 

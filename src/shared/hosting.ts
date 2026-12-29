@@ -6,6 +6,7 @@
  * (main/hosting/credentials.ts): the editor sends one only to connect, and is never sent one back. Nor is it ever sent
  * the value of a variable set on a host.
  */
+import type { PrivateValuesFound } from './private-values';
 import type { HostingDestination } from './hosting-destinations';
 import type { ExportBrowserCheck, ExportNote } from './api';
 import { withArticle } from './collections';
@@ -1100,6 +1101,8 @@ export type HostingErrorCode =
   | 'invalid'
   /** The website holds one of the user's secrets. */
   | 'secret'
+  /** The website holds a private .env value the author hasn't agreed to (`privateValues`): nothing was sent. */
+  | 'private-values'
   /** The website did not build or failed its checks. */
   | 'build-failed'
   /** Called off before anything went live. */
@@ -1120,6 +1123,8 @@ export interface HostingFailure {
   message: string;
   /** With `permission-required`: what to sign in again to allow, and on which connection. */
   permission?: HostingPermissionNeed;
+  /** With `private-values`: what the author is asked about. */
+  privateValues?: PrivateValuesFound;
 }
 
 export type HostingStatusResult = { ok: true; connections: HostingConnection[] } | HostingFailure;

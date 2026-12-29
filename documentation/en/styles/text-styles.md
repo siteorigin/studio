@@ -68,8 +68,8 @@ If a size changes in the panel but not on the page, the element probably sets it
 
 Readers with low vision enlarge text with the browser's zoom or its font size setting. Accessibility guidelines (WCAG 1.4.4) ask that text can reach twice its size. A size that grows with the window can prevent that, so Studio checks it as you edit.
 
-- **Zoom error**: the largest size is more than 2.5 times the smallest, so zoomed text can't reach 200%. Raise **Smallest**, or lower **Largest**. After **Try**, the note suggests a largest size in `rem`. The fields are in pixels, so multiply it by 16: for `3.75rem`, type 60.
-- **Zoom warning**: the size in between has no `rem` part, so it ignores the reader's own font size setting. Choose **Edit as CSS** and give the middle part a `rem` amount. For example, change `clamp(1.5rem, 4vw, 2.5rem)` to `clamp(1.5rem, 1.25rem + 1.25vw, 2.5rem)`. The part the note suggests also clears the warning, but the text may reach its largest size on a phone and stop growing there. A smaller `vw` number spreads the growth out.
+- **Zoom error**: the largest size is more than 2.5 times the smallest, so zoomed text can't reach 200%. Raise **Smallest**, or lower **Largest**. After **Try**, the note gives a largest size in pixels, to type in **Largest**, and the same size in `rem` for **Edit as CSS**.
+- **Zoom warning**: the size in between has no `rem` part, so it ignores the reader's own font size setting. Choose **Edit as CSS** and replace the middle part with the one the note suggests after **Try**. For example, change `clamp(1.5rem, 4vw, 2.5rem)` to `clamp(1.5rem, 0.93rem + 2.5vw, 2.5rem)`. The text still reaches its largest size at about the same window width.
 
 `rem` is a unit based on the reader's font size, and `vw` is based on the width of the window. Text that mixes both responds to each.
 
@@ -97,4 +97,4 @@ Open a text style and look for **OpenType features** and **Variable axes**. What
 
 **Variable axes** gives sliders for settings the font offers, such as width, slant or optical size. Weight is set by **Weight**.
 
-**Not in this font** marks a saved feature the font does not have, so it has no effect. **Can't be checked** means that Studio has no file to read, which is normal for a font installed on the visitor's device. It is also so in someone else's live session, where the font files stay with the host. There you can only remove saved features and axes. A font that isn't variable, or varies only in weight, says so in place of the sliders.
+**Not in this font** marks a saved feature the font does not have, so it has no effect. **Can't be checked** means that Studio has no file to read, which is normal for a font installed on the visitor's device. It is also so in someone else's live session, where the font files stay with the host. There you can only remove saved features and axes. If the site has the font's files but they **couldn't be read**, check that they are still in the project and not damaged. A font that isn't variable, or varies only in weight, says so in place of the sliders.

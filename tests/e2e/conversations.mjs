@@ -346,7 +346,7 @@ try {
   await page().locator('[data-branch-start]').waitFor();
   const child = (await shown()).conversationId;
   assert.notEqual(child, keeperId);
-  await command('compare designs', 'Compare AI designs');
+  await command('compare designs', 'Design Variations');
   const stage = page().getByTestId('design-variations');
   await stage.waitFor();
   await page().locator('[data-design-variations-toggle]').click();

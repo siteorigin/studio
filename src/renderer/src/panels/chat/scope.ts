@@ -25,7 +25,7 @@ export function editPrompt(
 ): [string, string] {
   if (shell) return [`Edit the ${shell}`, 'Changes appear on every page that uses it.'];
   if (target !== 'wide' && scope.post) return [`Edit this ${openNoun}`, 'Revise the text, title or search description.'];
-  if (contentOnly) return ['Edit content', 'Update text, images or links. Content mode protects the design.'];
+  if (contentOnly) return ['Edit content', 'Update text, images or links. The design is locked.'];
   if (target !== 'wide' && scope.component)
     return [
       target === 'selection' ? 'Edit this selection everywhere' : 'Edit this component everywhere',

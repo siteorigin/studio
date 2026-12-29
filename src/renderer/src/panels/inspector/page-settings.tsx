@@ -13,7 +13,7 @@ import { packsGeneration } from '@catalogue/index';
 import { useStore, applyOps, renamePage, setState } from '../../store';
 import { contentMode } from '../../lib/content-mode';
 import { pageContentLanguage } from '../../lib/content-language';
-import { CONTENT_MODE_UNLOCK } from '@shared/content-mode';
+import { CONTENT_MODE_UNLOCK, designLockedTo } from '@shared/content-mode';
 import { useMenu, type MenuItem, Field, SwitchRow, DraftInput } from '../../components/ui';
 import { ltrText } from '../../lib/i18n';
 import { structuredSummary, StructuredDataFields } from '../../components/StructuredDataFields';
@@ -139,7 +139,7 @@ function PageLocation({ page, state }: { page: PageDoc; state: ProjectState }) {
 }
 
 /** Prebuilding the page and running SvelteKit in the browser are independent decisions. */
-function PageStaticHtml({ page, state, upd }: { page: PageDoc; state: ProjectState; upd: PageUpd }) {
+function PageStaticHtml({ page, state, locked, upd }: { page: PageDoc; state: ProjectState; locked: boolean; upd: PageUpd }) {
   const mode = page.preferStaticHtml === undefined ? 'auto' : page.preferStaticHtml ? 'plain' : 'always';
   // A newly installed theme may change which code has been checked.
   const packs = packsGeneration();
@@ -162,12 +162,21 @@ function PageStaticHtml({ page, state, upd }: { page: PageDoc; state: ProjectSta
     <Section title="Performance" id="page-performance" level={LEVEL} defaultOpen={false} scope={result}>
       <Field
         label="Page scripts"
-        hint={hint}
+        hint={
+          locked ? (
+            <>
+              {hint} {designLockedTo('change which scripts it loads')}
+            </>
+          ) : (
+            hint
+          )
+        }
         info="SiteOrigin Studio prebuilds pages by default. Automatic keeps your site’s entrance effects and loads SvelteKit only for features that need it. Prefer plain HTML also skips site-wide entrances when possible. Your own head code and integrations still load. The editor preview always runs scripts."
       >
         <select
           className="select"
           value={mode}
+          disabled={locked}
           onChange={({ target: { value } }) =>
             upd({ preferStaticHtml: value === 'auto' ? 'auto' : value === 'plain' }, 'Change page scripts')
           }
@@ -210,6 +219,7 @@ export function PageSettings({ page, state }: { page: PageDoc; state: ProjectSta
   const content = useStore((s) => contentMode(s.snapshot));
   const [titleError, setTitleError] = useState<string | null>(null);
   const compare = useStore((s) => s.translationCompare);
+  const sitePasswordSet = useStore((s) => s.snapshot?.sitePasswordSet === true);
   const back = useRef<HTMLButtonElement>(null);
   // Arriving to compare, focus starts on the way back, which says what the comparison is for (#5927); only on arrival,
   // so these settings shown again later (after an element was selected) leave focus where it is.
@@ -350,7 +360,7 @@ export function PageSettings({ page, state }: { page: PageDoc; state: ProjectSta
             checked={page.passwordProtected === true}
             onChange={(v) => upd({ passwordProtected: v }, v ? 'Require a password for page' : 'Make page public')}
             label="Require a password"
-            hint={page.passwordProtected === true ? protectedPageHint(state) : undefined}
+            hint={page.passwordProtected === true ? protectedPageHint(state, sitePasswordSet) : undefined}
           />
         )}
       </Section>
@@ -379,7 +389,7 @@ export function PageSettings({ page, state }: { page: PageDoc; state: ProjectSta
           />
         </div>
       </Section>
-      <PageStaticHtml page={page} state={state} upd={upd} />
+      <PageStaticHtml page={page} state={state} locked={content} upd={upd} />
       <Section title="Search & sharing" id="page-seo" level={LEVEL} defaultOpen={false} scope={searchSummary(page)}>
         <PageSearchSettings page={page} state={state} draft={draft} upd={upd} />
       </Section>
@@ -425,8 +435,10 @@ export function PageSettings({ page, state }: { page: PageDoc; state: ProjectSta
  * What a password protected page's switch says (#5515): where the password is set, while none is, and where it is
  * checked, by how the site is built. While the whole site is behind its password, or held, the page is as the site is.
  */
-function protectedPageHint(state: ProjectState): string {
+function protectedPageHint(state: ProjectState, sitePasswordSet: boolean): string {
   if (!routeProtectionApplies(state.site)) return 'The whole site’s Site visibility applies for now';
-  if (!sitePassword(state.site)) return 'Set the password under Site visibility';
-  return runsOnNode(state.site) ? 'Visitors need the site’s password' : 'Only a Node.js server export checks the password';
+  if (!sitePasswordSet && !sitePassword(state.site)) return 'Set the password under Site visibility';
+  return runsOnNode(state.site)
+    ? 'Checked only in a Node.js server export'
+    : 'Checked only on Cloudflare Pages or in a Node.js server export';
 }

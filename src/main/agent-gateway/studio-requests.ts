@@ -1792,6 +1792,7 @@ export const CHANNELS_LEFT_OUT: Readonly<Record<string, string>> = {
   'project:missingTheme': NICHE,
   'project:installMissingTheme': NICHE,
   'project:setEditingMode': 'Content mode is the user’s own limit on what may change.',
+  'project:allowPrivateValues': 'Whether a private value may go public is the user’s own decision, made in Studio.',
   'project:setPublishPostsLive': APP,
   'project:saveLocalState': UI,
   'project:dismissStartupBrief': UI,

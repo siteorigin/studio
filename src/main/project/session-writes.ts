@@ -66,6 +66,7 @@ import {
   writeNewFiles,
   WriteRefused
 } from './fsutil';
+import { withOpened } from './design-state';
 import { designAt, textOfBytes } from './edited-design';
 import { keepPageCopies, wipedPages } from './page-recovery';
 import { putRunFile, readRunFile, runFileHash } from './run-files';
@@ -634,6 +635,8 @@ export async function writeState(session: WritesHost, next: ProjectState, opts: 
     const { holder: _was, ...rest } = planned.history;
     planned = { ...planned, history: rest };
   } else if (planned && holder && planned.history.holder !== holder) planned = { ...planned, history: { ...planned.history, holder } };
+  // Whose design the author works on, as another's is put on the site (HistoryFile.opened).
+  if (planned && opts.opened !== undefined) planned = { ...planned, history: withOpened(planned.history, opts.opened) };
   const journaled = !!(writes.length || deletes.length || planned || opts.runFiles?.length);
   // A guard (CommitOptions.guard) is asked now, and again as the journal is about to take its place: the last moment
   // the change can be turned away whole, with nothing of it on disk but its blobs.

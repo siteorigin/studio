@@ -436,6 +436,22 @@ async function searchedAgain(files: readonly DeployFile[], inspect: DeployInspec
   });
 }
 
+/** Which of `files` hold one of `values`, by path: read and searched as a website's files are listed, without refusing any. */
+export async function filesHolding(
+  files: ReadonlyArray<{ path: string; abs: string }>,
+  values: readonly string[],
+  signal?: AbortSignal
+): Promise<string[]> {
+  const held = await inOrder(files, signal, async (f, stop) => {
+    const listed = await fs.lstat(f.abs);
+    if (!listed.isFile()) return false;
+    const counts = { read: () => undefined, worked: () => undefined };
+    const { out } = await workOn(f.abs, listed, f.path, stop, { values, sha1: false, hint: null }, counts);
+    return out.verdict === 'held';
+  });
+  return files.filter((_, i) => held[i]).map((f) => f.path);
+}
+
 /** Why `bytes` at `path` cannot be published, searched here, as secretInFile, unless known clean already. */
 function searchHere(inspect: DeployInspector, path: string, bytes: Buffer, sha256: string): string | null {
   if (inspect.isClean(path, sha256)) return null;

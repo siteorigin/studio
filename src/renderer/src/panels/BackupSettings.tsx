@@ -437,8 +437,8 @@ export function BackupSettingsCard() {
         included. File › Open Project opens it as a separate project. Private files such as .env stay out.
       </p>
       <p className="field-hint" id="project-backups-history">
-        Saved versions, pinned ones included, and local Git history stay with this project and aren’t in its backups. How many backups you
-        keep decides which earlier states of the site you can recover from them.
+        Saved versions, pinned ones included, pinned notes, AI chats and local Git history stay with this project and aren’t in its backups.
+        How many backups you keep decides which earlier states of the site you can recover from them.
       </p>
     </section>
   );

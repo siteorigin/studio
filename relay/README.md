@@ -110,8 +110,8 @@ that key, the opened brief, the drafts and their photos in the origin's IndexedD
 writer can remove everything of a link from the browser on a shared computer. Sending seals the saved draft and its
 photos (JPEG, PNG or WebP, at most 8, checked from their headers as SiteOrigin Studio checks them) for the owner and the
 assignment's Editors, and stores the sealed message before any of it is sent, so a closed tab or a lost connection
-resumes the upload with the same bytes; the writer can download that encrypted copy too, which the page urges in the
-mailbox's last week. The page then shows each submission as queued for the owner (with the day the mailbox lets it
+resumes the upload with the same bytes. What was sent stays in the writer for
+them to read and copy, also once the link has ended. The page then shows each submission as queued for the owner (with the day the mailbox lets it
 go), received in SiteOrigin Studio, or decided on (changes requested, approved, declined), from signed decisions it opens
 itself. Brief kinds other than an entry show a card saying this version cannot write them.
 

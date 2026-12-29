@@ -810,7 +810,7 @@ describe.skipIf(!browserInstalled)('the AI column (#2895)', { timeout: 120_000 }
       window.__store.setState({snapshot: {...s.snapshot, state: {...state, manifest: {...state.manifest, editingMode: 'content'}}}});
     })()`);
     await trigger.click();
-    expect(await panel.innerText()).toContain('Content mode protects this design');
+    expect(await panel.innerText()).toContain('The design is locked');
     expect(await panel.innerText()).not.toContain('Developer mode');
     await dialog.getByRole('tab', { name: 'Chats and branches' }).click();
     expect(await panel.innerText()).toContain('Unlock design editing');

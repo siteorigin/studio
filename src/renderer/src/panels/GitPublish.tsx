@@ -17,6 +17,7 @@ import type { CloudHostingProviderId } from '@shared/hosting';
 import { api, confirmDialog, confirmRemembering, getState, useStore, withdrawConfirm } from '../store';
 import { ignoreHeldKey, Spinner, SwitchRow } from '../components/ui';
 import { nextScheduledTime } from '@shared/generation-day';
+import { askingPrivateValues } from '../lib/private-values';
 import { DEPLOY_HOOK_SECRET, SCHEDULED_WORKFLOW, isGitHubRepository } from '@shared/scheduled-publish';
 import { settleEdits } from '../lib/leave';
 import { afterEditsSettle } from '../lib/pending';
@@ -215,6 +216,15 @@ function rememberSharedBranch(k: string | null) {
   } catch {
     // Not kept: asked again next time.
   }
+}
+/** Ask again before each push to the shared branch kept as `k`. Whether it will: a yes that can't be taken back stays. */
+function forgetSharedBranch(k: string | null): boolean {
+  try {
+    if (k) localStorage.removeItem(k);
+  } catch {
+    // Not writable: what it says now is what holds.
+  }
+  return !sharedBranchRemembered(k);
 }
 
 /** What the check before a push came to (#4623): go ahead (over the host's `over`, with a yes to a shared branch), stay as it was, or say this. */
@@ -968,14 +978,20 @@ export function GitPublish({
           // Stopped while the edits were saved: never asked for.
           if (mine.stopped) return STOPPED_EARLY;
           mine.asked = true;
-          return api.project.gitRemotePublish({
+          const request = {
             bindingId: shown.bindingId,
             opening,
             ...(host ? { host: host.provider } : {}),
             ...(overTip ? { over: overTip } : {}),
             ...(sharedConfirmed ? { sharedBranchConfirmed: true as const } : {}),
             ...(designSeen !== undefined ? { designSeen } : {})
-          });
+          };
+          return askingPrivateValues(
+            opening,
+            'push',
+            () => api.project.gitRemotePublish(request),
+            () => !mine.stopped && key.current === opening
+          );
         }
       );
       const started = await Promise.race([settled, waiting]);
@@ -1430,6 +1446,17 @@ export function GitPublish({
       )}
     </div>
   );
+  // A yes kept for this shared branch (#4623), said where the branch is named, with the way back to being asked.
+  const unasked = !!remote && isSharedBranch(remote.branch) && sharedBranchRemembered(openSharedBranchKey(remote));
+  const askBeforePush = () => {
+    if (!remote) return;
+    focusAfter.current = `${formId}-change-branch`;
+    say(
+      forgetSharedBranch(openSharedBranchKey(remote))
+        ? { tone: 'ok', message: `Pushing to ${remote.branch} asks first again.` }
+        : { tone: 'danger', message: 'That choice could not be changed on this computer.' }
+    );
+  };
   const authorLine = author && !editingAuthor && (
     <p className="host-panel-text" data-testid="git-publish-author">
       Commits by <strong>{author.name}</strong> &lt;{author.email}&gt;.{' '}
@@ -1678,6 +1705,14 @@ export function GitPublish({
                   onClick={editBranch}
                 >
                   Change branch
+                </button>
+              </p>
+            )}
+            {!branchForm && unasked && (
+              <p className="host-panel-text" data-testid="git-publish-unasked">
+                Pushes to <strong>{remote.branch}</strong> go without asking first.{' '}
+                <button type="button" className="link-btn" aria-disabled={anyBusy || undefined} onClick={() => !anyBusy && askBeforePush()}>
+                  Ask before each push
                 </button>
               </p>
             )}

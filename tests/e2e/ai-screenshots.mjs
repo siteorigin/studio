@@ -171,9 +171,12 @@ try {
   );
   // The page as it shows with nothing selected and nothing over it: the capture has neither the selector nor the
   // canvas's marks on the heading, and is of that very region.
-  // Escape from the editor itself (not the message box) clears the selection.
+  // Escape from the editor itself (not the message box) steps out of the selection a layer at a time, until it is clear.
   await win.evaluate(() => document.activeElement instanceof HTMLElement && document.activeElement.blur());
-  await win.keyboard.press('Escape');
+  for (let i = 0; i < 10 && (await win.locator('.ov-selected').count()); i++) {
+    await win.keyboard.press('Escape');
+    await win.waitForTimeout(100);
+  }
   await win.mouse.move(4, 4);
   await win.locator('.ov-selected').waitFor({ state: 'detached' });
   await win.waitForTimeout(300);

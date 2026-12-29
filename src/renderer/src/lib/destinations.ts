@@ -14,7 +14,15 @@ import { findParent } from '@engine/tree';
 import { publicUrl } from '@shared/public-url';
 import { searchService } from '@shared/site-search';
 import { isShopifyConnection } from '@shared/shopify/connection';
-import { TURNSTILE_PROP, formFieldsAsSent, formKeyClashes, formServiceSetup, formUnchoosable, isFormContract } from '@shared/form-contract';
+import {
+  TURNSTILE_PROP,
+  formFieldsAsSent,
+  formKeyClashes,
+  formServiceSetup,
+  formUnchoosable,
+  formUnstated,
+  isFormContract
+} from '@shared/form-contract';
 import { withChoiceSources } from '@shared/form-choice-sources';
 import {
   API_ACTION_STATIC_CODE,
@@ -50,6 +58,7 @@ const FORM_SETTINGS: Record<string, FormDestination['setting']> = {
   FORM_TURNSTILE_KEY: 'turnstile',
   FORM_FIELD_KEYS: 'fieldKeys',
   FORM_NO_CHOICES: 'fieldChoices',
+  FORM_CHECKBOX_LABEL: 'fieldLabel',
   FORM_NAME_DUPLICATE: 'formName'
 };
 
@@ -416,13 +425,24 @@ export function formDestinationField(state: ProjectState, dest: FormDestination)
   if (!schema) return null;
   if (prop !== 'fields') return { prop, label: schema.label };
   // The row to open: the finding's own while it is still there, else the first with that problem (the second of two
-  // fields sent under one name, the one to rename; or a question with no choices). With none, the list itself.
+  // fields sent under one name, the one to rename; a question with no choices; or a checkbox with no label). With none,
+  // the list itself.
   const items = Array.isArray(node.props.fields) ? (node.props.fields as ListItem[]) : undefined;
   const sent = formFieldsAsSent(def, withChoiceSources(state, def, node, 'fields', node.props.fields));
-  const at = dest.setting === 'fieldKeys' ? formKeyClashes(sent)[0]?.indexes[1] : formUnchoosable(sent)[0];
+  const at =
+    dest.setting === 'fieldKeys'
+      ? formKeyClashes(sent)[0]?.indexes[1]
+      : dest.setting === 'fieldLabel'
+        ? formUnstated(sent)[0]
+        : formUnchoosable(sent)[0];
   const itemId = dest.itemId && items?.some((it) => it?.id === dest.itemId) ? dest.itemId : at === undefined ? undefined : items?.[at]?.id;
   return itemId
-    ? { prop, label: schema.label, itemId, field: dest.setting === 'fieldKeys' ? 'name' : 'options' }
+    ? {
+        prop,
+        label: schema.label,
+        itemId,
+        field: dest.setting === 'fieldKeys' ? 'name' : dest.setting === 'fieldLabel' ? 'label' : 'options'
+      }
     : { prop, label: schema.label };
 }
 
@@ -441,7 +461,7 @@ export function destinationLabel(dest: EditorDestination): string {
         socialImage: 'Go to sharing image',
         identity: 'Go to Published by',
         language: 'Go to Languages',
-        privacyConsent: 'Go to Privacy & cookies',
+        privacyConsent: 'Go to Integrations',
         publisherUrl: 'Go to publisher’s web address',
         logo: 'Go to publisher image',
         sameAs: 'Go to profiles',

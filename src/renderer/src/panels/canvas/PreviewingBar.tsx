@@ -98,7 +98,7 @@ export function PreviewingBar(canvas: {
             </>
           )}
           {!studioView && canOpenInBrowser(getState()) && (
-            <Tooltip label="Open in browser">
+            <Tooltip label="Open in browser" state="Opens the page as visitors use it: a form you send there really sends">
               <button data-external-link className="pill-step" aria-label="Open in browser" onClick={openPreviewInBrowser}>
                 <ExternalLink />
               </button>

@@ -7,7 +7,7 @@ import { APP_NAME } from '@shared/app-name';
 import { REPORT_URL } from '@shared/links';
 import type { GuestRole } from '@shared/live/limits';
 import { CANVAS_SHORTCUTS, DEFAULT_SHORTCUTS, shortcutAccelerator, type CanvasCommand } from '@shared/shortcuts';
-import type { EditorViewMenuState, ViewMenuAction } from '@shared/view-menu';
+import type { EditMenuAction, EditorViewMenuState, ViewMenuAction } from '@shared/view-menu';
 import type { RecentMenuEntry } from '@shared/recent-places';
 import { nativeLocale, nativeText as t } from './i18n';
 
@@ -19,6 +19,8 @@ export interface AppMenuActions {
   /** File → Open Recent: open the listed project in `dir`, as its card on Welcome would (#4146). */
   openRecent: (dir: string) => void;
   history: (action: 'undo' | 'redo') => NonNullable<MenuItemConstructorOptions['click']>;
+  /** Edit → Cut, Copy, Paste and Delete: the selected sections and elements on the canvas, else the focused text. */
+  edit: (action: EditMenuAction) => NonNullable<MenuItemConstructorOptions['click']>;
   /** View menu panel and mode toggles, handled by the mounted editor (#2889). */
   view: (action: ViewMenuAction) => NonNullable<MenuItemConstructorOptions['click']>;
   /** Edit → Paste and Match Style: the Posts writer's own when it has the focus, the browser's anywhere else. */
@@ -248,7 +250,7 @@ const roleLabel = (label: () => string): { label?: string } => (nativeLocale() =
 /**
  * The application menu bar for a platform, as data: the app menu (macOS, with Settings…), File (with Open Project
  * Folder… where the pickers cannot take a file or a folder at once, and Settings… off macOS), Edit (Undo and Redo
- * routed through the editor, then Electron's text roles and Find and Replace…), View, Window and Help (the website, reporting a problem,
+ * routed through the editor, as Cut, Copy, Paste and Delete are, then Find and Replace…), View, Window and Help (the website, reporting a problem,
  * copying the build details, the log file, the third-party notices, and About off macOS), with Check for Updates… beside
  * About in a launch that updates itself. Export and Close Project are offered only while a project is open; Reload and the developer
  * tools only to developers. No Electron import, so the menu can be listed for every platform in a test
@@ -306,7 +308,15 @@ export function appMenuTemplate(
     enabled: viewItems['edit-find-replace'].enabled,
     click: actions.view('find-replace')
   };
-  // Electron's own Edit menu, with Undo and Redo routed through the editor, and Find and Replace….
+  // Cut, Copy, Paste and Delete, which the editor runs on what is selected on the canvas (main/app/menu.ts). The page hears
+  // their keys itself on Windows and Linux; on macOS a key the page leaves alone comes through the item, for the text.
+  const editItem = (action: EditMenuAction, accelerator?: string): MenuItemConstructorOptions => ({
+    id: `edit-${action}`,
+    label: t(`menu.role.${action}`),
+    ...(accelerator ? { accelerator, ...(isMac ? {} : { registerAccelerator: false }) } : {}),
+    click: actions.edit(action)
+  });
+  // Electron's own Edit menu, with Undo and Redo, and what acts on a selection, routed through the editor, and Find and Replace….
   const editMenu: MenuItemConstructorOptions = {
     label: t('menu.edit'),
     submenu: [
@@ -318,9 +328,9 @@ export function appMenuTemplate(
         click: actions.history('redo')
       },
       { type: 'separator' },
-      { role: 'cut', ...roleLabel(() => t('menu.role.cut')) },
-      { role: 'copy', ...roleLabel(() => t('menu.role.copy')) },
-      { role: 'paste', ...roleLabel(() => t('menu.role.paste')) },
+      editItem('cut', 'CommandOrControl+X'),
+      editItem('copy', 'CommandOrControl+C'),
+      editItem('paste', 'CommandOrControl+V'),
       ...(isMac
         ? ([
             {
@@ -329,7 +339,7 @@ export function appMenuTemplate(
               accelerator: 'Option+Shift+Command+V',
               click: actions.pastePlain
             },
-            { role: 'delete', ...roleLabel(() => t('menu.role.delete')) },
+            editItem('delete'),
             { role: 'selectAll', ...roleLabel(() => t('menu.role.selectAll')) },
             { type: 'separator' },
             findReplace,
@@ -353,7 +363,7 @@ export function appMenuTemplate(
             }
           ] satisfies MenuItemConstructorOptions[])
         : ([
-            { role: 'delete', ...roleLabel(() => t('menu.role.delete')) },
+            editItem('delete'),
             { type: 'separator' },
             { role: 'selectAll', ...roleLabel(() => t('menu.role.selectAll')) },
             { type: 'separator' },

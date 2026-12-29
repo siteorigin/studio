@@ -192,7 +192,7 @@ describe('the task operations', () => {
     ).toBeUndefined();
   });
 
-  it('lead to Published by, Languages and Privacy & cookies, and say they are there', () => {
+  it('lead to Published by, Languages and Integrations, and say they are there', () => {
     for (const field of ['identity', 'language', 'privacyConsent'] as const)
       expect(taskTargetFound(fresh(), { kind: 'site', field })).toBe(true);
   });

@@ -154,11 +154,11 @@ Studio also checks the home page after a rollback. If visitors see a broken site
 
 ## Studio asks for my website’s address, or says it differs {#address}
 
-The **Public URL** in Site settings is the address that search results, shared links and the sitemap use. If it is empty when you publish, Studio fills it in from the host, unless content mode is on.
+The **Public URL** in Site settings is the address that search results, shared links and the sitemap use. If it is empty when you publish, Studio fills it in from the host, unless the design is locked.
 
 **What is this website’s address?** appears when the host has no address to give. Enter it and choose **Save and publish**, or choose **Publish without it**. You can set it later and publish again.
 
-**The website has no Public URL yet.** appears instead when content mode is on, even if the host has an address. Choose **Publish without it**, or [unlock the design](help:together.content-mode#unlock) with **Unlock design editing** and set the address first.
+**The website has no Public URL yet.** appears instead when the design is locked, even if the host has an address. Choose **Publish without it**, or [unlock the design](help:together.content-mode#unlock) with **Unlock design editing** and set the address first.
 
 If Studio asks **Use** an address **as your website’s address?**, the host serves the site at one address and your Public URL names another.
 

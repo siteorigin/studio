@@ -72,7 +72,7 @@ In **Preview**, go back with Cmd+[ and forward with Cmd+]. On Windows and Linux,
 - **Ungroup**: Shift+Cmd+G (Ctrl+Shift+G)
 - **Move up or down**: Shift+Cmd+Up Arrow or Down Arrow (Ctrl+Shift with the same keys)
 - **Delete**: Delete or Backspace
-- **Step out of the selection**: Esc. A part of a section goes back to its section. A section, or an element placed straight on the page, is deselected.
+- **Step out of the selection**: Esc. A part of a section goes back to its section, and an element inside a container goes back to its container. Whatever sits straight on the page is deselected.
 
 Duplicate, delete, wrap and move act on everything you selected together in **Layers**. If words are selected, copy and cut act on the words.
 

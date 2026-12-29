@@ -7,6 +7,7 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createStarterState } from '@catalogue/starters';
 import type { HostingBinding, HostingPublishRequest, HostingPublishResult } from '@shared/hosting';
 import type { ProjectState } from '@shared/types';
+import { applyOperations } from '@pipeline/apply';
 
 type Listener = (payload: unknown) => void;
 const listeners = new Map<string, Set<Listener>>();
@@ -57,6 +58,7 @@ const host = {
   publicEnv: { ok: true, variables: [] } as unknown,
   publicEnvReads: [] as string[],
   releaseEndpoints: null as null | (() => void),
+  allowed: [] as { opening: string; ids: string[] }[],
   publishes: [] as HostingPublishRequest[],
   /** Web server apps restarted and checked again (#3340), held as publishes are. */
   restarts: [] as unknown[],
@@ -112,6 +114,7 @@ vi.stubGlobal('window', {
           host.restarts.push(request);
           host.settle = resolve;
         }),
+      allowPrivateValues: async (opening: string, ids: string[]) => (host.allowed.push({ opening, ids }), true),
       hostingCancel: async (id: string) => {
         host.cancels.push(id);
         return 'cancelled';
@@ -122,10 +125,10 @@ vi.stubGlobal('window', {
   removeEventListener: () => undefined
 });
 // Nothing is being typed, unless a test says a change couldn't be saved: the edits are settled at once.
-const unsaved = { problems: [] as string[] };
+const unsaved = { problems: [] as string[], settling: null as null | (() => void) };
 vi.mock('../../src/renderer/src/lib/leave', async (original) => ({
   ...(await original<object>()),
-  settleEdits: async () => ({ problems: unsaved.problems, finish: () => undefined })
+  settleEdits: async () => (unsaved.settling?.(), { problems: unsaved.problems, finish: () => undefined })
 }));
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- the renderer is loaded untyped, as other node tests load it, so its DOM types stay out of this project. */
@@ -237,6 +240,7 @@ beforeEach(async () => {
   host.settle?.({ ok: false, code: 'failed', message: 'done', warnings: [] });
   await until(() => !run.hostingRunBusy());
   unsaved.problems = [];
+  unsaved.settling = null;
   Object.assign(host, {
     binding: BINDING,
     accounts: null,
@@ -249,6 +253,7 @@ beforeEach(async () => {
     hook: undefined,
     holdEndpoints: false,
     releaseEndpoints: null,
+    allowed: [],
     publishes: [],
     restarts: [],
     settle: null,
@@ -550,6 +555,106 @@ describe('Publish changes', () => {
     expect(store.getState().modal).toBeNull();
     await until(() => host.publishes.length === 1);
     store.setState({ conversation: null, canvasConversations: null } as never);
+  });
+
+  it('opens the dialog, publishing nothing, while opening another conversation has put its design on the canvas', async () => {
+    const chats = {
+      conversation: { id: 'c_old', title: 'Summer menu', createdAt: '', messages: [] },
+      canvasConversations: {
+        opening: 'w1',
+        list: [
+          { id: 'c_old', title: 'Summer menu' },
+          { id: 'c_new', title: 'Homepage' }
+        ]
+      }
+    };
+    const openedDesign = { insteadOf: 'c_new' };
+    open(clean, { designOwner: 'c_old', openedDesign });
+    store.setState(chats as never);
+    changes.publishChanges();
+    expect(store.getState().modal).toEqual({ kind: 'export' });
+    // Update live site, offered as a post changes, goes the same way.
+    open(clean, { designOwner: 'c_old', openedDesign });
+    changes.updateLiveSite(store.getState().snapshot.publishStatus.hostTarget.bindingId, 'w1');
+    expect(store.getState().modal).toEqual({ kind: 'export' });
+    // So does one put there while the checks run.
+    host.holdEndpoints = true;
+    open(clean, { designOwner: 'c_old' });
+    changes.publishChanges();
+    await until(() => !!host.releaseEndpoints);
+    store.setState({ snapshot: { ...store.getState().snapshot, openedDesign } } as never);
+    host.releaseEndpoints!();
+    await until(() => (store.getState().modal as { kind?: string } | null)?.kind === 'export');
+    expect(store.getState().modal).toEqual({ kind: 'export', focus: 'design-branch' });
+    host.holdEndpoints = false;
+    // A publish to a named destination asks, naming both designs, and sends nothing until it is answered.
+    const { publishToDestination } = await load('../../src/renderer/src/lib/destination-run');
+    open(clean, { designOwner: 'c_old', openedDesign });
+    const { getConfirm } = await load('../../src/renderer/src/store');
+    void publishToDestination('d1', 'Staging', 'netlify');
+    await until(() => !!getConfirm());
+    const asked = getConfirm() as { title: string; body: string; resolve: (ok: boolean) => void };
+    expect(asked.title).toBe('Publish the design from the chat “Summer menu”?');
+    expect(asked.body).toContain('not the one you were working on in “Homepage”');
+    asked.resolve(false);
+    await tick();
+    expect(host.publishes).toHaveLength(0);
+    // The conversation simply being carried on in publishes in one click.
+    open(clean, { designOwner: 'c_old' });
+    changes.publishChanges();
+    expect(store.getState().modal).toBeNull();
+    await until(() => host.publishes.length === 1);
+    store.setState({ conversation: null, canvasConversations: null } as never);
+  });
+
+  it('asks before a named destination gets password protected pages its host can’t check', async () => {
+    const { publishToDestination } = await load('../../src/renderer/src/lib/destination-run');
+    const { getConfirm } = await load('../../src/renderer/src/store');
+    const added = { type: 'page.create', pageId: 'pg_prices01', title: 'Prices', route: '/prices/' };
+    const state = applyOperations(clean, [added, { type: 'page.update', pageId: 'pg_prices01', passwordProtected: true }] as never).state;
+    // The page is protected by an edit still being saved as the publish is asked for.
+    open();
+    unsaved.settling = () => store.setState({ snapshot: { ...store.getState().snapshot, state, revision: 2 } } as never);
+    void publishToDestination('d1', 'Staging', 'netlify');
+    await until(() => !!getConfirm());
+    const asked = getConfirm() as { title: string; body: string; resolve: (ok: boolean) => void };
+    expect(asked.title).toBe('Publish password protected pages to Staging?');
+    expect(asked.body).toContain('on Netlify, so anyone with the address can open “Prices” there.');
+    asked.resolve(false);
+    await until(() => !(store.getState().destinationRun as { busy?: boolean } | null)?.busy);
+    expect(host.publishes).toHaveLength(0);
+    // Going ahead sends that very revision.
+    void publishToDestination('d1', 'Staging', 'netlify');
+    await until(() => !!getConfirm());
+    getConfirm().resolve(true);
+    await until(() => host.publishes.length === 1);
+    expect(host.publishes[0]).toMatchObject({ checked: 2 });
+    host.settle!({ ok: false, code: 'failed', message: 'done', warnings: [] });
+    await until(() => !(store.getState().destinationRun as { busy?: boolean } | null)?.busy);
+  });
+
+  it('asks before private values go live, publishing again only when the author goes ahead', async () => {
+    const { getConfirm } = await load('../../src/renderer/src/store');
+    const found = { ids: ['a1'], lines: ['The value of CRM_KEY in .env is written in index.html.'] };
+    const stop = { ok: false, code: 'private-values', message: 'Nothing was published.', warnings: [], privateValues: found };
+    for (const ahead of [false, true]) {
+      host.publishes.length = host.allowed.length = 0;
+      open();
+      changes.publishChanges();
+      await until(() => host.publishes.length === 1);
+      host.settle!(stop as never);
+      await until(() => !!getConfirm());
+      const asked = getConfirm();
+      expect(asked.title).toBe('Publish private values?');
+      expect(asked.details).toEqual([{ kind: 'risk', text: found.lines[0] }]);
+      expect(asked.confirmFirst).toBeUndefined();
+      asked.resolve(ahead);
+      if (ahead) await until(() => host.publishes.length === 2);
+      else await until(() => !run.hostingRunBusy());
+      expect(host.publishes).toHaveLength(ahead ? 2 : 1);
+      expect(host.allowed).toEqual(ahead ? [{ opening: 'w1', ids: ['a1'] }] : []);
+      if (!ahead) expect(store.getState().hostingRun?.outcome).toMatchObject({ kind: 'failed', code: 'private-values' });
+    }
   });
 
   it('opens the dialog, publishing nothing, when another conversation’s design takes the canvas while the checks run (#5406)', async () => {

@@ -24,6 +24,7 @@ import { AUTHOR_ID_RE, authorWithSlug, entryCreditsProblem, isProfileCredit, pro
 import { WEBFLOW_ID_RE } from '@shared/types';
 import type { SheetOmission } from '@shared/api';
 import type {
+  AssetRecord,
   Collection,
   CollectionFieldSchema,
   CollectionTaxonomy,
@@ -33,6 +34,7 @@ import type {
   ImageValue,
   LinkValue,
   ProjectState,
+  PropSchema,
   ReferenceFieldSchema,
   RichBlock,
   RichImageBlock,
@@ -80,7 +82,8 @@ import { clipAtWord } from '@shared/clip-text';
 import { pluralNoun } from '@shared/content';
 import { applyOperations } from './apply';
 import { contentModeRefusal } from './content-mode';
-import { fieldValue, MAX_REFERENCES, MAX_TERMS } from '@engine/collections';
+import { fieldValue, MAX_REFERENCES, MAX_TERMS, unfilledFields } from '@engine/collections';
+import { optionalSchema } from '@shared/required';
 
 /** The custom fields a file's cells can fill, as text a spreadsheet holds. */
 export const RECORD_FIELD_TYPES: ReadonlySet<string> = new Set([
@@ -1147,6 +1150,11 @@ export interface RecordImportPlan {
    */
   otherStatus: number[];
   /**
+   * The records that leave a required field empty, by their place in the file, with the fields' labels: each entry that
+   * would be published a draft instead, or (`kept`) one already published keeping the value it has.
+   */
+  lacking: Array<{ row: number; fields: string[]; kept?: true }>;
+  /**
    * The cells of HTML whose pictures the import keeps as links (#6272), by their record and column, with how many each
    * has: a field's formatted text holds no pictures, so each is a link to its picture with its caption, as the review
    * says. Only those the import writes.
@@ -1213,6 +1221,7 @@ export function planRecordImport(
     pictures: 0,
     shortened: [],
     otherStatus: [],
+    lacking: [],
     pictureLinks: [],
     problems: [],
     columnProblems: table.columns.map(() => 0),
@@ -1613,6 +1622,8 @@ export function planRecordImport(
     const values: Record<string, unknown> = {};
     const pictures: RecordPicture[] = [];
     const linked: RecordImportPlan['pictureLinks'] = [];
+    // The fields the record fills with what only the import itself can read: a picture, or a link to an entry it makes.
+    const fills = new Set<string>();
     mapping.forEach((t, column) => {
       if (!t?.startsWith('field:')) return;
       const name = t.slice(6);
@@ -1629,7 +1640,10 @@ export function planRecordImport(
           return;
         }
         const url = reading(column, () => pictureAddress(v));
-        if (url !== undefined) pictures.push({ field: name, column, url });
+        if (url !== undefined) {
+          pictures.push({ field: name, column, url });
+          fills.add(name);
+        }
         return;
       }
       // A value as the collection's spreadsheet wrote it is the one the entry has: unchanged, never read again.
@@ -1644,7 +1658,9 @@ export function planRecordImport(
       const seen: CellNotes = { pictures: 0 };
       try {
         given = cellValue(state, schema, v, madeBefore(row), seen);
-        let kept = fieldValue(state, schema, given, schema.label, stored);
+        // A required field may be given empty: its entry is a draft, as said below.
+        const takes = schema.type === 'list' ? schema : (optionalSchema(schema as PropSchema) as CollectionFieldSchema);
+        let kept = fieldValue(state, takes, given, schema.label, stored);
         // A link given by its address alone keeps the settings the entry's link had (a new tab, its rel, its count
         // while it is still the same kind of link).
         if (schema.type === 'link' && stored && typeof stored === 'object') {
@@ -1681,6 +1697,7 @@ export function planRecordImport(
         // engine's check of the whole import says whether it is.
         if (!(e instanceof CellProblem) && (schema.type === 'link' || schema.type === 'richtext')) {
           deferred = true;
+          fills.add(name);
           if (seen.pictures) linked.push({ row, column, pictures: seen.pictures });
           return void (values[name] = given);
         }
@@ -1699,8 +1716,20 @@ export function planRecordImport(
         );
       }
     });
-    if (Object.keys(values).length) op.values = values;
     if (bad) return;
+    // An entry with a required field empty stays off the website as a draft; one already published keeps what it has.
+    if (op.draft === undefined ? entry?.draft === false : op.draft === false) {
+      const without = (of: Record<string, unknown>) => unfilledFields(c.settings.fields, { values: of }).filter((name) => !fills.has(name));
+      const lacks = without({ ...entry?.values, ...values });
+      const live = entry?.draft === false;
+      const said = live ? lacks.filter((name) => Object.hasOwn(values, name) && !without(entry.values ?? {}).includes(name)) : lacks;
+      if (said.length) {
+        if (live) for (const name of said) delete values[name];
+        else delete op.draft;
+        plan.lacking.push({ row, fields: said.map((name) => c.settings.fields![name].label), ...(live ? { kept: true as const } : {}) });
+      }
+    }
+    if (Object.keys(values).length) op.values = values;
     // The Webflow item it is, remembered by the entry so a later export finds it at any slug (#6271): by a new entry,
     // and by one here as the record changes it. Never by a second entry while another is that item.
     const item = items.get(row);
@@ -1795,6 +1824,18 @@ export function planRecordImport(
  */
 export const recordCheckFailures = new WeakMap<RecordImportPlan, unknown>();
 
+/** The library picture checkRecordImport stands in for those the import has yet to download. */
+const STAND_IN: AssetRecord = {
+  id: 'record-import-picture',
+  name: 'Picture',
+  file: 'static/assets/record-import-picture.png',
+  mime: 'image/png',
+  bytes: 1,
+  hash: 'record-import-picture',
+  kind: 'image',
+  createdAt: ''
+};
+
 /**
  * Checks `plan` as the session and the engine take it, naming the record of the first operation either refuses. Returns
  * the project as the import leaves it, when nothing refuses it.
@@ -1819,9 +1860,19 @@ export function checkRecordImport(state: ProjectState, table: RecordTable, plan:
     return void plan.problems.push(`${recordName(table, r.row)}:${what} ${locked.message}`);
   }
   try {
+    // A picture is downloaded only as the import lands: until then one stands in for each, so a required one counts.
+    const pictured = plan.records.some((r) => r.pictures?.length);
+    const from = pictured ? { ...state, assets: { ...state.assets, assets: { ...state.assets.assets, [STAND_IN.id]: STAND_IN } } } : state;
     return applyOperations(
-      state,
-      plan.records.map((r) => r.op)
+      from,
+      plan.records.map((r) =>
+        r.pictures?.length
+          ? ({
+              ...r.op,
+              values: { ...(r.op as { values?: object }).values, ...Object.fromEntries(r.pictures.map((p) => [p.field, STAND_IN.id])) }
+            } as EditOperation)
+          : r.op
+      )
     ).state;
   } catch (e) {
     recordCheckFailures.set(plan, e);

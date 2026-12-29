@@ -1,5 +1,6 @@
 /** Exporting a website and publishing it: results, progress and what has changed since. Part of `@shared/api`. */
-import type { HostingProviderId } from '../hosting';
+import type { CloudHostingProviderId, HostingProviderId } from '../hosting';
+import type { PrivateValuesFound } from '../private-values';
 import type { ReviewPage } from '../review-edition';
 import type { EditorDestination } from './editor';
 
@@ -105,6 +106,8 @@ export interface ExportResult {
   contents?: string[];
   /** An editable project with the published content only (#2140), told apart from a complete one wherever it is shown. */
   publishedOnly?: true;
+  /** A publish stopped before it was sent, for private .env values the author hasn't agreed to. */
+  privateValues?: PrivateValuesFound;
   /** A failed website build: a report of everything it said, for the author to read and copy into a support request. */
   details?: string;
   revision?: number;
@@ -316,6 +319,7 @@ export interface WebsiteChanges {
 export interface PublishDestinationStatus {
   id: string;
   name: string;
+  provider: CloudHostingProviderId;
   /** The host as the editor names it. */
   host: string;
   /** Where, in short: the address it is served at once published there, else the name of its target. */

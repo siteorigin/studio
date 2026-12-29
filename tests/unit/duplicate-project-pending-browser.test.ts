@@ -216,7 +216,7 @@ describe.skipIf(!browserInstalled)('Duplicate project settles what is being type
     await page.evaluate('window.fail()');
     const said = await problem();
     expect(said).toContain('wasn’t copied');
-    expect(said).toContain('That change could not be saved: ENOSPC: no space left on device');
+    expect(said).toContain('That change could not be saved: Your disk is full. Free up some space and try again.');
     expect(await copies()).toEqual([]);
     expect(await duplicateButton().isEnabled()).toBe(true);
   });

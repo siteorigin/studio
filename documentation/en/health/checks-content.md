@@ -33,6 +33,7 @@ These findings are about what is on your pages and in your collections. See [how
 - **Forms that send nowhere**: visitors can't send the form. Choose **Go to form** and [connect a form service](help:editing.contact-form#sending).
 - **Forms missing their spam protection key**: the Cloudflare Turnstile site key isn't a valid one, so the form can't be sent. Copy the site key from Cloudflare again. Never paste the secret key here.
 - **Form choices with nothing to choose**: a dropdown or set of choices is empty. Add choices, or make sure its collection has entries.
+- **Form checkboxes with no label**: there is nothing for visitors to agree to, so they can't send the form. Write what ticking the box means, or remove it.
 - **Form fields with the same name**: visitors can't send the form, or the service can't tell the answers apart. The finding says which. Give each field its own field name.
 - **Forms with the same name**: these send to Netlify under one name, so Netlify files their messages together. Give each its own **Form name**.
 

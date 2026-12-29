@@ -59,9 +59,18 @@ import { calendarDayOf } from '@shared/dates';
 import { numberedSlug, slugify, suggestRoute } from '@shared/routes';
 import { canReplaceEntry, entryReferenceUses } from '@engine/collections';
 import { checkPropName } from '@engine/schema';
+import { guaranteesValue } from '@shared/required';
 import { optionValueFor } from '@shared/ui-state';
 
 export type CollectionFieldType = (typeof COLLECTION_FIELD_TYPES)[number];
+
+/**
+ * Whether a field, or one of a list's row fields, can be made required: a single value that can be left empty. A number,
+ * a yes or no, and a choice with no blank option always have a value.
+ */
+export const canRequire = (schema: CollectionFieldSchema | ListFieldCellSchema): boolean =>
+  (LIST_FIELD_CELL_TYPES as readonly string[]).includes(schema.type) &&
+  !guaranteesValue({ ...(schema as ListFieldCellSchema), required: undefined });
 
 /** What each kind of custom field is called where an author chooses one. */
 export const FIELD_TYPE_LABELS: Record<CollectionFieldType, string> = {
@@ -196,7 +205,8 @@ export const STARTER_COLLECTIONS: readonly StarterCollection[] = [
     hasBody: false,
     pages: { detail: false, archive: false },
     fields: {
-      quote: text('Quote', { multiline: true }),
+      // Every testimonial shown says something, so a testimonials section can be filled from it.
+      quote: text('Quote', { multiline: true, required: true }),
       person: text('Person'),
       company: text('Company'),
       photo: image('Photo')

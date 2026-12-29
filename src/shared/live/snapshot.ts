@@ -8,8 +8,10 @@ import type {
   ComponentDefinition,
   EntryDoc,
   ProjectManifest,
-  ProjectState
+  ProjectState,
+  SiteDoc
 } from '../types';
+import { sitePassword } from '../site-visibility';
 import type { RpcError } from './messages';
 
 /**
@@ -51,20 +53,33 @@ export interface LiveProjectSnapshot {
    * them, even in parts (MAX_SNAPSHOT_BYTES).
    */
   diagnostics?: Diagnostic[];
+  /** The site has a password set, for what the editor says of its protected pages. Only that: never the password's record. */
+  passwordSet?: true;
 }
 
 /**
  * The project's documents, less what stays the author's: the private brief and to-do list, the handover note for
- * whoever the project is handed to (#2406), and external sources' settings (which name the secrets they sign in
- * with). The manifest leaves out the author's own name for this working copy and the package name the app gave it,
+ * whoever the project is handed to (#2406), external sources' settings (which name the secrets they sign in
+ * with), and the site password's record (LiveProjectSnapshot.passwordSet says whether there is one). The manifest leaves out the author's own name for this working copy and the package name the app gave it,
  * components their code and where it is (guests never edit code, and a project's copy of a theme's code may hold
  * the author's own changes), library files the name they had on the author's computer, and a synced entry where it
  * was synced from, which can name a file anywhere on the host's computer.
  */
 export type LiveProjectState = Omit<
   ProjectState,
-  'brief' | 'tasks' | 'handover' | 'sources' | 'manifest' | 'components' | 'collections' | 'assets' | 'authors' | 'wordpressMigration'
+  | 'brief'
+  | 'tasks'
+  | 'handover'
+  | 'sources'
+  | 'site'
+  | 'manifest'
+  | 'components'
+  | 'collections'
+  | 'assets'
+  | 'authors'
+  | 'wordpressMigration'
 > & {
+  site: Omit<SiteDoc, 'password'>;
   manifest: Omit<ProjectManifest, 'workingCopyName' | 'editingMode' | 'publishPostsLive' | 'generatedPackageName'>;
   /** The author directory's public fields (#4327): never the WordPress user a profile was imported from. */
   authors?: Omit<AuthorsDoc, 'authors'> & { authors: Record<string, LiveAuthorProfile> };
@@ -376,6 +391,7 @@ export function liveSnapshot(source: LiveSnapshotSource, hostPaths: readonly str
     sources: _sources,
     // What a WordPress import found (#5770) is the host's own evidence of the move, never a guest's.
     wordpressMigration: _migration,
+    site,
     manifest,
     components,
     collections,
@@ -393,8 +409,11 @@ export function liveSnapshot(source: LiveSnapshotSource, hostPaths: readonly str
     generatedPackageName: _package,
     ...sharedManifest
   } = manifest;
+  // Nor the site password's record: a guest's editor is told only whether one is set.
+  const { password: _password, ...sharedSite } = site;
   const state: LiveProjectState = {
     ...documents,
+    site: sharedSite,
     manifest: sharedManifest,
     components: Object.fromEntries(Object.entries(components).map(([id, def]) => [id, shareComponent(def)])),
     collections: Object.fromEntries(Object.entries(collections).map(([id, c]) => [id, shareCollection(c)])),
@@ -417,6 +436,7 @@ export function liveSnapshot(source: LiveSnapshotSource, hostPaths: readonly str
       ? { releases: pattern ? (scrub(source.releases, pattern) as Record<string, LiveThemeRelease>) : source.releases }
       : {}),
     // A finding's text can quote a document, or a path the host typed into one: scrubbed as the documents are.
-    diagnostics: shareFindings(source.diagnostics, hostPaths)
+    diagnostics: shareFindings(source.diagnostics, hostPaths),
+    ...(sitePassword(site) ? { passwordSet: true as const } : {})
   };
 }

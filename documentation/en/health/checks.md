@@ -91,4 +91,4 @@ A page or a component's property can use a color, size or text style that no lon
 
 Open the component with **Edit code** and use the object inside `onMount` or `$effect`, or after checking that `window` exists. If you didn't write the code, choose **Fix with AI** when it is offered.
 
-This check, a required value that may be empty, a social link without a profile address and a few others can't be turned off or changed.
+This check, a required value that may be empty and a few others can't be turned off or changed.

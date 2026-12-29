@@ -94,7 +94,7 @@ If the project is open as read-only, you can look at the files but not upload, r
 
 ## Use a hosted file on the site {#use}
 
-In a **Video** or **Audio player** section, in an entry's **Audio** field, or on a link set to **Document**, choose **From a media host…**. Find the file and choose **Use**. Studio puts the file's public address in the field. The button appears when the project has a host connected, but not for guests in a live session. If it has several, pick one under **Media host**. Videos and recordings on a page can't be changed in [Content mode](help:together.content-mode#blocked).
+In a **Video** or **Audio player** section, in an entry's **Audio** field, or on a link set to **Document**, choose **From a media host…**. Find the file and choose **Use**. Studio puts the file's public address in the field. The button appears when the project has a host connected, but not for guests in a live session. If it has several, pick one under **Media host**. Videos and recordings on a page can't be changed while the [design is locked](help:together.content-mode#blocked).
 
 Video fields take MP4 and WebM files. Audio fields take recordings. A link takes any file and becomes a **Web address** link, so the visitor's browser decides whether to open or download the file.
 

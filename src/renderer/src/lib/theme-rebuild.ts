@@ -49,7 +49,7 @@ export function rebuildOffer(
   const refused = refusalOf(def);
   if (refused) return { problem: refused };
   if (s.snapshot?.readOnly) return { problem: 'This project is read-only here, so nothing can be made your own.' };
-  if (contentModeOn(st)) return { problem: 'Content mode protects the site’s design: unlock design editing to make a component your own.' };
+  if (contentModeOn(st)) return { problem: 'The design is locked: unlock design editing to make a component your own.' };
   return { problem: null };
 }
 

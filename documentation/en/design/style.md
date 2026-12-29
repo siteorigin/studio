@@ -15,7 +15,7 @@ heading has text settings, a container has layout settings, and an icon has only
 **Style** counts the changes made here.
 
 If the rows are there but can’t be changed, the layer may be locked, or someone else in a live session may be editing it. The Inspector says
-which, and offers **Unlock** or **Take over**. In [Content mode](help:together.content-mode), and for a [Copy editor](help:together.live-roles#copy-editor) in a live session, **Style** isn’t shown at all.
+which, and offers **Unlock** or **Take over**. While the [design is locked](help:together.content-mode), and for a [Copy editor](help:together.live-roles#copy-editor) in a live session, **Style** isn’t shown at all.
 
 ## Find a style setting in the Inspector {#find-setting}
 
@@ -65,7 +65,7 @@ Your styles on a placed component, on one of its parts or on one card are strong
 
 **This card** replaces the values of the style all the cards share in the same way.
 
-No warning appears, so check after each change:
+Under **All sizes**, a row you haven’t changed names the sizes that have their own value in the design, such as **Phone uses 1rem from the design**, and says that a value for **All sizes** replaces them. No line warns you about hover and focus. Check after each change:
 
 1. Look at the page on **Phone** and **Tablet**. If something is too large or too wide, choose that size under **Edit styles for** and set the value again.
 2. Set **State** to **Hover**, then **Focus**, and set those looks again if you want them.

@@ -9,7 +9,7 @@ import type { RunEnd } from './types';
 import type { State } from './state';
 import { api } from './api';
 import { getState, setState, useStore } from './instance';
-import { toast, errorText } from './toasts';
+import { dismissToast, toast, errorText, toastWithId } from './toasts';
 import { pageOpener, editorOpener } from './openers';
 import { holdSite, counted, switching } from './switching';
 import { refreshProviders } from './settings';
@@ -707,10 +707,32 @@ export function followSite({ workspaceKey }: { workspaceKey: string }) {
 }
 
 /**
+ * Say that opening conversation `id` put its design on the canvas in place of the one the author was working on, until
+ * they dismiss it or the canvas shows that one again.
+ */
+function openedNotice(id: string, opening: string) {
+  const said = toastWithId(
+    'The canvas now shows the design this chat left, not the one you were working on. Publishing asks before sending it. To go back, use Undo or the status bar.',
+    'info',
+    undefined,
+    true
+  );
+  let shown = false;
+  const off = useStore.subscribe((s) => {
+    const here = s.snapshot?.workspaceKey === opening && !!s.snapshot.openedDesign && s.snapshot.designOwner === id;
+    if (here && s.toasts.some((t) => t.id === said)) return void (shown = true);
+    if (!shown && s.snapshot?.workspaceKey === opening && s.toasts.some((t) => t.id === said)) return;
+    off();
+    dismissToast(said);
+  });
+}
+
+/**
  * Say what opening conversation `id` did to the site (#5170): its design put there, or why it could not be, with a way
  * to try again once it can (opening it again, which tries once more).
  */
 export function designNotice(checkout: ConversationCheckout, id: string, opening: string) {
+  if (checkout.status === 'applied' && checkout.opened) return openedNotice(id, opening);
   if (checkout.status === 'applied') return toast('The site now shows this conversation’s design. Undo puts back the one before.');
   if (!checkout.message) return;
   if (checkout.status === 'unchanged') return toast(checkout.message);

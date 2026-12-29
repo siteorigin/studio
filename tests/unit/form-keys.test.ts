@@ -88,6 +88,32 @@ describe('which forms the editor reads keys for', () => {
   });
 });
 
+describe('a form made unique with two fields sent under one name', () => {
+  const found = (def: ComponentDefinition) => {
+    const { s, nodeId } = withForm(
+      [
+        { id: 'f1', label: 'Email', name: 'email', type: 'email' },
+        { id: 'f2', label: 'Work email', name: 'email', type: 'email' }
+      ],
+      def
+    );
+    const { state } = applyOperations(s, [
+      { type: 'component.makeUnique', owner: owner(s), nodeId, name: 'Enquiry form' } as EditOperation
+    ]);
+    expect(state.components[(home(state).nodes[nodeId] as InstanceNode).definitionId].componentId).not.toBe('contact.form');
+    return clashWarnings(state).map((d) => [d.site === `${nodeId}|fields|f2`, d.message]);
+  };
+
+  it('is warned about while its code refuses to send for it', () => {
+    expect(found(contactForm)).toEqual([[true, expect.stringContaining('are both sent as “email”, so visitors cannot send the form.')]]);
+  });
+
+  it('is left to its author once its code sends all the same, or names its fields some other way', () => {
+    expect(found(unguarded)).toEqual([]);
+    expect(found({ ...contactForm, source: contactForm.source!.replace("'subject', ", '') })).toEqual([]);
+  });
+});
+
 describe('the editor computes the keys the exported form sends', () => {
   let dir: string;
   const forms: Record<string, Component<Record<string, unknown>>> = {};

@@ -2226,7 +2226,7 @@ export function PublishDomainsSection({
       current,
       editable: editable && !contentOn && !publishBlocked,
       reason: contentOn
-        ? 'Content mode is on, so your website’s address can’t be changed here.'
+        ? 'The design is locked, so your website’s address can’t be changed here.'
         : !editable
           ? 'Your website’s address can’t be changed while this website is read-only or the AI is changing it.'
           : publishBlocked,

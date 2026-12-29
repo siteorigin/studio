@@ -50,7 +50,7 @@ A **Published content only** copy has no password. Set one under **Site visibili
 2. In your host’s file manager, open the folder for your domain, usually `public_html`.
 3. Upload what is inside the exported folder, not the folder itself.
 4. Include `.htaccess`, which is a hidden file. In cPanel’s File Manager, turn on **Show Hidden Files** under **Settings** to see it.
-5. Remove an old `index.php`, such as one left by WordPress. Without the new `.htaccess`, the server can show it in place of your home page. Back it up first.
+5. An old `index.php`, such as one left by WordPress, can stay. The new `.htaccess` opens your home page ahead of it, so make sure that file is there.
 6. Keep the `.well-known` and `cgi-bin` folders.
 
 `.htaccess` holds rules the server follows, such as redirects and the not-found page. If the folder already has one, open both and combine them. Keep the lines cPanel added, which set the PHP version or a folder password and usually sit between comments that name cPanel. Replace the rest, such as old WordPress rules, with the lines from the new file.
@@ -73,12 +73,12 @@ Read **Before you share it** and **Also worth checking** if they appear. Studio 
 
 Look for these before you send an export, upload it or let a service sync its folder. They can hold earlier drafts, or pages you have since removed.
 
-**After an export stopped part way**, for example because Studio or the computer shut down, look for temporary copies, even if Studio shows no message:
+**After an export stopped part way**, for example because Studio or the computer shut down, look for temporary copies:
 
-- **Beside the ZIP file or folder you were saving**: a file or folder that starts with the same name, then has a long code and ends in `.tmp`, such as `my-site.zip.` followed by the code and `.tmp`.
+- **Beside the ZIP file or folder you were saving**: a file or folder that starts with the same name, then has a long code and ends in `.tmp`, such as `my-site.zip.` followed by the code and `.tmp`. Studio deletes the ones it made when you next open it, or when you export to the same place again.
 - **Inside a website folder you were updating**: files that start with a dot and end in `.siteorigin-tmp`. They can be in any folder inside it. On a Mac, press Command+Shift+. in Finder to show hidden files.
 
-Make sure no export is running, then delete them. If Studio finds copies it can’t remove, the next export’s result names up to five and says how many more there are.
+Make sure no export is running, then delete any that are still there. If Studio finds copies it can’t remove, the next export’s result names up to five and says how many more there are.
 
 **After you update an exported folder**, read the result. If you edited an exported file by hand and the website no longer has that file, Studio keeps your edited one. A host that serves the folder may still show it, such as an old page. Delete the files the result names if you no longer want them, on the host too if you upload by hand. Note them down, because later exports don’t name them again.
 

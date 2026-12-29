@@ -135,13 +135,16 @@ export const COMMENT_PASTE_MAX = 2000;
 
 const ADAPTER_ID = /^[a-z][a-z0-9-]{0,39}$/;
 
-/** The providers SiteOrigin Studio offers. Each lands as its own adapter (#5798 to #5802). */
+/**
+ * The providers SiteOrigin Studio offers, each its own adapter (#5798 to #5802). The first is the one new comments start
+ * with (draftNewComments): Hyvor Talk is hosted, needs one number and no developer. Cusdis is last: it is deprecated.
+ */
 const COMMENT_ADAPTERS: readonly CommentAdapter[] = [
-  CUSDIS_COMMENTS,
-  REMARK42_COMMENTS,
   HYVOR_TALK_COMMENTS,
+  REMARK42_COMMENTS,
   GISCUS_COMMENTS,
-  DISQUS_COMMENTS
+  DISQUS_COMMENTS,
+  CUSDIS_COMMENTS
 ];
 
 const adapters: CommentAdapter[] = [...COMMENT_ADAPTERS];

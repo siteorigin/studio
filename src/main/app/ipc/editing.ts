@@ -3,6 +3,7 @@
  */
 import { clipboard } from 'electron';
 import type { ApplyResult } from '@shared/ops';
+import type { EditMenuAction } from '@shared/view-menu';
 import { historyExpectation } from '../../history-keys';
 import { readInsertPlace } from '../../saved-components';
 import { readWebflowClipboard } from '../../webflow-clipboard';
@@ -102,6 +103,8 @@ export function registerEditingRequests() {
   // these only when a text field owns history; project history goes through project:undo and project:redo.
   handle('edit:undo', () => win?.webContents.undo());
   handle('edit:redo', () => win?.webContents.redo());
+  // Edit → Cut, Copy, Paste or Delete, when the editor finds the choice is for the focused text.
+  handle('edit:native', (action: EditMenuAction) => win?.webContents[action](), { anytime: true });
   // The clipboard's words alone, for the post writer's Paste and Match Style.
   handle('edit:plainText', () => clipboard.readText());
   // A section copied in Webflow's Designer, for ⌘V on the canvas (#5387), and its stamp alone for each Copy in the editor.

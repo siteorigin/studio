@@ -162,7 +162,7 @@ describe.skipIf(!browserInstalled)('what an automatic backup recovers (#5898)', 
     const card = page.locator('#project-backups-row');
     expect(await card.innerText()).toContain('as it was when the backup was made');
     expect(await page.locator('#project-backups-history').innerText()).toMatch(
-      /^Saved versions, pinned ones included, and local Git history stay with this project and aren’t in its backups\. How many backups you keep decides/
+      /^Saved versions, pinned ones included, pinned notes, AI chats and local Git history stay with this project and aren’t in its backups\. How many backups you keep decides/
     );
   });
 

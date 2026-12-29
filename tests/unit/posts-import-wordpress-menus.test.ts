@@ -13,7 +13,7 @@ import { readWxr } from '../../src/main/posts-import/wxr';
 import { keptItem, keptSiteHeader, wordpressSource } from '../../src/main/posts-import/wordpress-source';
 import { folderLookup } from '../../src/main/posts-import/pictures';
 import { checkPlan, planOperations, planPostImport, selectPlan } from '../../src/main/posts-import/plan';
-import { clipLabel, menuOperations, suggestedParts } from '../../src/main/posts-import/menus';
+import { clipLabel, menuOffers, menuOperations, suggestedParts } from '../../src/main/posts-import/menus';
 import type { ParsedSource } from '../../src/main/posts-import/source';
 import type { WordPressSite } from '../../src/main/posts-import/wordpress-site';
 import { MENU_ITEMS, menuExport } from './fixtures/posts-import/wordpress-menus';
@@ -329,9 +329,12 @@ describe('WordPress menus planned into the project (#3706)', () => {
     const state = fresh();
     state.manifest.editingMode = 'content';
     const plan = planPostImport(state, await source(state), '2026-12-06', { check: false });
-    const [main] = checkPlan(state, plan);
+    const [main] = menuOffers(state, plan.menus!);
     expect(main.preview.header).toEqual({ refused: expect.stringContaining('part of the design') });
     expect(main.rows).toEqual({});
+    // Nor can the export's new posts and pages come in, so nothing of it is offered.
+    expect(checkPlan(state, plan)).toEqual([]);
+    expect(plan.problems).toEqual([expect.stringContaining('The design is locked')]);
   });
 
   it('can’t go in a part whose menu is locked, or that holds fewer links', async () => {

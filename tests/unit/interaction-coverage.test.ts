@@ -21,6 +21,7 @@ const MENU_ACTIONS = {
   command: () => undefined,
   openRecent: () => undefined,
   history: () => () => undefined,
+  edit: () => () => undefined,
   view: () => () => undefined,
   pastePlain: () => undefined,
   openLink: () => undefined,

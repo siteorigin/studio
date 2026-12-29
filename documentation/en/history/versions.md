@@ -15,11 +15,11 @@ Three controls sound alike and do different things. The difference is in what ea
 
 **New** (or `/new`) starts an empty chat on the same design you see on the canvas. It makes no copy when it starts, but once the site changes in the new chat, each chat keeps its own design.
 
-Opening an earlier chat that changed the site puts its design back on the canvas, as it was when you left that chat. Changes made since in other chats, or by hand, leave the canvas. They aren’t lost: choose **Undo**, or open the other chat again. A message tells you when the design has changed.
+Opening an earlier chat that changed the site puts its design back on the canvas, as it was when you left that chat. Changes made since in other chats, or by hand, leave the canvas. They aren’t lost: choose **Undo**, or open the other chat again. A message tells you when the design has changed, and the status bar says **Design from** and the chat’s name until you go back or publish.
 
 The canvas stays as it is if the chat you open never changed the site, while the AI is working, in a read-only project or when the design is locked.
 
-**Publish** and **Export** use the design on the canvas, so check it before you publish. The status bar names a branch, but not an ordinary chat’s design. To keep all your work on one design, carry on in the same chat.
+**Publish** and **Export** use the design on the canvas. While it’s one that opening an earlier chat brought back, **Publish changes** opens the **Publish** dialog, which says so, instead of publishing at once. To keep all your work on one design, carry on in the same chat.
 
 Deleting a chat that changed the site also deletes its design, unless that design is the one on the canvas. It can’t be reopened, so switch to it first if you want to keep it. **Clear history…** does the same for every chat. See [why the site changes when you open another chat](help:ai.chat#chat-design).
 
@@ -35,7 +35,7 @@ Type `/branch` followed by a name to branch from the latest reply. Open the chat
 
 **Try variations**, beside **Send** in **Edit**, makes two or three branches, each with its own AI request.
 
-To review existing branches without sending new requests, choose **Design Variations** at the top of the chat, or type `/compare`. The button is there once the chat has a branch. **Compare designs**, in the chat where a branch starts, opens the same view.
+To review existing branches without sending new requests, choose **Design Variations** at the top of the chat, or type `/compare`. The button is there once the chat has a branch. The **Design Variations** link in the chat, where a branch starts, opens the same view.
 
 - **Use this design**, then **Choose changes…**, brings specific changes into the design on the canvas. **Apply whole design…** there replaces all of its styles, pages and components.
 - **Promote to “…”…**, in **More actions**, applies the whole design to the original chat.
@@ -78,6 +78,8 @@ If the canvas shows a design you branched from a chat, saving keeps that design 
 ## Restore one page, entry or file from a saved version {#one-item}
 
 Open the project menu and choose **Version history…**. Find the saved version and choose **View** to inspect it. Choose a page from the list and a screen size beside it, such as **Phone**, to check how the saved page looks there. This changes nothing in the editor. Open the comparison with **Restore…** or **Review…**. Under **Restore one at a time**, choose **Restore** beside the page, entry or media file if it is available. **Restore this version** applies to the whole design.
+
+If an entry lacks a field that has since been marked **Required**, it comes back as a draft, and a notice names the field. Fill it in, then publish the entry again.
 
 Choosing a page restores the entire page, including its sections and lists. To recover one deleted list item and
 keep later changes on that page, look up the missing text in the saved version. Go back to the current page and

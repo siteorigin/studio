@@ -252,7 +252,7 @@ describe.skipIf(!browserInstalled)('Paste style onto layers selected together (#
     const paste = dialog.getByRole('button', { name: /^Paste \d+ styles?$/ });
     await paste.waitFor();
     await page.evaluate(`window.change([], { editingMode: 'content' })`);
-    await dialog.locator('.paste-foot-note', { hasText: 'Styles are protected in Content mode.' }).waitFor();
+    await dialog.locator('.paste-foot-note', { hasText: 'The design is locked, so styles can’t be pasted.' }).waitFor();
     expect(await paste.isDisabled()).toBe(true);
     await dialog.getByRole('button', { name: 'Cancel' }).click();
     await row(hero).click({ button: 'right' });

@@ -44,6 +44,7 @@ import { cancelPostRead, postReadProgressText, withPostRead } from '../lib/post-
 import { openImportTool } from '../lib/actions';
 import { viewChoice } from '../lib/workspace';
 import { canConnect, connectDraft, rememberConnect } from '../lib/connect-pending';
+import { contentModeOn, designLockedTo } from '@shared/content-mode';
 import './ImportDialog.css';
 
 /**
@@ -185,6 +186,13 @@ const OFFERED = 3;
 /** The narrower tools Import lists, each an action opened where it lives (#5458): `where`, the panel it opens in, or
  *  none for a dialog of its own (a Webflow section or HTML pasted, #6828). */
 type Tool = ImportTool | 'webflow-paste' | 'html-paste';
+/** What each tool that changes the design does, for why it is off while the design is locked. Pictures only join Assets. */
+const DESIGN_TOOLS: Partial<Record<Tool, string>> = {
+  figma: 'import a Figma frame',
+  'webflow-paste': 'paste a section',
+  'html-paste': 'paste HTML',
+  tokens: 'import design tokens'
+};
 const TOOLS: { tool: Tool; name: string; where?: string; icon: ReactNode }[] = [
   { tool: 'figma', name: 'Import a Figma frame', where: 'Insert', icon: <Frame aria-hidden="true" /> },
   { tool: 'webflow-paste', name: 'Paste a Webflow section', icon: <ClipboardPaste aria-hidden="true" /> },
@@ -415,6 +423,11 @@ export function ImportDialog({
     const draft = adapter ? connectDraft(state, collectionId, p.name, adapter) : undefined;
     setState({ modal: { kind: 'source-settings', collectionId, opening, ...(draft ? { draft } : {}) }, pendingConnect: null });
   };
+  /** Why a tool is off while the design is locked. */
+  const toolHeld = (tool: Tool): string | undefined => {
+    const does = DESIGN_TOOLS[tool];
+    return does && contentModeOn(state) ? designLockedTo(does) : undefined;
+  };
   /** One of the narrower tools, where it lives: Import gives way to it. */
   const openTool = (tool: Tool) => {
     if (busy.current || !still()) return;
@@ -537,11 +550,12 @@ export function ImportDialog({
       }
       case 'webflow-paste':
         return {
+          ...(toolHeld('webflow-paste') ? { note: toolHeld('webflow-paste') } : {}),
           actions: [
             {
               label: 'Paste a Webflow section…',
               icon: <ClipboardPaste aria-hidden="true" />,
-              disabled: reading,
+              disabled: reading || !!toolHeld('webflow-paste'),
               run: () => openTool('webflow-paste')
             }
           ]
@@ -893,7 +907,7 @@ export function ImportDialog({
                   </button>
                 </div>
                 <p className="field-hint" id={`${formId}-url-hint`}>
-                  Its text, links and pictures come in as a new draft page.
+                  Its text and links come in as a new draft page. The review offers to download its pictures.
                 </p>
               </form>
             )}
@@ -911,18 +925,20 @@ export function ImportDialog({
               <ul className="import-tools-list">
                 {TOOLS.map((t) => (
                   <li key={t.tool}>
-                    <button
-                      type="button"
-                      className="import-tool"
-                      data-tool={t.tool}
-                      aria-haspopup="dialog"
-                      disabled={reading}
-                      onClick={() => openTool(t.tool)}
-                    >
-                      {t.icon}
-                      <span className="import-tool-name">{t.name}…</span>
-                      {t.where && <span className="import-tool-where">in {t.where}</span>}
-                    </button>
+                    <Tooltip state={toolHeld(t.tool)}>
+                      <button
+                        type="button"
+                        className="import-tool"
+                        data-tool={t.tool}
+                        aria-haspopup="dialog"
+                        disabled={reading || !!toolHeld(t.tool)}
+                        onClick={() => openTool(t.tool)}
+                      >
+                        {t.icon}
+                        <span className="import-tool-name">{t.name}…</span>
+                        {t.where && <span className="import-tool-where">in {t.where}</span>}
+                      </button>
+                    </Tooltip>
                   </li>
                 ))}
               </ul>

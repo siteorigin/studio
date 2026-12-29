@@ -45,7 +45,7 @@ If the file holds several frames, Studio refuses it and asks for one frame at a 
 
 - **Auto Layout frames**: stacks and rows, with their gaps, padding and background color.
 - **Grid frames with a column count**: grids with the same column and row sizes.
-- **Text**: headings and paragraphs. A layer named "H1" to "H6" becomes that heading. A name that starts with "Heading" or "Title" becomes H2. Otherwise text of 32px or more becomes H2, 24px or more becomes H3, and the rest become paragraphs. The words, line breaks and color come in. The font, size and weight come from your site's text styles.
+- **Text**: headings and paragraphs. A layer named "H1" to "H6" becomes that heading. A name that starts with "Heading" or "Title" becomes H2. Otherwise text of 32px or more becomes H2, 24px or more becomes H3, and the rest become paragraphs. The words, line breaks, color, size and weight come in. The font comes from your site's text styles.
 - **Rectangles and ellipses filled with an image**: Image elements.
 - **A frame's image fill**: a background picture.
 - **Strokes and corner radius**: borders and rounded corners.
@@ -56,7 +56,7 @@ Afterward, check the section at [phone and tablet sizes](help:editing.screen-siz
 
 ## Why parts of the Figma design are missing {#left-out}
 
-The message after an import names the layers affected. It says nothing about fonts, text sizes, alignment, and effects such as shadows, which never come in. Set those in Studio.
+The message after an import names the layers affected. It says nothing about text alignment, line spacing, and effects such as shadows, which never come in. Set those in Studio.
 
 - **Vectors, lines, stars and other shapes** are left out, including plain rectangles and ellipses with no image. Export a logo or icon from Figma as SVG and add it as a [picture](help:editing.pictures).
 - **Layers placed freely inside an Auto Layout frame** are left out.
@@ -65,6 +65,7 @@ The message after an import names the layers affected. It says nothing about fon
 - **Grid frames without a column count** are stacked in order too.
 - **Some fills** are left out: gradients, videos, patterns, emoji, see-through images behind a frame, images inside text, and any fill beyond those a layer can take.
 - **Some strokes** are left out: gradients, images, and every stroke after the first.
+- **Fonts** are left out. The message names them, and the text uses your site's fonts. To use a Figma font, [add it to your site](help:styles.fonts).
 - **Mixed styling inside one text layer** is left out, so the text has one style.
 - **Pictures beyond the first 20** different ones in a frame are left out, and so is any that couldn't be downloaded.
 
@@ -85,6 +86,6 @@ Undo the import, adjust the frame in Figma, and import it again.
 - **The AI is making changes**: stop it, then import the frame.
 - **That frame holds your Figma access token in its text**: remove the token from the design, then try again.
 
-You can't import frames into a read-only project, as a guest in a live session, or while [Content mode](help:together.content-mode) is on.
+You can't import frames into a read-only project, as a guest in a live session, or while the [design is locked](help:together.content-mode).
 
 To import colors, spacing, corner sizes and font names instead of a design, use [Figma variables](help:styles.tokens#figma-variables).

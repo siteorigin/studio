@@ -140,6 +140,7 @@ export function mount(target, context) {
 export const CUSDIS_COMMENTS: CommentAdapter = {
   id: 'cusdis',
   name: 'Cusdis',
+  warning: 'Cusdis’s own project page says it is deprecated. Choose another service for new comments.',
   fields: [
     {
       key: 'appId',

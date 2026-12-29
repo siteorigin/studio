@@ -751,7 +751,7 @@ describe('where a form sends, as an AI batch would leave it', () => {
 });
 
 describe('the app’s dialog for an AI change to where forms send (#1130)', () => {
-  const ENDPOINT = 'Form endpoint (Formspree, Basin, Getform…)';
+  const ENDPOINT = 'Form endpoint (Formspree, Basin…)';
   /** The dialog's review of what an AI batch, applied to `state`, changes about where its forms send. */
   const review = (state: ProjectState, ops: EditOperation[]) =>
     formRoutingPrompt(formRoutingChanges(state, applyOperations(state, ops).state)).forms;

@@ -201,6 +201,15 @@ describe.skipIf(!browserInstalled)('organizing conversations in the manager (#45
     expect(await row('c_b').locator('[data-col="open"]').isEnabled()).toBe(true);
   });
 
+  it('says that opening a chat that changed the site puts its design on the canvas, with no branch in the project', async () => {
+    await open(EMPTY, {}, [LIST[0], { ...LIST[1], ownDesign: true }, LIST[2]]);
+    const note = page.getByTestId('conversation-canvas-note');
+    expect(await note.innerText()).toContain('a chat that changed the site, puts its design on the canvas');
+    const id = await note.getAttribute('id');
+    expect(await row('c_b').locator('[data-col="open"]').getAttribute('aria-describedby')).toContain(id);
+    expect((await row('c_c').locator('[data-col="open"]').getAttribute('aria-describedby')) ?? '').not.toContain(id);
+  });
+
   it('names where each branch came from, and says a parent’s branches stay before it is deleted (#5173)', async () => {
     const lineage = (parentId: string, parentTitle: string, turnNumber: number, ancestorIds: string[] = []) => ({
       rootId: 'c_a',

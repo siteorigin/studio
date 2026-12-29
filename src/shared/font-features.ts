@@ -261,6 +261,18 @@ export function familyTypography(
   return { features: [...features].sort(), axes: [...axes.values()].filter((a): a is FontAxis => !!a) };
 }
 
+/** Why nothing is known of what a family offers: no files the site loads, or files that could not be read. */
+export type FontUnknown = 'no-files' | 'unreadable';
+
+/** What `familyTypography` gives, or why it gives nothing. */
+export function readFamily(
+  family: FamilyTypography | null | undefined,
+  style?: 'normal' | 'italic',
+  weight?: number
+): FontTypography | FontUnknown {
+  return familyTypography(family, style, weight) ?? (family?.faces.length ? 'unreadable' : 'no-files');
+}
+
 /** Settings in words, for a reset's label and a change's summary: "tabular figures on, common ligatures off"; "none". */
 export function describeSettings(value: unknown, kind: 'features' | 'variations'): string {
   const settings = typeof value === 'string' ? parseSettings(value, kind) : null;

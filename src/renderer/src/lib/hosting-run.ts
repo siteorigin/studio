@@ -35,6 +35,7 @@ import {
 import { runsOnNode } from '@shared/deploy-target';
 import type { ExportNote } from '@shared/api';
 import { api, getState, setState } from '../store';
+import { askingPrivateValues } from './private-values';
 import { settleEdits } from './leave';
 import { afterEditsSettle } from './pending';
 import type { PublishFocus } from './publish-readiness';
@@ -446,7 +447,7 @@ export async function startHostingRun(o: RunOptions): Promise<RunEnd> {
             id: j.id
           });
         const checked = o.checked?.();
-        return await api.project.hostingPublish({
+        const request = {
           bindingId: binding.id,
           mode: j.mode,
           id: j.id,
@@ -459,7 +460,13 @@ export async function startHostingRun(o: RunOptions): Promise<RunEnd> {
           ...(o.intent ? { intent: o.intent } : {}),
           ...(j.designSeen !== undefined ? { designSeen: j.designSeen } : {}),
           ...(go === true ? {} : go)
-        });
+        };
+        return await askingPrivateValues(
+          j.opening,
+          'publish',
+          () => api.project.hostingPublish(request),
+          () => current() && !j.stopAsked
+        );
       }
     );
     if (!started.ok) {

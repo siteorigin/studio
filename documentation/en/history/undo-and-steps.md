@@ -56,9 +56,9 @@ Studio keeps this history in the project folder and never sends it anywhere, tho
 - Every Undo step goes, from the oldest up to the newest one that needs a deleted file.
 - Every Redo step goes, from the first one that needs a deleted file onward.
 
-That includes edits that have nothing to do with the files, and it can be all your steps. You may also lose the option to branch from some older AI replies. None of it can be undone.
+That includes edits that have nothing to do with the files, and it can be all your steps. You may also lose the option to branch from some recent AI replies. None of it can be undone.
 
-Your site and saved versions don’t change, so [save a version](help:history.versions#saved-versions) first. Then read the list of steps in **Free up space** before you confirm.
+Your site and saved versions don’t change, so [save a version](help:history.versions#saved-versions) first. Then read what **Free up space** lists before you confirm: the steps, and how many AI replies you can no longer branch from.
 
 ## What Undo can’t bring back {#not-undoable}
 

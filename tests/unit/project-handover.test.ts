@@ -91,7 +91,7 @@ describe('the handover note on disk', () => {
     await expect(readState(dir)).rejects.toThrow(/siteorigin\/handover\.json has no schema version/);
     writeFileSync(join(dir, HANDOVER_FILE), JSON.stringify({ schemaVersion: SCHEMA_VERSION, note: ['not', 'text'] }));
     await expect(readState(dir)).rejects.toThrow(ProjectFormatError);
-    await expect(readState(dir)).rejects.toThrow(/siteorigin\/handover\.json is not a handover note/);
+    await expect(readState(dir)).rejects.toThrow(/siteorigin\/handover\.json is not a welcome note/);
   });
 });
 
@@ -219,13 +219,13 @@ describe('History and held edits', () => {
   it('name the note as changed, added or removed', () => {
     const state = fresh();
     expect(docChanges({ path: HANDOVER_FILE, before: null, after: { note: NOTE } }, state)).toEqual([
-      { owner: 'Project', property: 'Handover note', change: 'added' }
+      { owner: 'Project', property: 'Welcome note', change: 'added' }
     ]);
     expect(docChanges({ path: HANDOVER_FILE, before: { note: 'Hi' }, after: { note: NOTE } }, state)).toEqual([
-      { owner: 'Project', property: 'Handover note', change: 'changed' }
+      { owner: 'Project', property: 'Welcome note', change: 'changed' }
     ]);
     expect(docChanges({ path: HANDOVER_FILE, before: { note: NOTE }, after: null }, state)).toEqual([
-      { owner: 'Project', property: 'Handover note', change: 'removed' }
+      { owner: 'Project', property: 'Welcome note', change: 'removed' }
     ]);
   });
 
@@ -234,7 +234,7 @@ describe('History and held edits', () => {
     const op: EditOperation = { type: 'handover.update', note: NOTE };
     expect(readField(s, op)).toEqual({ found: true, value: { note: '' } });
     expect(typedText(op)).toBe(NOTE);
-    expect(placeOf(s, op)).toBe('Handover note');
+    expect(placeOf(s, op)).toBe('Welcome note');
     expect(shownField(op, { note: 'Earlier note' })).toBe('Earlier note');
     expect(checkHeld(apply(s, [{ type: 'brief.update', notes: 'Elsewhere' }]), [op], [{ note: '' }])).toEqual({ kind: 'apply' });
     expect(checkHeld(apply(s, [{ type: 'handover.update', note: 'Changed elsewhere' }]), [op], [{ note: '' }]).kind).toBe('changed');

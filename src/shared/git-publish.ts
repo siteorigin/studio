@@ -4,6 +4,7 @@
  * is only ever moved forward, from nothing or from a commit of this project's own publications: one that holds any
  * other history is left as it is (git/remote.ts), so choosing `main` never overwrites what is there.
  */
+import type { PrivateValuesFound } from './private-values';
 
 /** The branch a publication goes to when none is named. */
 export const DEFAULT_PUBLISH_BRANCH = 'siteorigin-publish';
@@ -66,6 +67,8 @@ export interface GitRemoteFailure {
   code: string;
   message: string;
   actual?: string | null;
+  /** With `private-values`: what the author is asked about before anything is pushed. */
+  privateValues?: PrivateValuesFound;
 }
 
 /** The repository the open project publishes to, and what is known of it. */

@@ -35,7 +35,7 @@ import { entryLinkUses } from '@engine/page-links';
 import { recordFacts } from '@shared/entry-feed';
 import { syncedWithoutPicture } from '@shared/sources';
 import { bodyImageProblems, canReplaceEntry, entryReferenceUses } from '@engine/collections';
-import { deleteDestinations } from '@shared/content';
+import { deleteDestinations, entryNounLower } from '@shared/content';
 import { postAt, postsCollection, type PostRef } from './post-view';
 export {
   listedCollection,
@@ -76,6 +76,16 @@ export function movedEntryOrder(collection: Collection, entryId: string, move: E
   ids.splice(from, 1);
   ids.splice(to, 0, entryId);
   return ids;
+}
+
+/**
+ * What the first move in a collection changes for every entry (`orderWithNewEntry`): its order is kept from then on
+ * rather than sorted by date, with where a new entry goes and the way back.
+ */
+export function orderFixedNote(collection: Collection): string {
+  const noun = entryNounLower(collection);
+  const joins = collectionKind(collection.settings) === 'editorial' ? `A new ${noun} joins it by date` : `A new ${noun} goes last`;
+  return `${collection.settings.name} now keeps this order. ${joins}. To sort by date again, choose Reset to date order in the collection’s options.`;
 }
 
 /**

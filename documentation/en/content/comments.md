@@ -1,7 +1,7 @@
 ---
 id: content.comments
 title: Add comments to posts
-summary: Show comments under entries with Cusdis, Remark42, Hyvor Talk, Giscus or Disqus, and set up each service.
+summary: Show comments under entries with Hyvor Talk, Remark42, Giscus, Disqus or Cusdis, and set up each service.
 aliases:
   - blog comments
   - discussion
@@ -20,7 +20,7 @@ Studio does not store comments. You connect a comment service, and your publishe
 
 1. Open **Content**, open the collection's options and choose **Collection settings…**.
 2. Under **Comments**, turn on **Comments under each entry**. It is offered while **A page for each entry** is on.
-3. Choose a **Provider** and fill in its settings. **Cusdis** is chosen at first, so change it for a new site. The sections below explain each one.
+3. Choose a **Provider** and fill in its settings. **Hyvor Talk** is chosen at first, because it needs no server and no developer. It is a paid service with a free trial, so change it if another suits you better. The sections below explain each one.
 4. Choose **Save** and publish the site.
 
 The editor and its preview show a note where the comments go. They load only on your published site, so test them there.
@@ -31,24 +31,13 @@ With Cusdis, Hyvor Talk and Disqus, comments stay with an entry when you change 
 
 ## Which comment service to choose {#which-service}
 
-- **Cusdis**: a small open-source service, hosted or on your own server. **Its makers have marked it as deprecated**, so choose another service for a new site.
+- **Hyvor Talk**: a hosted, paid service with a free trial. You need an account and one number from it. Check its site for current plans.
 - **Remark42**: free software you run on your own server. Choose it to keep the comments yourself.
-- **Hyvor Talk**: a hosted service. Check its site for current plans.
 - **Giscus**: keeps comments in the Discussions of a public GitHub repository. Visitors need a GitHub account, so it suits a technical audience.
 - **Disqus**: a widely known hosted service. It tracks visitors, sets cookies on its own domains, and its free plan can show ads.
+- **Cusdis**: a small open-source service, hosted or on your own server. **Its makers have marked it as deprecated**, so choose another service for a new site.
 
 Each service has its own terms and privacy policy. Add the one you use to your site's privacy notice.
-
-## Set up Cusdis comments {#cusdis}
-
-The makers of Cusdis call it deprecated on its project page. Use these steps if you already have a Cusdis site or run your own server.
-
-1. In your Cusdis dashboard, open the embed code of your website.
-2. Copy the value of `data-app-id` and paste it in **App ID**. It is 32 letters and digits in five groups, with the letters in lower case.
-3. Leave **Server address** empty for the hosted service. If you run Cusdis yourself, enter the `https://` address of your server with no path after it. It must be a public domain name, not a number or `localhost`.
-4. Choose a **Theme**: **Match the page**, **Light** or **Dark**.
-
-A new comment stays hidden until you approve it in Cusdis.
 
 ## Set up Remark42 on your own server {#remark42}
 
@@ -58,7 +47,7 @@ You need a working Remark42 server first. It must be reachable at an `https://` 
 - **Site ID**: one of the names in the server's `SITE` setting. Remark42 uses `remark` unless you changed it.
 - **Theme**: **Match the page**, **Light** or **Dark**.
 
-Remark42 files comments under the full address of the page. Settle the site's domain and the entry's address before people comment. After a change, the old comments stay on your server under the old address.
+Remark42 files comments under the full address of the page. A note under **Provider** says so too. Settle the site's domain and the entry's address before people comment. After a change, the old comments stay on your server under the old address.
 
 How visitors sign in, and who moderates, is set on your server. Every way of signing in is off at first, so turn on at least one there. If the server has a list in `ALLOWED_HOSTS`, add your website to it, or the comments do not load.
 
@@ -97,6 +86,17 @@ If you type the settings yourself, **Repository** is the owner and the name with
 Disqus tracks the visitors who load its comments and sets cookies that your site cannot delete. Turn on [asking visitors for consent](help:site.privacy-and-consent), and mention Disqus in your privacy notice. If your site asks about marketing separately, the comments wait for a yes to that too.
 
 Studio gives Disqus a permanent ID for each entry. Comments that Disqus linked to a page address on your old site do not appear by themselves. Use the migration tools in Disqus to connect them.
+
+## Set up Cusdis comments {#cusdis}
+
+The makers of Cusdis call it deprecated on its project page, as the note under **Provider** says. Use these steps if you already have a Cusdis site or run your own server.
+
+1. In your Cusdis dashboard, open the embed code of your website.
+2. Copy the value of `data-app-id` and paste it in **App ID**. It is 32 letters and digits in five groups, with the letters in lower case.
+3. Leave **Server address** empty for the hosted service. If you run Cusdis yourself, enter the `https://` address of your server with no path after it. It must be a public domain name, not a number or `localhost`.
+4. Choose a **Theme**: **Match the page**, **Light** or **Dark**.
+
+A new comment stays hidden until you approve it in Cusdis.
 
 ## Load comments only when a visitor asks {#load-on-click}
 

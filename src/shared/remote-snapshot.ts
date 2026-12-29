@@ -150,7 +150,8 @@ export function remoteSnapshot(remote: AdmittedRemote, live: LiveProjectSnapshot
     readOnly: remoteReadOnly(remote, live),
     localState: {},
     workspaceKey: remoteOpening(remote.joinId),
-    recentExports: []
+    recentExports: [],
+    ...(live.passwordSet ? { sitePasswordSet: true as const } : {})
   };
 }
 

@@ -21,7 +21,7 @@ const env = vi.hoisted(() => ({
 vi.mock('electron', () => ({
   app: { isPackaged: false, getPath: () => env.userData, getVersion: () => '0.0.0', getAppPath: () => process.cwd() },
   BrowserWindow: class {},
-  shell: { showItemInFolder: () => undefined },
+  shell: { showItemInFolder: () => undefined, trashItem: async (path: string) => rmSync(path) },
   nativeImage: { createFromPath: () => ({ isEmpty: () => true }) },
   dialog: {
     showOpenDialog: async () => (env.pick ? { canceled: false, filePaths: [await env.pick()] } : { canceled: true, filePaths: [] }),

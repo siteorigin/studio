@@ -618,6 +618,7 @@ describe('Help > Third-Party Notices', () => {
             command: () => undefined,
             openRecent: () => undefined,
             history: () => () => undefined,
+            edit: () => () => undefined,
             view: () => () => undefined,
             pastePlain: () => undefined,
             openLink: () => undefined,

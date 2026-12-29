@@ -1001,7 +1001,8 @@ export const listHosts = (hosts: readonly string[]): string =>
 export function embedFieldNotes(props: Record<string, unknown>, presets: readonly BookingPreset[] = BOOKING_PRESETS): EmbedFieldNotes {
   const check = checkEmbedUrl(props.url, presets);
   if (check.status === 'empty') return {};
-  if (check.status === 'unsupported') return { url: { error: `${check.message} Visitors see nothing here until then.` } };
+  if (check.status === 'unsupported')
+    return { url: { error: `${check.message} Until then visitors don’t see the embed, only any heading and text around it.` } };
   const host = check.source.host;
   const when = props.clickToLoad === false ? 'as the page opens' : 'only when they press Show';
   const widget = check.source.widget;

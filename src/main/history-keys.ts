@@ -38,7 +38,7 @@ export function menuKeyCopy(
   return !!event?.triggeredByAccelerator && !!(mac ? event.metaKey : event.ctrlKey);
 }
 
-/** How long after a Cmd+K press a keyboard activation of View > Command Menu is still taken for that press (#4195). */
+/** How long after a Cmd+K, Cmd+X, Cmd+C or Cmd+V press a keyboard activation of its menu item is still taken for that press (#4195). */
 export const COMMAND_MENU_ECHO_MS = 1000;
 
 /**
@@ -54,6 +54,17 @@ export function commandMenuKeyCopy(
   sinceKey: number
 ): boolean {
   return menuKeyCopy(event, mac) || (mac && !!event?.triggeredByAccelerator && sinceKey >= 0 && sinceKey < COMMAND_MENU_ECHO_MS);
+}
+
+/**
+ * Whether an activation of Edit > Cut, Copy or Paste is its key rather than a choice of the item, told as the Command
+ * menu's is: the editor hears the key itself, so the press must not cut, copy or paste what is selected a second time.
+ */
+export const editKeyCopy = commandMenuKeyCopy;
+
+/** Whether a key press is Cut's, Copy's or Paste's: Command on macOS, Ctrl elsewhere, without Shift or Alt. */
+export function isEditMenuKey(k: { key: string; meta: boolean; ctrl: boolean; shift?: boolean; alt?: boolean }, mac: boolean): boolean {
+  return ['x', 'c', 'v'].includes(k.key.toLowerCase()) && (mac ? k.meta : k.ctrl) && !k.shift && !k.alt;
 }
 
 /** Whether a key press is Cmd/Ctrl+K, the Command menu's key (#4195): Command on macOS, Ctrl elsewhere, without Alt. */

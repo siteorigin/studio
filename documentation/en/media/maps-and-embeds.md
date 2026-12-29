@@ -29,7 +29,7 @@ The two providers need different things:
 - **OpenStreetMap**: needs a **Latitude** and **Longitude**, the numbers that mark a place on the globe. It can't find a place from an address alone.
 - **Google Maps**: finds the place from its address, or from its latitude and longitude. You don't need a Google key.
 
-If you typed only an address with OpenStreetMap chosen, the **Inspector** offers **Use Google Maps**. In [Content mode](help:together.content-mode#blocked) the button isn't shown and you can't change **Map from**.
+If you typed only an address with OpenStreetMap chosen, the **Inspector** offers **Use Google Maps**. While the [design is locked](help:together.content-mode#blocked) the button isn't shown and you can't change **Map from**.
 
 Visitors also see the address and a **Get directions** link, which opens the provider's site.
 
@@ -71,9 +71,9 @@ An embed is as wide as its column. **Shape** sets its height:
 
 If content is cut off or has its own scrollbar, use **Fixed height**. Booking calendars usually need 600 to 700 pixels, and audio players 150 to 380.
 
-For a Calendly or Cal.com calendar, Studio offers **Use a 700px height** under the address, except in Content mode. Check the result on a [phone width](help:editing.screen-sizes) as well, where calendars often need more height.
+For a Calendly or Cal.com calendar, Studio offers **Use a 700px height** under the address, except while the design is locked. Check the result on a [phone width](help:editing.screen-sizes) as well, where calendars often need more height.
 
-You can't change **Shape** or **Height (px)** in [Content mode](help:together.content-mode#blocked).
+You can't change **Shape** or **Height (px)** while the [design is locked](help:together.content-mode#blocked).
 
 A widget, which brings its own script, sets its own height once it loads.
 
@@ -81,7 +81,7 @@ A widget, which brings its own script, sets its own height once it loads.
 
 Paste your booking link, such as `calendly.com/your-name/30min` or `cal.com/your-name/30min`, into **Embed address**. The inline embed code from either service works too. Popup buttons and other kinds of code don't: use the link.
 
-A **Calendly** or **Cal.com** group then appears in the **Inspector**. It isn't shown in [Content mode](help:together.content-mode).
+A **Calendly** or **Cal.com** group then appears in the **Inspector**. It isn't shown while the [design is locked](help:together.content-mode).
 
 For Calendly:
 
@@ -121,7 +121,7 @@ A map, video or embed from another company can tell that company about your visi
 
 Before that, the visitor sees a button that names the content and the site it comes from.
 
-To load an embed as the page opens, turn off **Load only when visitors press Show**. This saves visitors a click but contacts the other company for everyone who opens the page. You can't change this switch in [Content mode](help:together.content-mode#blocked).
+To load an embed as the page opens, turn off **Load only when visitors press Show**. This saves visitors a click but contacts the other company for everyone who opens the page. You can't change this switch while the [design is locked](help:together.content-mode#blocked).
 
 If your site asks visitors for consent, widgets and Calendly or Cal.com calendars also wait until the visitor accepts optional services. Until then they see a note and a button to open the privacy settings. See [privacy and consent](help:site.privacy-and-consent).
 

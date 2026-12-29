@@ -1071,7 +1071,8 @@ export async function storagePlan(
     undo: undo.map((e) => e.label),
     redo: redo.map((e) => e.label),
     keptUndo: h.cursor - from,
-    keptRedo: to - h.cursor
+    keptRedo: to - h.cursor,
+    replies: new Set(turns).size
   };
   return { info, drop: { dir: inv.dir, from, to, files: freeable, blobs, turns } };
 }

@@ -18,7 +18,7 @@ An email address displayed on the page gives visitors a way to contact you direc
 
 Select the **Contact form** on the page. In the Inspector open **Content**, then **Sending** and **Form service**.
 
-- **Form endpoint (Formspree, Basin, Getform…)**. Create a form with the service and set your recipient email there. Paste the HTTPS address the service provides into **Form endpoint URL**. Formspree and Basin suit this form. Newer Getform forms may [drop the answers](help:site.forms-reference#services). A blank endpoint leaves the form disconnected. A site running on a Node.js server can also use its own configured API endpoint.
+- **Form endpoint (Formspree, Basin…)**. Create a form with the service and set your recipient email there. Paste the HTTPS address the service provides into **Form endpoint URL**. Formspree and Basin suit this form. Newer Getform forms may [drop the answers](help:site.forms-reference#services). A blank endpoint leaves the form disconnected. A site running on a Node.js server can also use its own configured API endpoint.
 - **Web3Forms**. Get the public access key for the inbox you registered with Web3Forms and enter it in **Web3Forms access key**.
 - **Netlify Forms (Netlify hosting only)**. Give each form its own **Form name**. Check that Netlify has form detection enabled and that the form appears there after you deploy. Set up email notifications there if you need them.
 

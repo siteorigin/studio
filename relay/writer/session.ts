@@ -9,7 +9,7 @@ import { draftIssues, submissionBody, type DraftIssue } from './drafts';
 import { sealDraft, send } from './outbox';
 import { checkPhoto, MB } from './photos';
 import type { PictureHost } from './richtext';
-import { formatTime } from './status';
+import { formatTime, standsAsSent } from './status';
 
 /**
  * What every assignment's writer shares, whatever it asks for (an entry, a prose page, a page's copy): the draft kept
@@ -408,7 +408,7 @@ export async function openSession<D extends WriterDraft>(
   async function refresh(): Promise<void> {
     if (disposed) return;
     const sent = (await all('outbox', { name: 'grantKey', value: grant.key })).filter((s) => s.assignmentId === brief.assignmentId);
-    sentRevisions = new Set(sent.map((s) => s.revision));
+    sentRevisions = new Set(sent.filter(standsAsSent).map((s) => s.revision));
     if (!sending) progress.textContent = '';
     updateSend();
     history.replaceChildren((await historyList(client, grant, brief.assignmentId, () => void refresh())) ?? '');

@@ -461,7 +461,7 @@ export async function planUndo(dir: string): Promise<UndoPlan> {
   if (contentModeOn(current.state) && !entry.contentMode)
     throw new CliError(
       'REFUSED',
-      'Content mode was turned on after this change was made, so it cannot be undone. Turn Content mode off in SiteOrigin Studio first.'
+      'The design was locked after this change was made, so it cannot be undone. Unlock design editing in SiteOrigin Studio first.'
     );
   // Put back, the project must still pass the save gate: a later change (in the app, say) may have come to need what
   // the undo would take away, such as a component the CLI made that a page now places. The bytes put back are ones the

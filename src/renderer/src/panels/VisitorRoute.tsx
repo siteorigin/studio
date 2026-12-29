@@ -187,7 +187,7 @@ export function VisitorRoutePanel({
   };
   const dismiss = () => {
     updateVisitor({ dismissed: true });
-    toast(`Put away. Show Get started from the command menu (${platformKeys('⌘K')}) brings it back.`, 'info', {
+    toast(`Put away. Bring back the form step in the command menu (${platformKeys('⌘K')}) shows it again.`, 'info', {
       label: 'Undo',
       opening: getState().snapshot?.workspaceKey,
       run: () => updateVisitor({ dismissed: undefined })

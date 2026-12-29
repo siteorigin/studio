@@ -26,7 +26,7 @@ Changes are saved in the project as you make them. Visitors see them after you [
 - **Site search**: [what the search box on your site uses](help:site.search).
 - **Redirects**: [where old addresses lead](help:site.redirects).
 - **Visitor text and not-found page**: [the site’s built-in wording](help:site.visitor-text) and [the 404 page](help:site.error-page).
-- **Project**: your brief, handover note, design lock and project name. It also has **Publishing posts**, **Backups** and any Project health checks you turned off. Visitors never see these.
+- **Project**: your brief, welcome note, design lock and project name. It also has **Publishing posts**, **Backups** and any Project health checks you turned off. Visitors never see these.
 - **Integrations and code**: [analytics and other services](help:site.analytics-and-integrations). **Custom code** is here too, and needs Developer mode to edit.
 - **Shopify store**: [the store the site sells from](help:site.shopify).
 - **Deployment and API endpoints**: how the site is built, its endpoints and its environment variables.
@@ -42,7 +42,7 @@ The choice appears with Developer mode on, with a Shopify store connected, or wh
 
 ## Why some settings are missing or locked {#missing}
 
-- **Content mode is on**: the website’s own settings are locked and only **Project** stays open. The person who owns the design can turn the lock off.
+- **The design is locked**: the website’s own settings are locked and only **Project** stays open. The person who owns the design can turn the lock off.
 - **Developer mode is off**: API endpoints and environment variables are hidden. **Custom code** shows a note, or your code without letting you change it. Choose **Open App settings** there to turn Developer mode on.
 - **You joined someone’s live session**: **Project**, **Shopify store** and **Deployment and API endpoints** aren’t shown. They are set on the host’s computer. You can look at the other groups, but only the host can change them. A Copy editor has no **Site settings** at all.
 - **The project is read-only**: Studio says why at the top of the window.

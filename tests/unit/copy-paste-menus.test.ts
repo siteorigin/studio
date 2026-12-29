@@ -184,6 +184,20 @@ describe('Copy and Paste in the menus', () => {
     await vi.waitFor(() => expect(getState().selection).toEqual(ref({ kind: 'page', id: contactId() }, pasted)));
   });
 
+  it('copies the whole section with a part of it selected, and says why nothing is copied while the design is locked', async () => {
+    const gallery = sectionOf('media.gallery');
+    setState({ selection: { owner: home(), instancePath: [gallery], nodeId: 'n_part' } });
+    expect(clipboard.copySelection()).toBe(true);
+    await vi.waitFor(() => expect(lastToast()?.text).toMatch(/^Copied Gallery/));
+    expect(clipboard.copiedHere()).toMatchObject({ label: 'Gallery', count: 1 });
+
+    const snap = getState().snapshot!;
+    const state = { ...snap.state, manifest: { ...snap.state.manifest, editingMode: 'content' as const } };
+    setState({ snapshot: { ...snap, state } });
+    expect(clipboard.copySelection()).toBe(true);
+    expect(lastToast()?.text).toContain('The design is locked');
+  });
+
   it('pastes the instant the page changes, as ⌘V does after the page switcher or the command menu, and not again', async () => {
     setState({ selection: ref(home(), sectionOf('media.gallery')) });
     clipboard.copySelection();

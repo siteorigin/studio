@@ -622,8 +622,13 @@
   }
   /* A lone yes-or-no setting keeps the indent but not the line: a guide marks a block of settings, as a choice's options
      are, and a stub beside one checkbox would read as a quote mark. */
-  .cs-cell-own:has(> .cs-check:only-child) {
+  .cs-cell-own:has(> .cs-cell-checks:only-child) {
     border-inline-start-color: transparent;
+  }
+  .cs-cell-checks {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 16px;
   }
   .cs-cell-own .cs-option {
     grid-template-columns: minmax(0, 16rem) 56px 30px;

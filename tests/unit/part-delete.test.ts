@@ -580,7 +580,7 @@ describe('deleting an optional part of a placed section (#3356)', () => {
     store.setState({
       snapshot: { ...snap, state: { ...snap.state, manifest: { ...snap.state.manifest, editingMode: 'content' } } } as ProjectSnapshot
     });
-    await refused(ref, /Content mode protects/);
+    await refused(ref, /The design is locked/);
     refresh(null);
     await session.apply(
       { operations: [{ type: 'node.setLocked', owner: home(), nodeId: placed.cards.id, locked: true }] },

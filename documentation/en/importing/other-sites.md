@@ -51,7 +51,7 @@ When a file cannot be used, Studio says what it is and what to do instead:
 
 When a file belongs somewhere else, a button under the message takes it there, so you do not have to choose it again. **Import it into …** opens the collection for a spreadsheet. **Open it in the site's Import** takes a website or page to the whole-site import.
 
-Import is not available to collaborators in a live session, or in a project open read-only. With Content mode on, only a spreadsheet can be imported. Posts, pages and whole sites need design editing unlocked first.
+Import is not available to collaborators in a live session, or in a project open read-only. While the [design is locked](help:together.content-mode), you can import a spreadsheet, add pictures by address, and update posts and pages an earlier import brought. New posts, pages and whole sites need design editing unlocked first, and so do Figma frames, pasted sections and design tokens.
 
 ## Move a Squarespace site {#squarespace}
 

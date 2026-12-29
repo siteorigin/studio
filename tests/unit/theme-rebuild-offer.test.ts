@@ -121,7 +121,7 @@ describe('Make it my own in the editor (#3478)', () => {
     expect(lib.rebuildOffer(shown(), theme('logos.strip'))?.problem).toMatch(/^“.+” scrolls its logos in a ticker/);
     expect(lib.rebuildSaid(shown(), theme('shell.header'))).toContain('shared header');
     expect(lib.rebuildOffer(shown({ readOnly: true }), theme('hero.centered'))?.problem).toContain('read-only');
-    expect(lib.rebuildOffer(shown({ content: true }), theme('hero.centered'))?.problem).toContain('Content mode');
+    expect(lib.rebuildOffer(shown({ content: true }), theme('hero.centered'))?.problem).toContain('The design is locked');
   });
 
   it('asks the chat in the author’s words, about the whole site and the one section, with nothing selected', () => {

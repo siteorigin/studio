@@ -285,10 +285,7 @@ export function stepGuestHistory(session: SavedVersionsHost, ask: GuestHistoryAs
     if (entry.files && Object.keys(entry.files).length) return refuse('SCOPE_MISMATCH', `Only the host can ${ask.direction} “${label}”.`);
     // Content mode (#2403) takes back and puts back only what was made in it, as the host's Undo does (travel).
     if (contentModeOn(session.state) && !entry.contentMode)
-      return refuse(
-        'SCOPE_MISMATCH',
-        `“${label}” was made before the host turned on Content mode, so only the host can ${ask.direction} it.`
-      );
+      return refuse('SCOPE_MISMATCH', `“${label}” was made before the host locked the design, so only the host can ${ask.direction} it.`);
     // Where it last moved, and every step after it but the guest's own: those take back or put back only edits of its
     // own above this one on its Undo or Redo, each in turn, so between them they leave what this step changed as it was.
     const since = session.history.entries.slice(top.at + 1, session.history.cursor).filter((e) => e.guestGrant !== ask.grant || e.runId);

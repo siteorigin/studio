@@ -27,6 +27,7 @@ import type {
   ListItem,
   NodeTree,
   ProjectState,
+  PropSchema,
   ReferenceFieldSchema,
   RichText,
   ScalarPropSchema,
@@ -67,6 +68,7 @@ import {
   isGroupingId,
   isTermId,
   keptPublishedAddresses,
+  orderWithNewEntry,
   pagesPrefix,
   routeOwners,
   termNameKey,
@@ -112,6 +114,7 @@ import {
   translationGroup
 } from '@shared/languages';
 import { TEXT_LIMITS, tooLongMessage } from '@shared/text-limits';
+import { REQUIRED_REFUSAL, isEmptyPropValue, optionalSchema, requiredMessage } from '@shared/required';
 import { EngineError, allTrees, fail } from './tree';
 import { starterArchiveLayout } from './collection-sources';
 import { MAX_ENTRY_CHARS, normalizeImage, normalizeLink, normalizeRichText, normalizeScalar, richTextChars } from './values';
@@ -1026,15 +1029,19 @@ function normalizeField(name: string, raw: Record<string, unknown>, state: Proje
     // Which recording plays is each entry's own, as a gallery's photos are: a default would follow every new entry.
     if (type === 'audio' && raw.default !== undefined && JSON.stringify(raw.default) !== JSON.stringify(EMPTY_AUDIO))
       fail(`Field "${name}": a recording field plays nothing until an entry chooses one, so its default is { "url": "" }.`);
+    // Its default is judged before it is required: a required field starts empty and is filled in before an entry
+    // leaves drafts (refuseUnfilled).
+    const { required, ...rest } = raw;
+    if (required !== undefined && typeof required !== 'boolean') fail(`Field "${name}": required must be true or false.`);
     // An entry's field has no sample content to mark: every entry is written by its author (shared/sample-defaults.ts).
     const { sampleDefault: _sample, ...field } = normalizePropSchema(
-      type === 'audio' ? { ...raw, default: { ...EMPTY_AUDIO } } : raw,
+      type === 'audio' ? { ...rest, default: { ...EMPTY_AUDIO } } : rest,
       state,
       name,
       true
     ) as CollectionFieldSchema & { sampleDefault?: true };
     void _sample;
-    return field as CollectionFieldSchema;
+    return (required ? { ...field, required: true } : field) as CollectionFieldSchema;
   }
   const what = `Field "${name}"`;
   const description = words(raw.description, 300);
@@ -1188,6 +1195,16 @@ export function fieldValue(
   }
 }
 
+/** The required fields an entry leaves empty, by what each shows: its own value, else the field's default. */
+export function unfilledFields(
+  fields: Record<string, CollectionFieldSchema> | undefined,
+  entry: { values?: Record<string, unknown> }
+): string[] {
+  return Object.entries(fields ?? {}).flatMap(([name, f]) =>
+    f && 'required' in f && f.required && isEmptyPropValue(f as PropSchema, own(entry.values ?? {}, name) ?? f.default) ? [name] : []
+  );
+}
+
 /**
  * Settles every entry on new groupings and fields. A grouping, term or field that is gone takes its assignments and
  * values with it; a field that stays keeps each entry's value, which must still be one the field takes: an option
@@ -1199,6 +1216,17 @@ function settleEntries(
   taxonomies: Record<string, CollectionTaxonomy>,
   fields: Record<string, CollectionFieldSchema>
 ) {
+  // A field made required is one every entry out of drafts already fills in, as leaving drafts asks from then on.
+  const was = collection.settings.fields ?? {};
+  for (const [name, f] of Object.entries(fields)) {
+    const before = own(was, name);
+    if (!('required' in f) || !f.required || (before && 'required' in before && before.required)) continue;
+    const without = Object.values(collection.entries).filter((e) => e.draft === false && unfilledFields({ [name]: f }, e).length);
+    if (without.length)
+      fail(
+        `${f.label} can’t be required yet: “${without[0].title}”${without.length > 1 ? ` and ${without.length - 1} more` : ''} ${without.length > 1 ? 'have' : 'has'} none. Fill it in there, or move ${without.length > 1 ? 'them' : 'it'} to drafts, first.`
+      );
+  }
   for (const entry of Object.values(collection.entries)) {
     const terms: Record<string, string[]> = {};
     for (const [tax, ids] of Object.entries(entry.terms ?? {})) {
@@ -1259,6 +1287,14 @@ function settleListRows(state: ProjectState, before: ListFieldSchema, after: Lis
     for (const k of gone) delete r[k];
     return r;
   });
+  // A cell made required is one every row there is fills in already.
+  for (const [k, cell] of Object.entries(after.fields)) {
+    const prior = own(before.fields ?? {}, k);
+    if (!cell.required || !prior || prior.required || prior.type !== cell.type) continue;
+    const empty = rows.findIndex((r) => !!r && typeof r === 'object' && isEmptyPropValue(cell, own(r as Record<string, unknown>, k)));
+    if (empty >= 0)
+      fail(`${label} → ${after.itemLabel} ${empty + 1} has no ${cell.label}, so it can’t be required yet. Fill it in there first.`);
+  }
   // A kept cell keeps a value saved under older rules while it is the same kind of cell; one that changes kind is read
   // again, and a required cell it adds must be filled in each row first.
   const retyped = Object.keys(after.fields).filter(
@@ -2311,6 +2347,7 @@ function applyEntryFields(
 ) {
   const label = `“${op.title ?? entry.title}”`;
   const wasPublished = entry.draft === false;
+  const unfilled = wasPublished ? unfilledFields(c.settings.fields, entry) : [];
   const oldTitle = entry.title;
   const follows =
     op.title !== undefined && op.slug === undefined && op.imported === undefined && !opts.guest && entrySlugFollowsTitle(state, c, entry);
@@ -2411,15 +2448,30 @@ function applyEntryFields(
       // Left out, a field shows its default.
       if (v === null) delete values[name];
       else
+        // A required field may be emptied while the entry is a draft: what it must hold is asked below.
         values[name] = fieldValue(
           state,
-          schema,
+          schema.type === 'list' ? schema : (optionalSchema(schema as PropSchema) as CollectionFieldSchema),
           v,
           `${label} → ${schema.label}`,
           Object.hasOwn(entry.values, name) ? entry.values[name] : undefined
         );
     }
     entry.values = values;
+  }
+  // Out of drafts, an entry fills in every required field, so a list can count on it. One it lacked already (a hand
+  // edit) holds no other change back, and a synced entry's values are its source's.
+  if (entry.draft === false && !isSyncedCollection(c.settings)) {
+    const missing = unfilledFields(c.settings.fields, entry).find((name) => !unfilled.includes(name));
+    if (missing !== undefined) {
+      const f = c.settings.fields![missing];
+      fail(
+        wasPublished
+          ? requiredMessage(f as PropSchema, `${label} → ${f.label}`)
+          : `${label} can’t leave drafts yet: ${f.label} is required and has nothing in it.`,
+        REQUIRED_REFUSAL
+      );
+    }
   }
   if (op.body !== undefined) {
     const held = Array.isArray(entry.body) ? entry.body : [];
@@ -2598,7 +2650,9 @@ export function entryCreate(
   applyEntryFields(state, c, entry, { ...op, ...credited, slug: undefined });
   if (op.redirectFrom !== undefined) keepOldAddress(state, c, entry, op.redirectFrom);
   if (op.imported !== undefined) setImported(entry, op.imported);
-  if (Array.isArray(c.settings.entryOrder)) c.settings.entryOrder.push(id);
+  // A sync says its own order once every entry is in (refuseSynced).
+  if (Array.isArray(c.settings.entryOrder))
+    c.settings.entryOrder = sync ? [...c.settings.entryOrder, id] : orderWithNewEntry(c, c.settings.entryOrder, id);
   applyEntryTranslation(state, entry, op.linkTranslationTo);
   return entryResult(c, entry);
 }

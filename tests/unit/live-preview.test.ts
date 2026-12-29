@@ -232,7 +232,7 @@ describe('preview targets and headers', () => {
       expect(isPreviewTarget(ok), ok).toBe(true);
   });
 
-  it('never reaches the library’s document, which names the originals of cropped pictures (#1932)', () => {
+  it('never reaches the project’s documents, the library’s among them (#1932)', () => {
     for (const bad of [
       '/siteorigin/assets.json',
       '/siteorigin//assets.json',
@@ -242,10 +242,26 @@ describe('preview targets and headers', () => {
       '/SiteOrigin/Assets.JSON',
       '/%73iteorigin/assets%2Ejson',
       '/@fs//Users/host/site/siteorigin/assets.json',
-      '/siteorigin/assets.json~'
+      '/siteorigin/assets.json~',
+      '/siteorigin/site.json',
+      '/siteorigin/site.json?raw',
+      '/siteorigin/.site.json.swp',
+      '/@fs//Users/host/site/siteorigin/site.json',
+      '/siteorigin/pages/p_1.json',
+      '/siteorigin/collections/posts/entries/en_1.json',
+      '/siteorigin/collections//posts/entries/en_1%2Ejson?import'
     ])
       expect(isPreviewTarget(bad), bad).toBe(false);
-    for (const ok of ['/siteorigin/site.json', '/assets/team-1a2b3c4d.jpg', '/siteorigin-assets.json', '/a/assets.json'])
+    for (const ok of [
+      '/assets/team-1a2b3c4d.jpg',
+      '/siteorigin-assets.json',
+      '/a/assets.json',
+      '/siteorigin/',
+      '/siteorigin/__data.json',
+      '/src/lib/siteorigin/runtime/util.js',
+      '/@fs//Users/host/SiteOrigin/site/node_modules/pkg/data.json',
+      '/src/lib/siteorigin/styles/site.css'
+    ])
       expect(isPreviewTarget(ok), ok).toBe(true);
   });
 

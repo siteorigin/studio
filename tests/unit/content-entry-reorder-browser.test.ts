@@ -192,6 +192,8 @@ describe.skipIf(!browserInstalled)('reordering a collection’s entries in Conte
     await expect.poll(() => so('sort')).toBe('order');
     await expect.poll(shown).toEqual(order);
     await expect.poll(toasts).toContain('Moved “Three” to first in Posts. The list now shows the collection’s own order.');
+    // The first move keeps every entry's place from then on, and says where a new one goes.
+    await expect.poll(toasts).toContain('Posts now keeps this order. A new post joins it by date.');
     // Already first, it says so rather than moving.
     const again = await rowMenu('Three');
     expect(await again.getByRole('menuitem', { name: /^Move to first/ }).getAttribute('aria-disabled')).toBe('true');
@@ -247,6 +249,73 @@ describe.skipIf(!browserInstalled)('reordering a collection’s entries in Conte
     await expect
       .poll(async () => (await project()).collections.posts.settings.entryOrder)
       .toEqual(['en_six', 'en_one', 'en_two', 'en_three', 'en_four', 'en_five']);
+  });
+
+  it('deletes the collection from its options once told what goes with it', async () => {
+    await mount(blog());
+    const remove = () => page.getByRole('menuitem', { name: /^Delete collection/ });
+    await page.getByTestId('collection-options-posts').click();
+    await remove().click();
+    const asked = page.getByRole('alertdialog').or(page.getByRole('dialog'));
+    await expect.poll(() => asked.innerText()).toMatch(/All 5 posts/);
+    expect(await asked.innerText()).toMatch(/You can undo it\./);
+    await asked.getByRole('button', { name: /^Delete/ }).click();
+    await expect.poll(async () => (await project()).collections.posts).toBeUndefined();
+    expect(await so<unknown[]>('batches')).toEqual([[{ type: 'collection.remove', collectionId: 'posts' }]]);
+  });
+
+  it('requires a field from the collection’s settings', async () => {
+    await mount(
+      run(blog(), {
+        type: 'collection.update',
+        collectionId: 'posts',
+        fields: { source: { type: 'string', label: 'Source' }, words: { type: 'number', label: 'Words' } }
+      } as never)
+    );
+    await page.getByTestId('collection-options-posts').click();
+    await page.getByRole('menuitem', { name: /^Collection settings/ }).click();
+    const dialog = page.getByRole('dialog');
+    await dialog
+      .getByRole('button', { name: /Source/ })
+      .first()
+      .click();
+    await dialog.getByRole('checkbox', { name: 'Required: Source' }).check();
+    await dialog.getByRole('button', { name: 'Save' }).click();
+    // Every post is out of drafts with no source, so it is refused by name.
+    await expect.poll(() => dialog.innerText()).toMatch(/Source can’t be required yet/);
+  });
+
+  it('asks again whether a grouping is in use once its removal is confirmed', async () => {
+    const start = blog();
+    const site = run(
+      start,
+      { type: 'collection.createTerm', collectionId: 'posts', taxonomyId: 'categories', termId: 'news', label: 'News' } as never,
+      { type: 'entry.update', collectionId: 'posts', entryId: 'en_one', terms: { categories: ['news'] } },
+      {
+        type: 'node.insert',
+        owner: { kind: 'page', id: start.site.homePageId },
+        parentId: null,
+        componentId: 'blog.posts',
+        props: { collection: 'posts' }
+      }
+    );
+    const feed = site.pages[site.site.homePageId].rootIds.at(-1)!;
+    await mount(site);
+    await page.getByTestId('collection-options-posts').click();
+    await page.getByRole('menuitem', { name: /^Collection settings/ }).click();
+    const dialog = page.getByRole('dialog');
+    await dialog.getByRole('button', { name: 'Remove Categories' }).click();
+    await dialog.getByRole('button', { name: 'Save' }).click();
+    const confirm = page.getByRole('button', { name: 'Save and remove' });
+    await confirm.waitFor();
+    // Another edit turns a feed to that grouping while the question is open.
+    const placed = await so('apply', [
+      { type: 'instance.setProp', owner: { kind: 'page', id: site.site.homePageId }, nodeId: feed, prop: 'category', value: 'News' }
+    ]);
+    expect(placed).toMatchObject({ ok: true });
+    await confirm.click();
+    await expect.poll(() => dialog.innerText()).toMatch(/chooses entries by Categories/);
+    expect((await project()).collections.posts.settings.taxonomies).toHaveProperty('categories');
   });
 
   it('puts the collection back in date order from its options, offered only once it has an order of its own', async () => {

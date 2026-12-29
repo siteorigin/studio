@@ -28,7 +28,7 @@ The new branch opens in the chat with its design on the canvas. Everything you e
 
 ## Which design branch am I editing? {#current-branch}
 
-When you're in a branch, the status bar at the bottom of the editor shows its name. It shows nothing for an ordinary chat, even when [opening that chat](help:ai.chat#chat-design) put an older design on the canvas. **Edits, Publish and Export use the branch's design**, so check it before you publish. While a branch is on the canvas, **Publish changes** opens the **Publish** dialog, which names the branch, instead of publishing at once.
+When you're in a branch, the status bar at the bottom of the editor shows its name. If [opening an ordinary chat](help:ai.chat#chat-design) put an older design on the canvas, it says **Design from** and that chat's name instead. **Edits, Publish and Export use the branch's design**, so check it before you publish. While a branch is on the canvas, **Publish changes** opens the **Publish** dialog, which names the branch, instead of publishing at once.
 
 Choose the branch name for a menu:
 
@@ -38,7 +38,7 @@ Choose the branch name for a menu:
 
 Switching doesn't merge anything. Each design keeps its own changes.
 
-While the assistant is working, in Content mode and in a read-only project, choosing a branch shows only its messages and leaves the canvas as it is.
+While the assistant is working or the design is locked, and in a read-only project, choosing a branch shows only its messages and leaves the canvas as it is.
 
 ## Get two or three takes on one request {#try-variations}
 
@@ -61,11 +61,11 @@ Ask for ideas before anything is built: "Suggest three design directions for thi
 - **Open variation** opens one that's already built.
 - **Compare all directions** builds the ones you haven't tried, with one request each, and shows them side by side. Studio says how many requests it will send.
 
-You can't build a new direction in Content mode, in a read-only project or before you've set up a model. The cards say why. Directions you've already built still open.
+You can't build a new direction while the design is locked, in a read-only project or before you've set up a model. The cards say why. Directions you've already built still open.
 
 ## View your design branches side by side {#stage}
 
-Choose the **Design Variations** button at the top of the chat, or type `/compare`. The button appears once the conversation has branches. **Compare designs**, in the chat where a branch starts, opens the same view, and **Compare these variations** reopens a set. Comparing sends no AI requests.
+Choose the **Design Variations** button at the top of the chat, or type `/compare`. The button appears once the conversation has branches. The **Design Variations** link in the chat, where a branch starts, opens the same view, and **Compare these variations** reopens a set. Comparing sends no AI requests.
 
 It opens with up to three designs. If you close it and open it again while the project is open, it shows the ones you had there. Opening a set of variations shows that set, up to four.
 
@@ -94,9 +94,9 @@ Open the chat of the design you want to change, then open **Design Variations**.
 
 Either way it's one step, so one Undo takes it back. The branch stays.
 
-You can't apply a design in a read-only project, in Content mode or while the assistant is working.
+You can't apply a design in a read-only project, or while the design is locked or the assistant is working.
 
-With **Apply whole design…**, some things stay as they are: who can see the site, its password, the project brief, the to-do list and the handover note.
+With **Apply whole design…**, some things stay as they are: who can see the site, its password, the project brief, the to-do list and the welcome note.
 
 To mix ideas from several designs, choose **Combine variations**. It names the branches in the chat's message box, and you write what to take from each before you send.
 

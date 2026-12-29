@@ -260,8 +260,7 @@ export function targetRefusal(context: ChatContext, session: RunSession): Refusa
     if (contentModeOn(session.state))
       return {
         ok: false,
-        message:
-          'Content mode is on: the site’s design is protected, so no component can be made your own. The site’s owner can unlock design editing first.'
+        message: 'The design is locked, so no component can be made your own. The site’s owner can unlock design editing first.'
       };
   }
   return null;

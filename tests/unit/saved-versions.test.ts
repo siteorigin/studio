@@ -3037,7 +3037,7 @@ describe('a saved version’s review, line by line (#4620)', () => {
     expect(review!.items).toEqual(
       expect.arrayContaining([
         { path: 'siteorigin.project.json', label: 'Project settings', change: 'changed' },
-        { path: 'siteorigin/handover.json', label: 'Handover note', change: 'gone' },
+        { path: 'siteorigin/handover.json', label: 'Welcome note', change: 'gone' },
         { path: 'siteorigin/site.json', label: 'Site settings', change: 'changed' }
       ])
     );

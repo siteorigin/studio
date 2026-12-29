@@ -18,6 +18,7 @@
  * without writing anything, so an edit to the brief, or an edit undone, changes nothing, and a picture replaced on
  * disk does.
  */
+import type { PrivateValuesFound } from '@shared/private-values';
 import { todayDate } from '@shared/dates';
 import { holdingMode, passwordDeliveryStop, SITE_VISIBILITY_LABELS } from '@shared/site-visibility';
 import { PAGE_PASSWORD_GIT_STOP, protectedRoutes } from '@shared/route-protection';
@@ -1141,9 +1142,17 @@ export interface CommittedPublication {
 
 /**
  * Why a publication stopped. `code`, only when doing it again may be all it takes (#4625): another Git held the
- * publication branch (`locked`), or the Git worker ran out of time (`timeout`).
+ * publication branch (`locked`), or the Git worker ran out of time (`timeout`); or a push holds private .env values the
+ * author hasn't agreed to (`private-values`).
  */
-type Failed = { ok: false; message: string; warnings: string[]; assetId?: string; code?: 'locked' | 'timeout' };
+type Failed = {
+  ok: false;
+  message: string;
+  warnings: string[];
+  assetId?: string;
+  code?: 'locked' | 'timeout' | 'private-values';
+  privateValues?: PrivateValuesFound;
+};
 /** What preparing a publication did: its commit, or why it stopped (having moved nothing). */
 export type PreparedPublication = ({ ok: true } & CommittedPublication) | Failed;
 /**

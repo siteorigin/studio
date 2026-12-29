@@ -69,7 +69,7 @@ If the model declined the request, reword it or try another model. If Studio clo
 
 If nothing changed, check that the message box is on **Edit**, not **Ask**. Then look at the reply for a reason:
 
-- the item is locked, or the site is in Content mode
+- the item is locked, or the site’s design is
 - the change needs a wider target than you allowed
 - the change needs code and Developer mode is off
 - the change was undone because it caused an error

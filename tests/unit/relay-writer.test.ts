@@ -15,7 +15,7 @@ import {
   splitRun,
   toggleMark
 } from '../../src/shared/editorial/runs';
-import { DOWNLOAD_WARNING_MS, packageFileName, submissionStatus, type StatusInput } from '../../relay/writer/status';
+import { EXPIRY_WARNING_MS, standsAsSent, submissionStatus, type StatusInput } from '../../relay/writer/status';
 
 /**
  * The browser writer's pure parts (relay/writer/): the rich text model its editor keeps, the header checks its photos
@@ -226,13 +226,12 @@ describe('what the writer is told about a submission', () => {
   });
 
   it('claims queued only with a receipt, received only once collected, and a decision over both', () => {
-    expect(submissionStatus(record(), NOW)).toMatchObject({ label: 'Waiting to send', urgeDownload: false });
-    expect(submissionStatus(record({ state: 'uploading' }), NOW)).toMatchObject({ label: 'Sending', urgeDownload: false });
+    expect(submissionStatus(record(), NOW)).toMatchObject({ label: 'Waiting to send' });
+    expect(submissionStatus(record({ state: 'uploading' }), NOW)).toMatchObject({ label: 'Sending' });
     expect(submissionStatus(record({ state: 'queued' }), NOW).label).toBe('Waiting to send');
     expect(submissionStatus(record({ refused: true, problem: 'Refused.' }), NOW)).toMatchObject({ label: 'Not sent', detail: 'Refused.' });
     expect(submissionStatus(record({ state: 'queued', receipt: receipt(NOW + 30 * DAY) }), NOW)).toMatchObject({
-      label: 'Queued for owner',
-      urgeDownload: false
+      label: 'Queued for owner'
     });
     const received = submissionStatus(record({ state: 'received', receipt: receipt(NOW + 30 * DAY), receivedAt: NOW }), NOW);
     expect(received.label).toBe('Received in Studio');
@@ -246,31 +245,35 @@ describe('what the writer is told about a submission', () => {
     expect(decided('reject').label).toBe('Declined');
   });
 
-  it('urges keeping a copy in the mailbox’s last week, and once it has let the submission go', () => {
+  it('asks for the owner in the mailbox’s last week, and once it has let the submission go says what gets it there', () => {
     const queued = (left: number) => submissionStatus(record({ state: 'queued', receipt: receipt(NOW + left) }), NOW);
-    expect(queued(DOWNLOAD_WARNING_MS + DAY).urgeDownload).toBe(false);
-    expect(queued(DOWNLOAD_WARNING_MS).urgeDownload).toBe(true);
-    expect(queued(0)).toMatchObject({ label: 'Left the mailbox', urgeDownload: true });
+    expect(queued(EXPIRY_WARNING_MS + DAY).detail).not.toMatch(/ask them to open/);
+    expect(queued(EXPIRY_WARNING_MS).detail).toMatch(/ask them to open the project/);
+    expect(queued(0)).toMatchObject({ label: 'Left the mailbox' });
     expect(submissionStatus(record({ state: 'gone', receipt: receipt(NOW) }), NOW + DAY)).toMatchObject({
-      label: 'Expired uncollected',
-      urgeDownload: true
+      label: 'Expired uncollected'
     });
+  });
+
+  it('has a submission let go or refused sent again, and any other version only once', () => {
+    const gone = record({ state: 'gone', receipt: receipt(NOW) });
+    expect(submissionStatus(gone, NOW + DAY, NOW + 2 * DAY).detail).toMatch(/then send the draft again\.$/);
+    // Its link over, only a new one takes it.
+    expect(submissionStatus(gone, NOW + DAY, NOW).detail).toMatch(/Ask them for a new link and copy your draft into it\.$/);
+    expect(standsAsSent(gone)).toBe(false);
+    expect(standsAsSent(record({ refused: true }))).toBe(false);
+    expect(standsAsSent(record({ state: 'queued', receipt: receipt(NOW + DAY) }))).toBe(true);
+    expect(standsAsSent(record({ state: 'received' }))).toBe(true);
   });
 
   it('says one never confirmed will not be once the link has ended, and leaves one already queued as it is', () => {
     const ended = submissionStatus(record({ state: 'uploading' }), NOW, NOW);
-    expect(ended).toMatchObject({ label: 'Not confirmed', urgeDownload: true });
+    expect(ended).toMatchObject({ label: 'Not confirmed' });
     // Never that it was not sent: its answer may have been lost on the way.
     expect(ended.detail).toMatch(/before the mailbox confirmed it/);
     expect(submissionStatus(record(), NOW, NOW - DAY).label).toBe('Not confirmed');
     expect(submissionStatus(record({ state: 'uploading' }), NOW, NOW + DAY).label).toBe('Sending');
     expect(submissionStatus(record({ state: 'queued', receipt: receipt(NOW + 30 * DAY) }), NOW, NOW).label).toBe('Queued for owner');
-  });
-
-  it('names an encrypted copy by its day and ID, never its title', () => {
-    const name = packageFileName(record({ submissionId: 'AbCdEfGh1234567890abcd' }));
-    expect(name).toBe('siteorigin-submission-2026-12-07-AbCdEfGh.json');
-    expect(name.toLowerCase()).not.toContain('spring');
   });
 });
 

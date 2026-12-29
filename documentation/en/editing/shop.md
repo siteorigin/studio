@@ -16,7 +16,7 @@ to connect your own store. For a single offer you can put a payment link from yo
 ## Add a shop later and take payments by connecting a Shopify store {#connect}
 
 You can add a Shopify shop to an existing project even if you started without a shop design.
-On the computer hosting the project, open it for editing and leave Content mode.
+On the computer hosting the project, open it for editing and unlock its design if it is locked.
 
 1. Open **Site settings** and choose **Shopify store**.
 2. If you don’t have a store, choose **New store**, then **Create a store at Shopify**. Come back when it is ready.

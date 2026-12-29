@@ -7,6 +7,10 @@ import {
   branchName,
   canvasBranch,
   canvasBranchOf,
+  canvasOpened,
+  openedInstead,
+  openedName,
+  publishAsks,
   canvasMayBeBranch,
   deletedBranchNote,
   restoringBranchNote,
@@ -130,6 +134,25 @@ describe('canvasBranch', () => {
     expect(canvasMayBeBranch(s('c_root', [root, fork]))).toBe(false);
     expect(canvasMayBeBranch(s('c_root', null, root))).toBe(false);
     expect(canvasMayBeBranch({ snapshot: { workspaceKey: 'w1' }, conversation: null, canvasConversations: null })).toBe(false);
+  });
+
+  it('names a design opening another conversation put there, and the one it replaced', () => {
+    const s = (insteadOf: string | null, owner = 'c_root', list: CanvasConversation[] = [root, { id: 'c_new', title: 'Menu' }, fork]) => ({
+      snapshot: { designOwner: owner, workspaceKey: 'w1', openedDesign: { insteadOf } },
+      conversation: null,
+      canvasConversations: { opening: 'w1', list }
+    });
+    const opened = canvasOpened(s('c_new'))!;
+    expect(opened).toEqual({ id: 'c_root', title: 'Homepage', back: { id: 'c_new', title: 'Menu' } });
+    expect(openedName(opened)).toBe('the design from the chat “Homepage”');
+    expect(openedInstead(opened)).toBe('not the one you were working on in “Menu”');
+    expect(publishAsks(s('c_new'))).toBe(true);
+    // The chat it was in deleted since: still asked about, with nothing to go back to.
+    expect(canvasOpened(s('c_gone'))?.back).toBeNull();
+    expect(canvasOpened(s(null))?.back).toBeNull();
+    // A fork's is named as its branch.
+    expect(canvasOpened(s('c_new', 'c_fork'))).toBeNull();
+    expect(publishAsks(s('c_new', 'c_fork'))).toBe(true);
   });
 
   it('names an untitled branch in words', () => {

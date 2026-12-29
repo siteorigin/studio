@@ -294,7 +294,7 @@ describe.skipIf(!browserInstalled)('the toolbar popover’s to-do list (#1927, #
     const site = page.getByRole('menu', { name: 'Link the task to a site setting', exact: true });
     await site.waitFor();
     const settings = await site.getByRole('menuitem').allInnerTexts();
-    for (const name of ['Published by', 'Languages', 'Privacy & cookies']) expect(settings.some((t) => t.startsWith(name))).toBe(true);
+    for (const name of ['Published by', 'Languages', 'Integrations']) expect(settings.some((t) => t.startsWith(name))).toBe(true);
     await site.getByRole('menuitem', { name: 'Back', exact: true }).click();
     await top.waitFor();
     await top.getByRole('menuitem', { name: /^Launch/ }).click();

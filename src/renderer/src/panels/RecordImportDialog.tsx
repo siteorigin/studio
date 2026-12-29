@@ -441,6 +441,21 @@ export function RecordImportDialog({ collectionId, opening, table }: { collectio
         : (says[0] ?? '');
     return `${which}, ${rows.length > 1 ? 'each ' : ''}a draft until you publish it`;
   })();
+  // The records that leave a required field empty: a few by name with the fields, the rest counted.
+  const lackingText = (kept: boolean) => {
+    const rows = plan.lacking.filter((l) => !!l.kept === kept);
+    const says = rows.slice(0, OTHER_STATUS_SHOWN).map((l, i) => {
+      const record = i ? recordName(table, l.row).toLowerCase() : recordName(table, l.row);
+      return `${record} has no ${l.fields.join(' or ')}`;
+    });
+    const more = rows.length - says.length;
+    if (more)
+      says.push(counted(more, table.format === 'csv' ? 'more row' : 'more record', table.format === 'csv' ? 'more rows' : 'more records'));
+    const which = says.length > 1 ? `${says.slice(0, -1).join(', ')} and ${says.at(-1)}` : (says[0] ?? '');
+    return kept
+      ? `${which}, which a published ${noun} must have, so ${rows.length > 1 ? 'each' : 'it'} keeps the one it has`
+      : `${which}, which a published ${noun} must have, so ${rows.length > 1 ? 'each' : 'it'} stays a draft until you fill it in`;
+  };
   // Only updating meets these problems: skipping the entries already here is the other way past them, said as one.
   const skipBy =
     skipping && !skipping.problems.length
@@ -1111,6 +1126,13 @@ export function RecordImportDialog({ collectionId, opening, table }: { collectio
                 plan.otherStatus.length === 1 ? 'Status not known' : 'Statuses not known',
                 <span data-testid="record-import-other-status">{otherStatusText}</span>
               ],
+            !blocked &&
+              plan.lacking.some((l) => !l.kept) && [
+                'Kept as drafts',
+                <span data-testid="record-import-lacking">{lackingText(false)}</span>
+              ],
+            !blocked &&
+              plan.lacking.some((l) => l.kept) && ['Not emptied', <span data-testid="record-import-kept">{lackingText(true)}</span>],
             leftOut.length > 0 && ['Not from the file', `${leftOut.join(', ')}, chosen in the editor`]
           ],
           [

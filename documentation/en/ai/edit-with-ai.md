@@ -23,7 +23,7 @@ The chip beside **Edit** shows what the request may change. Choose it to pick an
 - **This layout**: when you edit a collection's layout, every entry shown through it. For the layout of a collection's index, only that listing page.
 - **Whole site**: pages, menus, shared styles and collections.
 
-In Content mode, these cover only text, pictures, links and entries.
+While the design is locked, these cover only text, pictures, links and entries.
 
 On a new site you haven't changed yet, the target starts as **Whole site** when nothing is selected. With Studio One it starts as **This page**.
 
@@ -68,7 +68,7 @@ Small models, including Studio One, can do less. They work best on one element o
 - **See your picture files.** It chooses pictures by name, description and alt text. It can see [screenshots you capture](help:ai.context-and-attachments#screenshots), and it can have a library picture described for alt text.
 - **Create images.** It works with pictures you have or ones it can download from an address you allow.
 - **Change locked content.** Unlock the section or element first.
-- **Change the design in Content mode.** It can still edit text, pictures, links, search details and entries.
+- **Change a locked design.** It can still edit text, pictures, links, search details and entries.
 - **Write custom code with Developer mode off.** It builds with ready-made components instead, and says when a request needs code.
 - **Edit a theme's own code.** It works on a copy in your project.
 - **Read private web pages** or any address you didn't give it.

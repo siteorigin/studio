@@ -55,7 +55,7 @@ Choose **Improve with AI** to have the assistant work through the findings. The 
 - **Pictures sized differently from their space**: a code component tells the browser the wrong width, so it picks the wrong copy.
 - **Pictures larger than shown**: the file is more than twice as wide as its space. A smaller one would look the same.
 - **Pictures smaller than shown**: a note. The picture is stretched and may look soft. Use a larger original.
-- **A picture below the first screen that loads eagerly**: it downloads before anyone scrolls to it. If a code component shows it, set its loading to lazy.
+- **Off-screen pictures that load early**: a picture below the first screen downloads before anyone scrolls to it. If a code component shows it, set its loading to lazy.
 
 Pictures added through Assets and shown by an Image element get smaller copies and the right settings by themselves.
 

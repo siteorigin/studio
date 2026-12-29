@@ -4,8 +4,8 @@
  * main list's while the Table view has put the sidebar away (#6273).
  */
 import { useRef, useState } from 'react';
-import { CalendarArrowDown, Eye, FileDown, FileUp, LayoutTemplate, Link2, Plug, Settings2, Tags } from 'lucide-react';
-import { commitOps, confirmRemembering, getState, setState, toast, undoAction, useStore } from '../store';
+import { CalendarArrowDown, Eye, FileDown, FileUp, LayoutTemplate, Link2, Plug, Settings2, Tags, Trash2 } from 'lucide-react';
+import { commitOps, confirmDialog, confirmRemembering, getState, setState, toast, undoAction, useStore } from '../store';
 import { viewRole } from '../lib/remote-session';
 import { dialogOpener, type MenuItem } from '../components/ui';
 import { openImport } from './ImportDialog';
@@ -23,6 +23,7 @@ import { linksHome } from '@shared/source-links';
 import { detachLinks, detachOps, sourceOfCollection } from '../lib/sources';
 import { syncSourceNow } from '../lib/source-sync';
 import { collectionDesignOffered, openLayout } from '../lib/actions';
+import { collectionDeletion } from '../lib/collection-delete';
 import { saveOpenPost } from '../lib/post-draft';
 import { editsDrafts, sourceFingerprint } from '@shared/sources';
 import { entryNounLower, isReadOnlyCollection, pluralNoun } from '@shared/content';
@@ -39,6 +40,8 @@ export interface CollectionCommands {
   source: MenuItem[];
   /** Its own order: back to date order, for one whose entries were put in an order of their own (#6718). */
   order: MenuItem[];
+  /** Deleting the collection, on its own at a menu's end. */
+  remove: MenuItem[];
 }
 
 /**
@@ -173,6 +176,36 @@ export function useCollectionActions(collection: Collection | undefined, onImpor
       );
   };
 
+  /** Delete a collection with everything in it, once the author has seen what goes: one change to undo. */
+  const removeCollection = async (collectionId: string) => {
+    const opening = getState().snapshot?.workspaceKey;
+    // An entry open in the writer is saved first, so Undo brings back all that was written.
+    if (!(await openSaved())) return;
+    const s = getState().snapshot;
+    if (!s || s.workspaceKey !== opening || !collectionDesignOffered(getState())) return;
+    const plan = collectionDeletion(s.state, collectionId);
+    if (!plan) return;
+    if (!plan.ok) return toast(plan.reason, 'error');
+    const name = s.state.collections[collectionId].settings.name;
+    const ok = await confirmDialog({
+      title: 'Delete this collection?',
+      body: plan.body,
+      confirmLabel: 'Delete collection',
+      danger: true,
+      icon: 'delete',
+      subject: name,
+      details: plan.details
+    });
+    if (!ok) return;
+    // Against the project the question was about: an entry added meanwhile is asked about again.
+    const r = await commitOps([{ type: 'collection.remove', collectionId }], `Delete ${name}`, undefined, s.revision, {
+      replanStale: true
+    });
+    if (r?.ok) toast(`Deleted ${name}.`, 'info', undoAction(r));
+    else if (r?.error?.code === 'STALE_REVISION')
+      toast('The project changed while you were deciding. Delete the collection again to see what goes now.', 'error');
+  };
+
   /** What can be done with a collection's external source, as items of its options menu. */
   const sourceItems = (collectionId: string): MenuItem[] => {
     const c = state!.collections[collectionId];
@@ -255,7 +288,7 @@ export function useCollectionActions(collection: Collection | undefined, onImpor
   const manageTerms = () => setManaging(true);
 
   const commands = (): CollectionCommands => {
-    if (!collection || !state || !snap) return { main: [], terms: [], source: [], order: [] };
+    if (!collection || !state || !snap) return { main: [], terms: [], source: [], order: [], remove: [] };
     const id = collection.settings.id;
     const noun = entryNounLower(collection);
     const dated = collectionKind(collection.settings) === 'editorial';
@@ -376,7 +409,20 @@ export function useCollectionActions(collection: Collection | undefined, onImpor
               onSelect: () => void resetOrder(id)
             }
           ];
-    return { main, terms, source: !guest && linked ? sourceItems(id) : [], order };
+    // With its settings: not a guest's, nor while the design is locked or the project is open read-only.
+    const remove: MenuItem[] = canDesign
+      ? [
+          {
+            label: 'Delete collection…',
+            icon: <Trash2 />,
+            danger: true,
+            description: synced ? 'Detach it from its source first.' : undefined,
+            disabled: synced,
+            onSelect: () => void removeCollection(id)
+          }
+        ]
+      : [];
+    return { main, terms, source: !guest && linked ? sourceItems(id) : [], order, remove };
   };
 
   const dialogs = (

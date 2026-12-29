@@ -191,7 +191,7 @@ describe.skipIf(!browserInstalled)('the footer’s newsletter sign-up in the Ins
     expect(await toggle().isDisabled()).toBe(true);
     // The reason is said with it, as its description.
     const described = (await toggle().getAttribute('aria-describedby'))!.split(' ')[0];
-    expect(await page.locator(`[id="${described}"]`).innerText()).toContain('Content mode protects the site’s design');
+    expect(await page.locator(`[id="${described}"]`).innerText()).toContain('The design is locked');
     expect(await batches()).toEqual([]);
   });
 });

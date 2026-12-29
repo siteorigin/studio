@@ -135,7 +135,7 @@ try {
     await eventually(async () => assert.equal(await page().locator('.chat-title').textContent(), title));
   };
   await page().getByRole('button', { name: 'Branch from here' }).click();
-  await boundary().getByRole('button', { name: 'Compare designs' }).waitFor();
+  await boundary().getByRole('button', { name: 'Design Variations' }).waitFor();
   const first = await current();
   const coastalId = first.id;
   assert.equal(first.lineage.parentId, rootId);
@@ -146,7 +146,7 @@ try {
   await boundary().waitFor({ state: 'detached' });
   await page().getByRole('button', { name: 'Conversations and branches' }).click();
   await page().getByRole('button', { name: 'New branch', exact: true }).click();
-  await boundary().getByRole('button', { name: 'Compare designs' }).waitFor();
+  await boundary().getByRole('button', { name: 'Design Variations' }).waitFor();
   const second = await current();
   const boldId = second.id;
   assert.equal(second.lineage.parentId, rootId);

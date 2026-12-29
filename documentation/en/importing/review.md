@@ -82,7 +82,7 @@ Choose **Undo import** in the report, or **Undo** in the notice. You can also un
 - **The collection is synced from an external source**: its source writes its entries. [Detach it](help:content.sources#detach) first, or choose another collection.
 - **The collection holds records**: Markdown posts need a collection of articles.
 - **The collection has no entry text or no entry pages**: turn them on in [the collection's settings](help:content.fields), then import again.
-- **Content mode protects the site's design**: unlock design editing, then import again. Nothing was imported.
+- **The design is locked, and this import would change more than the content already here**: unlock design editing, then import again. Nothing was imported. Studio says so in place of the review.
 - **The AI is making changes**, or **the project changed during the review**: let the change finish or stop it, then choose **Import…** again.
 - **The file is damaged or incomplete**: download or copy it again.
 - **A new project whose WordPress file cannot be read**: the message offers **Delete project**, so you can start again with another file.
