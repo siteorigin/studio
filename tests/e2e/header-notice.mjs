@@ -60,10 +60,11 @@ await eventually(async () =>
 );
 const notice = inspector().getByRole('group', { name: 'Notice', exact: true });
 const contactRoute = s0.pages[contact].route;
-// The page is chosen from the link's page list, searched by its address.
+// The page is chosen from the link's one control, searched by its address.
+const linkTo = notice.getByRole('button', { name: /^Notice link: / });
 async function choosePage(route) {
-  await notice.getByRole('button', { name: /^Notice page/ }).click();
-  const search = notice.getByRole('combobox', { name: 'Search pages', exact: true });
+  await linkTo.click();
+  const search = notice.getByRole('combobox', { name: 'Find a page or type an address', exact: true });
   await search.fill(route);
   await search.press('Enter');
 }
@@ -81,7 +82,6 @@ await eventually(() => assert.equal(siteFile().includes(NOTICE), true, 'the noti
 await label.fill('Get directions');
 await label.press('Enter');
 // The destination is chosen in the Inspector's own link picker.
-await notice.getByRole('combobox', { name: 'Notice link type', exact: true }).selectOption('page');
 await choosePage(contactRoute);
 await eventually(async () =>
   assert.deepEqual((await headerProps()).noticeLink, { type: 'page', target: contact }, 'the notice links to Contact')
@@ -90,35 +90,31 @@ await eventually(async () =>
 // before then would be put back by the news of this one.
 await eventually(async () =>
   assert.equal(
-    await notice.getByRole('button', { name: `Notice page: Contact, ${contactRoute}`, exact: true }).count(),
+    await notice.getByRole('button', { name: `Notice link: Contact, ${contactRoute}`, exact: true }).count(),
     1,
     'the Inspector shows the link to Contact'
   )
 );
 
 step('a web address the project cannot store is explained beside the field, which keeps it');
-const linkType = notice.getByRole('combobox', { name: 'Notice link type', exact: true });
-await linkType.selectOption('url');
+await linkTo.click();
+await notice.getByRole('option', { name: 'Web address', exact: true }).click();
 const address = notice.getByRole('textbox', { name: 'Notice web address', exact: true });
 // A saved web address first, then one typed over it that the project cannot store.
-await address.fill('https://example.com/visit');
+await address.fill('example.com/visit');
 await address.press('Enter');
 await eventually(async () =>
   assert.deepEqual((await headerProps()).noticeLink, { type: 'url', target: 'https://example.com/visit' }, 'the web address is stored')
 );
-await address.fill('example.com');
+await address.fill('our visit page');
 await address.press('Enter');
 const problem = notice.locator('.field-error[role="alert"]');
 await eventually(async () =>
-  assert.equal(
-    await problem.innerText(),
-    'A web address starts with https://, such as https://example.com.',
-    'the field says what is wrong'
-  )
+  assert.equal(await problem.innerText(), 'Use a full web address, such as https://example.com.', 'the field says what is wrong')
 );
 // Past the moment a refused field would put the saved value back: the typed text stays, marked invalid.
 await win.waitForTimeout(1000);
-assert.equal(await address.inputValue(), 'example.com', 'the field keeps what was typed');
+assert.equal(await address.inputValue(), 'our visit page', 'the field keeps what was typed');
 assert.equal(await address.getAttribute('aria-invalid'), 'true', 'the field is marked invalid');
 assert.ok(
   (await address.getAttribute('aria-describedby')).split(' ').includes(await problem.getAttribute('id')),
@@ -131,7 +127,6 @@ await eventually(async () =>
   assert.deepEqual((await headerProps()).noticeLink, { type: 'url', target: 'https://example.com' }, 'the corrected address is stored')
 );
 assert.equal(await problem.count(), 0, 'the message goes once the address is good');
-await linkType.selectOption('page');
 await choosePage(contactRoute);
 await eventually(async () =>
   assert.deepEqual((await headerProps()).noticeLink, { type: 'page', target: contact }, 'the notice links to Contact again')

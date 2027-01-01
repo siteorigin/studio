@@ -10,7 +10,7 @@ import { ltrPath } from '../../lib/ltr-path';
 import { isImeComposing } from '../../lib/ime';
 import { fieldDestination, linkFieldProblem } from '../../lib/link-problems';
 import { OPEN_FILE_LABEL } from '../../lib/article-links';
-import { DraftInput, FieldWarning, SwitchRow } from '../../components/ui';
+import { DraftInput, type DraftHandle, FieldWarning, SwitchRow } from '../../components/ui';
 import { LinkRelDisclosure } from '../../components/LinkRelControls';
 import { withRels } from '@shared/link-rel';
 import { withCount, countable } from '@shared/link-count';
@@ -126,6 +126,7 @@ export function LinkEditor({
   // keeps the text, unsent, until it is corrected or discarded with Escape (the project would refuse it).
   const [problem, setProblem] = useState<string | null>(null);
   const problemId = useId();
+  const field = useRef<DraftHandle>(null);
   // Whether the destination field holds text of the author's own, which nothing offered may go over.
   const [typed, setTyped] = useState(false);
   const valueKey = JSON.stringify(value ?? null);
@@ -665,6 +666,7 @@ export function LinkEditor({
               ) : (
                 <DraftInput
                   key={type}
+                  handle={field}
                   id={destId}
                   className={`input sm${type === 'tel' ? '' : ' insp-link-address'}`}
                   // A long address wraps, so the part that tells two links on one site apart is never hidden.
@@ -723,6 +725,8 @@ export function LinkEditor({
                     const read = fieldDestination(type, t, state);
                     if ('problem' in read) return;
                     pickTyped(read.link);
+                    // The saved address written another way saves nothing: the field goes back to showing what is saved.
+                    if (sameLink(read.link, { type: v.type, target: v.target })) queueMicrotask(() => field.current?.discard());
                   }}
                 />
               )}

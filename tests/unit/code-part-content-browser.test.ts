@@ -631,7 +631,7 @@ describe.skipIf(!browserInstalled)('a theme section’s picture and button offer
     ] as Array<[ElementRef, string]>) {
       await show(selection, withOffer(cta(NONE), buttons), at);
       await open(at);
-      const field = (name: string) => page.locator(`[data-section="${at}"] [data-object-field="${name}"] select`).first();
+      const field = (name: string) => destination(page.locator(`[data-section="${at}"] [data-object-field="${name}"]`));
       expect(await description(field('to'))).toBe(NO_LINK);
       expect(await description(field('more'))).toBe('');
       expect(await page.locator('.field-error').count()).toBe(0);

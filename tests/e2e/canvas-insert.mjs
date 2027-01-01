@@ -184,9 +184,9 @@ await eventually(async () => assert.deepEqual(await buttonLook(newButton), { out
 await win.locator('.ov-selected').first().waitFor();
 await win.screenshot({ path: join(SHOTS, 'canvas-insert-unlinked-selected.png') });
 // Said in amber as its Link's description, with no box above the sections: nothing has failed yet.
-const linkKind = win.locator('[data-section="prim-content"] [data-field="link"] select').first();
-await linkKind.waitFor();
-const linkNote = await linkKind.evaluate((el) =>
+const linkTo = win.locator('[data-section="prim-content"] [data-field="link"] .insp-link-to > button').first();
+await linkTo.waitFor();
+const linkNote = await linkTo.evaluate((el) =>
   (el.getAttribute('aria-describedby') ?? '')
     .split(' ')
     .map((id) => document.getElementById(id)?.textContent ?? '')

@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
-import { Check, ChevronRight, Search } from 'lucide-react';
+import { Check, ChevronRight, Hash, Search } from 'lucide-react';
 import type { LinkValue, ProjectState } from '@shared/types';
 import { isDraftPage } from '@engine/published-state';
 import { pageContentLanguage } from '../../lib/content-language';
@@ -136,7 +136,8 @@ export function LinkDestination({
         route: at.route,
         badge: isDraftPage(state, at) ? 'Draft' : undefined,
         page: p,
-        current: here
+        // With its sections open, the one linked is marked instead.
+        current: here && inside !== p
       }
     ];
     if (inside !== p) return rows;
@@ -379,7 +380,7 @@ export function LinkDestination({
               aria-controls={listId}
               aria-autocomplete="list"
               aria-activedescendant={current !== null ? optionId(current) : undefined}
-              aria-describedby={wrong ? `${listId}-wrong` : `${listId}-keys`}
+              aria-describedby={wrong ? `${listId}-wrong` : rows.some((r) => r.page) ? `${listId}-keys` : undefined}
               autoFocus
               value={q}
               onChange={(e) => search(e.target.value)}
@@ -460,12 +461,14 @@ export function LinkDestination({
           {!count && !wrong && <p className="faint insp-note">No pages match “{text}”.</p>}
           {inside && (
             <button type="button" className="btn btn-sm btn-ghost insp-link-aside" onClick={() => typeId(inside)}>
-              Type a section ID
+              <Hash aria-hidden="true" /> Type a section ID
             </button>
           )}
-          <p className="insp-link-keys" id={`${listId}-keys`}>
-            Press the Right arrow key for a page’s sections.
-          </p>
+          {rows.some((r) => r.page) && (
+            <p className="insp-link-keys" id={`${listId}-keys`}>
+              Press the Right arrow key for a page’s sections.
+            </p>
+          )}
           {/* Mounted with the list, so a search's count is announced as it changes. */}
           <span className="sr-only" role="status">
             {wrong ?? (!needle ? '' : count ? `${count} ${count === 1 ? 'result' : 'results'}` : `No pages match “${text}”.`)}

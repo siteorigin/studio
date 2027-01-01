@@ -1944,7 +1944,9 @@ function PostEditor({ post, hidden }: { post: PostRef; hidden: boolean }) {
     const el = root.current?.isContentEditable ? root.current : null;
     // A record's own fields, not a box that only finds something to choose; words go into the first that takes words.
     const fields = [
-      ...(pageRef.current?.querySelectorAll<HTMLElement>('.post-record .entry-value :is(input, textarea, select):not(:disabled)') ?? [])
+      ...(pageRef.current?.querySelectorAll<HTMLElement>(
+        '.post-record .entry-value :is(input, textarea, select, .insp-page-btn):not(:disabled)'
+      ) ?? [])
     ].filter((f) => !f.closest('.entry-ref-find'));
     const words = fields.find((f) =>
       f.matches('textarea, input:is(:not([type]), [type="text"], [type="url"], [type="email"], [type="tel"])')
