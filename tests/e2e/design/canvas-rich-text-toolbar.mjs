@@ -1,6 +1,6 @@
 // Design capture for the on-canvas rich text controls: the formatting toolbar under text being edited (at rest, with
 // words selected, with keyboard focus and its tip, inside a list) and the link field (empty with the site's pages,
-// typed, refused, an existing link with Remove link, opened from the toolbar), at the canvas's fit zoom (about 63% in
+// a page current, typed, refused, an existing link with Remove link, opened from the toolbar), at the canvas's fit zoom (about 63% in
 // a 1280px window), at 50% and at 100%, at phone width (and phone at 50%, the narrowest), and with the text scrolled
 // up under the site's sticky header. Opt-in only, never part of
 // `npm run test:e2e`:
@@ -217,6 +217,12 @@ await win.keyboard.press(`${MOD}+k`);
 await linkInput.waitFor({ timeout: 5000 });
 await pause(400);
 await shot('link-empty', linkInput);
+
+// Down twice: the second page is the current row, which typing then clears.
+await win.keyboard.press('ArrowDown');
+await win.keyboard.press('ArrowDown');
+await pause(200);
+await shot('link-current', frame.locator('#so-link-page-1[aria-selected="true"]'));
 
 await win.keyboard.type('about us');
 await pause(300);
