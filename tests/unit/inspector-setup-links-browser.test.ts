@@ -33,6 +33,7 @@ import '../../src/renderer/src/lib/site-settings.ts?raw';
 import '../../src/renderer/src/panels/SiteDetails.tsx?raw';
 import '../../src/renderer/src/panels/inspector/instance.tsx?raw';
 import '../../src/renderer/src/panels/inspector/chrome.tsx?raw';
+import { chooseDestination } from './helpers/link-destination';
 
 const browserInstalled = existsSync(chromium.executablePath());
 const SITE = 'http://inspector-setup-links.test';
@@ -198,16 +199,16 @@ describe.skipIf(!browserInstalled)('Inspector notes that link where they send th
     return shown;
   };
   const offer = (within: string) => page.locator(within).getByRole('button', { name: 'Use email from Site details' });
-  const emailKind = (within: string) => page.locator(`${within} select`).filter({ has: page.locator('option[value="email"]') });
+  const chooseEmail = (within: string) => chooseDestination(page.locator(within), 'Email');
   const action = '[data-field="actionLink"]';
 
   it('offers the site’s email for a button and a row whose own words are that address, and no other (#6868)', async () => {
     await show(linkless('ann@shop.test'));
-    await emailKind(action).selectOption('email');
+    await chooseEmail(action);
     await offer(action).waitFor();
     for (const id of ['press', 'mail']) {
       await page.locator(`#list-head-${id}`).click();
-      await emailKind(`#list-item-${id}`).selectOption('email');
+      await chooseEmail(`#list-item-${id}`);
       await page
         .locator(`#list-item-${id}`)
         .getByRole('textbox', { name: /Email address/i })
@@ -219,7 +220,7 @@ describe.skipIf(!browserInstalled)('Inspector notes that link where they send th
   it('offers it on the one row selected on the page, and not for a button that says something else (#6868)', async () => {
     const shown = linkless('Email us');
     await show(shown);
-    await emailKind(action).selectOption('email');
+    await chooseEmail(action);
     await page
       .locator(action)
       .getByRole('textbox', { name: /Email address/i })
@@ -231,7 +232,7 @@ describe.skipIf(!browserInstalled)('Inspector notes that link where they send th
       ([st, sel, pg]) => (globalThis as unknown as { show: (a: unknown, b: unknown) => void }).show(st, { selection: sel, pageId: pg }),
       [shown.s, selection, shown.pageId] as const
     );
-    await emailKind('[data-field="link"]').selectOption('email');
+    await chooseEmail('[data-field="link"]');
     await offer('[data-field="link"]').waitFor();
   });
 

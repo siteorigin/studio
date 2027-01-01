@@ -14,6 +14,7 @@ import { formEndpointRoutes } from '@shared/form-contract';
 import { listThemes } from '@catalogue/index';
 import { createStarterState } from '@catalogue/starters';
 import { installComponent, makeInstance } from '@engine/install';
+import { destination, destinationKinds, destinationShown } from './helpers/link-destination';
 
 const browserInstalled = existsSync(chromium.executablePath());
 const SITE = 'http://form-endpoint-picks.test';
@@ -264,13 +265,20 @@ describe.skipIf(!browserInstalled)('picking one of the site’s endpoints for a 
     await show(s, node.id);
     const redirect = page.getByRole('group', { name: 'After sending, go to' });
     await redirect.waitFor();
-    expect(await redirect.locator('select').count()).toBeGreaterThan(0);
+    expect(await destinationShown(redirect)).toBe(`${s.pages[s.site.pageOrder[1]].title}, ${s.pages[s.site.pageOrder[1]].route}`);
     expect(await redirect.getByText('Open in a new tab').count()).toBe(0);
     // Only somewhere a visitor can be taken: a page, a collection index, a document or a web address.
-    const kinds = await redirect.locator('select').first().locator('option').allInnerTexts();
-    expect(kinds).toEqual(expect.arrayContaining(['No link', 'Page', 'Document', 'Web address']));
-    expect(kinds).not.toEqual(expect.arrayContaining(['Section on this page']));
-    expect(kinds.filter((k) => k === 'Email' || k === 'Phone')).toEqual([]);
+    expect(await destinationKinds(redirect)).toEqual(['Document', 'Web address', 'No link']);
+    // Typed, the address of anywhere else is refused, and Enter takes nothing in its place.
+    await destination(redirect).click();
+    const search = redirect.getByRole('combobox', { name: 'Find a page or type an address' });
+    for (const typed of ['#team', 'hello@example.com', '+1 555 0100']) {
+      await search.fill(typed);
+      await redirect.locator('.field-hint', { hasText: 'A form goes on to a page' }).waitFor();
+      await search.press('Enter');
+      expect(await search.inputValue()).toBe(typed);
+    }
+    await search.press('Escape');
     // The same field of a design that is not a form keeps it.
     const other = structuredClone(s);
     const def = other.components[(other.pages[other.site.homePageId].nodes[node.id] as InstanceNode).definitionId];

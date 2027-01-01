@@ -121,7 +121,7 @@ export function ScalarField({
         undescribed={undescribed}
       />
     );
-  // A link is two controls (kind and destination) that name themselves; the label names the pair.
+  // A link is its destination, then what its kind still needs and its new tab; the label names them as a group.
   if (schema.type === 'link')
     return (
       <div
@@ -130,7 +130,7 @@ export function ScalarField({
         aria-labelledby={`${id}-l`}
         aria-describedby={[error || note ? `${id}-note` : '', info ? `${id}-info` : ''].filter(Boolean).join(' ') || undefined}
       >
-        {/* The label names the link as a whole and is the label of its first control, the kind of link. */}
+        {/* The label names the link as a whole and is the label of its first control, where it goes. */}
         {info ? (
           <div className="field-head">
             <label className="field-label" id={`${id}-l`} htmlFor={`${id}-kind`}>

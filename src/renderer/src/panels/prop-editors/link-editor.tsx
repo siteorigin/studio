@@ -8,17 +8,17 @@ import { type PendingEdit, toast, useStore } from '../../store';
 import { pageContentLanguage } from '../../lib/content-language';
 import { ltrPath } from '../../lib/ltr-path';
 import { isImeComposing } from '../../lib/ime';
-import { linkFieldProblem } from '../../lib/link-problems';
+import { fieldDestination, linkFieldProblem } from '../../lib/link-problems';
 import { OPEN_FILE_LABEL } from '../../lib/article-links';
 import { DraftInput, FieldWarning, SwitchRow } from '../../components/ui';
 import { LinkRelDisclosure } from '../../components/LinkRelControls';
 import { withRels } from '@shared/link-rel';
 import { withCount, countable } from '@shared/link-count';
 import { LinkCountControls } from '../../components/LinkCountControls';
-import { sharedPageIds, pageIds } from '@generator/checks';
+import { sharedPageIds, pageIds, planSectionPick } from '@generator/checks';
 import { isDraftPage } from '@engine/published-state';
 import { siteContactLink } from '@engine/business-details';
-import { sectionOptions } from '../../lib/sections';
+import { SECTION_NODE, sectionOptions } from '../../lib/sections';
 import { hasDetailPages, findEntry } from '@shared/collections';
 import { listedInFeed, RSS_HREF } from '@shared/rss-files';
 import { siteFeedGap } from '@generator/rss';
@@ -30,10 +30,18 @@ import { isShellPart, type ShellPart } from '@shared/page-shell';
 import { documentMode, textPlaces, type TextPlace } from '@shared/richtext';
 import { isLibraryDocument, isLinkedFile, documentDetails } from '../../lib/documents';
 import { CountsLinks, DraftStops } from './shared';
+import { LinkDestination, type LinkKind } from './link-destination';
 import { DocumentPicker, SectionPicker } from './media-editors';
 
 /** "Home", "Home and About", "Home, About and Contact". */
 const listed = (names: string[]) => (names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : (names[0] ?? ''));
+
+/** Whether two links are saved alike: a field left out is one that is empty or off. */
+const sameLink = (a: LinkValue, b: LinkValue): boolean =>
+  [...new Set([...Object.keys(a), ...Object.keys(b)])].every((k) => {
+    const of = (l: LinkValue) => JSON.stringify(l[k as keyof LinkValue] || undefined);
+    return of(a) === of(b);
+  });
 
 /** Whether a record has any key, without listing them. */
 const hasAny = (o: object | undefined): boolean => {
@@ -42,14 +50,12 @@ const hasAny = (o: object | undefined): boolean => {
 };
 
 /**
- * Link editor: what kind of destination, then the destination itself. `label` names the field it belongs to
- * ("Primary button"), so each control has a name that still makes sense out of context. Choosing a section that
- * has no ID yet passes the edit that gives it one, to be saved with the link.
- */
-/**
- * A link's kind and destination. `everywhere` is for a link in a component's design, which shows on every page that
- * places it: it offers no section "on this page", since one page's section is not on the others. Any link can go to a
- * collection entry with a page of its own (#2764).
+ * A link: one control for where it goes (LinkDestination), then only what that kind of link still needs, named and under
+ * it, and "Open in a new tab". `label` names the field it belongs to ("Primary button"), so each control has a name that
+ * still makes sense out of context. Choosing a section that has no ID yet passes the edit that gives it one, to be saved
+ * with the link. `everywhere` is for a link in a component's design, which shows on every page that places it: it offers
+ * no section "on this page", since one page's section is not on the others. Any link can go to a collection entry with a
+ * page of its own (#2764).
  */
 export function LinkEditor({
   value,
@@ -77,8 +83,8 @@ export function LinkEditor({
   /** What a button's link has yet to do, said in amber under it; other links, which may stay empty, are given none. */
   warning?: string;
   sameTab?: boolean;
-  /** The ID of the kind of link's select, for a caller whose visible label (“Link”) is a label for it. */ kindId?: string;
-  /** That visible label, kept in the select's name when its own name ("… link type") doesn't already say it. */ caption?: string;
+  /** The ID of the destination control, for a caller whose visible label (“Link”) is a label for it. */ kindId?: string;
+  /** That visible label, kept in the control's name when its own name ("… link") doesn't already say it. */ caption?: string;
   /** The link's own words, when the caller knows them: a counted click's name while it has none of its own. */ words?: string;
   /**
    * The words the link shows, where they may be one of the site's own details: offered then as its destination. Apart
@@ -94,7 +100,7 @@ export function LinkEditor({
   const v = value ?? { type: 'none', target: '' };
   const counts = useContext(CountsLinks);
   const stopsAt = useContext(DraftStops);
-  const sectionId = useId();
+  const placeId = useId();
   const missingId = useId();
   const warningId = useId();
   const placeNoteId = useId();
@@ -144,13 +150,10 @@ export function LinkEditor({
     else delete out.anchor;
     return out;
   };
-  // The page a link last pointed at, so a trip through another link type comes back to it.
-  const lastPage = useRef<string | null>(null);
-  // An index just chosen in the page search, whose Collection list takes the focus when it shows.
-  const indexPicked = useRef(false);
+  // A kind just chosen in the list, whose own field takes the focus when it shows.
+  const [going, setGoing] = useState<{ type: LinkValue['type'] } | null>(null);
   // The section a page change let go, and the page it was let go for.
   const dropped = useRef<{ page: string; section: string } | null>(null);
-  if (v.type === 'page' && state.pages[v.target]) lastPage.current = v.target;
   // The collections whose index a link can go to, and the one it last went to.
   const indexes = useMemo(() => linkIndexes(state), [state]);
   const lastIndex = useRef<string | null>(null);
@@ -217,8 +220,63 @@ export function LinkEditor({
   useScheduleTick();
   const lastEntry = useRef<string | null>(null);
   if (v.type === 'entry' && linkable.some((e) => e.id === v.target)) lastEntry.current = v.target;
-  const pickType = (t: LinkValue['type']) => {
+  // A link with no destination, or the saved one again, changes nothing but ends the wait for another kind's.
+  const settle = (next: LinkValue, edit?: PendingEdit) => {
+    setDeclined(false);
+    setPending(null);
+    setGoing(null);
+    if (!sameLink(next, v)) onChange(next, edit);
+  };
+  /** A page chosen from the list: a section the new page also has goes with the link; one it lacks is dropped, so it
+   *  opens at the top. A query (an import's, #6136) was the old page's to read: another page goes without it. */
+  const pickPage = (id: string) => {
+    if (v.type === 'page' && v.target === id) return settle(v);
+    const keep = anchor && pageIds(state, id).has(anchor) ? anchor : undefined;
+    dropped.current = anchor && !keep ? { page: id, section: anchor } : null;
+    settle(withAnchor({ type: 'page', target: id, ...(v.newTab ? { newTab: true } : {}) }, keep));
+  };
+  /** A section of a page, or its top: saved with the edit that names a section no link went to yet, in one step. A pick
+   *  holds only for the project it was shown from: an undo in flight could remove the ID. */
+  const pickSection = (id: string, option: string) => {
+    const plan = option.startsWith(SECTION_NODE) ? planSectionPick(state, id, option.slice(SECTION_NODE.length)) : null;
+    if (option.startsWith(SECTION_NODE) && !plan) return;
+    const to: LinkValue = v.type === 'page' && v.target === id ? v : { type: 'page', target: id, ...(v.newTab ? { newTab: true } : {}) };
+    dropped.current = null;
+    settle(
+      withAnchor(to, plan ? plan.anchor : option.replace(/^#/, '') || undefined),
+      option ? { operations: plan?.operations ?? [], expectedRevision: revision } : undefined
+    );
+  };
+  const pickIndex = (id: string) => {
+    settle(v.type === 'collection' && v.target === id ? v : { type: 'collection', target: id, ...(v.newTab ? { newTab: true } : {}) });
+    setGoing({ type: 'collection' });
+  };
+  /** An address typed in full, as the canvas link field makes it. What the saved link said that still holds for the new
+   *  one stays: its new tab, and for the same kind of link what it says about the site and whether clicks are counted. */
+  const pickTyped = (to: LinkValue) => {
+    dropped.current = null;
+    const same = v.type === to.type;
+    // A file the link opened, rather than downloaded, still opens; only then has it a tab to open in.
+    const opens = to.type === 'document' && v.type === 'document' && !!v.open;
+    const tab = !!v.newTab && (to.type === 'document' ? opens : to.type !== 'anchor' && to.type !== 'email' && to.type !== 'tel');
+    const link: LinkValue = { ...to, ...(opens ? { open: true as const } : {}), ...(tab ? { newTab: true } : {}) };
+    settle(withCount(withRels(link, same ? v.rel : undefined), same ? v.count : undefined));
+    // Typed in another kind's field, which goes: the one that takes its place has the focus.
+    setGoing({ type: to.type });
+  };
+  /** Why this field can't take a kind of link, for one whose address was typed. */
+  const refuse = (t: LinkValue['type']): string | null => {
+    if (t === v.type) return null;
+    if (sameTab && (t === 'anchor' || t === 'email' || t === 'tel' || t === 'payment'))
+      return 'A form goes on to a page, a collection index, an entry, a document or a web address.';
+    if (everywhere && t === 'anchor')
+      return 'A design shows on many pages, so it can’t link to a section on this page. Choose a page, then its section.';
+    if (t === 'feed' && !anyFeed) return 'The site has no RSS feed: no collection is listed in one.';
+    return null;
+  };
+  const pickType = (t: LinkKind) => {
     setDeclined(t === 'none');
+    setGoing({ type: t });
     if (t === v.type) return setPending(null);
     if (t === 'none') onChange({ type: 'none', target: '' });
     else if (t === 'collection' && indexes.length)
@@ -239,16 +297,6 @@ export function LinkEditor({
       isLibraryDocument(state.assets.assets[lastDocument.current])
     )
       onChange({ type: t, target: lastDocument.current });
-    else if (t === 'page') {
-      // Back to the page it pointed at before; else the page being edited, where a carried section lives; else Home.
-      const page =
-        lastPage.current && state.pages[lastPage.current]
-          ? lastPage.current
-          : anchor && currentPageId && state.pages[currentPageId]
-            ? currentPageId
-            : state.site.homePageId;
-      onChange(withAnchor({ type: t, target: page, newTab: v.newTab }, anchor));
-    }
     // A section carries over only when it is on this page; otherwise one is chosen first.
     else if (
       t === 'anchor' &&
@@ -290,13 +338,14 @@ export function LinkEditor({
         : null;
   const kindId = givenKindId ?? `${pendingId}-kind`;
   const destId = `${pendingId}-dest`;
+  // The saved link a choice makes comes back with the project, so the field can show some time after the choice.
   useEffect(() => {
-    if (!indexPicked.current || type !== 'collection') return;
-    indexPicked.current = false;
+    if (!going || type !== going.type) return;
+    setGoing(null);
     // Unless the author has moved on while it saved.
     const at = document.activeElement;
-    if (!at || at === document.body) document.getElementById(destId)?.focus();
-  }, [type, destId]);
+    if (!at || at === document.body || at.id === kindId) document.getElementById(destId)?.focus();
+  }, [going, type, destId, kindId]);
   // Words that are the site's own email or phone get it offered as the destination, so it isn't typed again. Only where
   // nothing is linked or typed yet: a destination already there is the author's.
   const siteLink =
@@ -306,26 +355,48 @@ export function LinkEditor({
   // Site details takes some numbers a link can't dial.
   const fromSite = siteLink && !linkFieldProblem(type, siteLink.target, state) ? siteLink : null;
   const fromSiteId = `${pendingId}-from-site`;
+  const kinds: Array<{ label?: string; kinds: LinkKind[] }> = [
+    {
+      label: 'On this site',
+      kinds: [
+        ...((!everywhere && !sameTab) || type === 'anchor' ? (['anchor'] as const) : []),
+        ...(indexes.length > 0 || type === 'collection' || v.type === 'collection' ? (['collection'] as const) : []),
+        ...(anyLinkable || type === 'entry' || v.type === 'entry' ? (['entry'] as const) : []),
+        'document',
+        ...(anyFeed || type === 'feed' || v.type === 'feed' ? (['feed'] as const) : []),
+        ...(hasStorefront(state.site) || type === 'storefront' ? (['storefront'] as const) : [])
+      ]
+    },
+    {
+      label: 'Elsewhere',
+      kinds: [
+        'url',
+        // A hosted checkout (#5508): a button that takes a payment, without a store.
+        ...(!sameTab || type === 'payment' ? (['payment'] as const) : []),
+        ...(!sameTab || type === 'email' ? (['email'] as const) : []),
+        ...(!sameTab || type === 'tel' ? (['tel'] as const) : [])
+      ]
+    },
+    { kinds: ['none'] }
+  ];
   const destLabel =
-    type === 'page'
-      ? 'Page'
-      : type === 'collection'
-        ? 'Collection'
-        : type === 'entry'
-          ? 'Entry'
-          : type === 'document'
-            ? 'Document'
-            : type === 'feed'
-              ? 'Feed'
-              : type === 'storefront'
-                ? 'Page'
-                : type === 'payment'
-                  ? 'Checkout'
-                  : type === 'anchor'
-                    ? 'Section'
-                    : type === 'tel'
-                      ? 'Number'
-                      : 'Address';
+    type === 'collection'
+      ? 'Collection'
+      : type === 'entry'
+        ? 'Entry'
+        : type === 'document'
+          ? 'Document'
+          : type === 'feed'
+            ? 'Feed'
+            : type === 'storefront'
+              ? 'Page'
+              : type === 'payment'
+                ? 'Checkout'
+                : type === 'anchor'
+                  ? 'Section'
+                  : type === 'tel'
+                    ? 'Number'
+                    : 'Address';
   const destMissing = !pending && v.type === 'collection' && !indexes.some((x) => x.id === v.target);
   // An entry link whose entry is gone, or has no page of its own any more.
   const linkedEntry = v.type === 'entry' ? findEntry(state, v.target) : undefined;
@@ -349,74 +420,84 @@ export function LinkEditor({
       : null;
   return (
     <div className="insp-link">
-      {/* The kind of link is named by the field's own label ("Link"), so it takes no second name on screen; each
-          control after it is named above it, and what is wrong with a control is said under that control, once. */}
+      {/* Where the link goes is named by the field's own label ("Link"), so it takes no second name on screen; a control
+          its kind still needs is named above it, and what is wrong with a control is said under that control, once. */}
       <div className="insp-link-grid">
-        <select
-          id={kindId}
-          className="select sm"
-          value={type}
-          aria-label={
-            caption && !named('Link type').toLowerCase().includes(caption.toLowerCase())
-              ? `${caption}, ${named('Link type').toLowerCase()}`
-              : named('Link type')
-          }
-          aria-invalid={(invalid && !pending) || undefined}
-          aria-describedby={
-            [warning ? warningId : '', describedBy, feedGap || designSection ? missingId : ''].filter(Boolean).join(' ') || undefined
-          }
-          onChange={(e) => pickType(e.target.value as LinkValue['type'])}
-        >
-          <option value="none">No link</option>
-          <optgroup label="On this site">
-            <option value="page">Page</option>
-            {((!everywhere && !sameTab) || type === 'anchor') && <option value="anchor">Section on this page</option>}
-            {(indexes.length > 0 || type === 'collection' || v.type === 'collection') && (
-              <option value="collection">Collection index</option>
-            )}
-            {(anyLinkable || type === 'entry' || v.type === 'entry') && <option value="entry">Entry</option>}
-            <option value="document">Document</option>
-            {(anyFeed || type === 'feed' || v.type === 'feed') && <option value="feed">RSS feed</option>}
-            {(hasStorefront(state.site) || type === 'storefront') && <option value="storefront">Shopify storefront</option>}
-          </optgroup>
-          <optgroup label="Elsewhere">
-            <option value="url">Web address</option>
-            {/* A hosted checkout (#5508): a button that takes a payment, without a store. */}
-            {(!sameTab || type === 'payment') && <option value="payment">Payment link</option>}
-            {(!sameTab || type === 'email') && <option value="email">Email</option>}
-            {(!sameTab || type === 'tel') && <option value="tel">Phone</option>}
-          </optgroup>
-        </select>
-        {type !== 'none' && (
+        <div className="insp-link-control">
+          <LinkDestination
+            state={state}
+            value={v}
+            kind={type}
+            waiting={!!pending}
+            kinds={kinds}
+            indexes={indexes}
+            label={
+              caption && !named('Link').toLowerCase().includes(caption.toLowerCase())
+                ? `${caption}, ${named('Link').toLowerCase()}`
+                : named('Link')
+            }
+            id={kindId}
+            invalid={invalid && !pending}
+            gone={type === 'page' && missing}
+            describedBy={
+              [
+                warning ? warningId : '',
+                describedBy,
+                feedGap || designSection || (type === 'page' && missingText) ? missingId : '',
+                stops ? stopsId : ''
+              ]
+                .filter(Boolean)
+                .join(' ') || undefined
+            }
+            refuse={refuse}
+            onPage={pickPage}
+            onSection={pickSection}
+            onIndex={pickIndex}
+            onKind={pickType}
+            onTyped={pickTyped}
+          />
+          {type === 'page' && missingText && (
+            <div className="field-error" id={missingId}>
+              {missingText}
+            </div>
+          )}
+          {/* Mounted with a page link, so the note a page change leaves is announced. */}
+          {type === 'page' && (
+            <div className="field-hint insp-link-status" role="status">
+              {droppedNote}
+            </div>
+          )}
+          {/* Mounted before the warning is, so one that arrives with a saved choice is announced. */}
+          {type === 'page' && (
+            <div className="insp-link-live" role="status">
+              {stops && (
+                <div className="field-hint" id={stopsId}>
+                  <span className="field-warning">
+                    {onPage} is a draft, so the website export stops while this link goes to it. Publish the page or choose another.
+                  </span>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+        {type !== 'none' && type !== 'page' && (
           <>
             <label className="insp-link-sub" htmlFor={destId}>
               {destLabel}
             </label>
-            <div className="insp-link-control">
-              {type === 'page' ? (
-                <PagePicker
-                  state={state}
-                  id={destId}
-                  value={v.target}
-                  // A search finds the collections' indexes too: choosing one is the link Collection index makes.
-                  indexes={indexes}
-                  onPickIndex={(id) => {
-                    onChange({ type: 'collection', target: id, ...(v.newTab ? { newTab: true } : {}) });
-                    // The picker gives way to the Collection list once the link is saved: focus goes on to that.
-                    indexPicked.current = true;
-                  }}
-                  label={named('Page')}
-                  describedBy={stops ? stopsId : undefined}
-                  // A section the new page also has goes with the link; one it lacks is dropped, so it opens at the top.
-                  // A query (an import's, #6136) was the old page's to read: another page goes without it.
-                  onPick={(id) => {
-                    const keep = !!v.anchor && (id === v.target || pageIds(state, id).has(v.anchor));
-                    dropped.current = v.anchor && !keep ? { page: id, section: v.anchor } : null;
-                    const { query: _query, ...rest } = v;
-                    onChange(withAnchor({ ...(id === v.target ? v : rest), target: id }, keep ? v.anchor : undefined));
-                  }}
-                />
-              ) : type === 'collection' ? (
+            <div
+              className="insp-link-control"
+              // Escape lets go of a kind of link still waiting for its destination: the saved link stays as it was.
+              onKeyDown={(e) => {
+                if (!chosen || e.key !== 'Escape' || isImeComposing(e)) return;
+                e.preventDefault();
+                e.stopPropagation();
+                setPending(null);
+                // The field goes with the wait: focus goes back to the destination.
+                requestAnimationFrame(() => document.getElementById(kindId)?.focus());
+              }}
+            >
+              {type === 'collection' ? (
                 <select
                   id={destId}
                   className="select sm"
@@ -452,15 +533,6 @@ export function LinkEditor({
                   aria-describedby={entryMissing ? missingId : still ? pendingId : entryDue ? dueId : undefined}
                   data-link-gone={entryMissing || undefined}
                   autoFocus={!!pending}
-                  // Escape lets go of a kind of link still waiting for its entry: the saved link stays as it was.
-                  onKeyDown={(e) => {
-                    if (!pending || e.key !== 'Escape') return;
-                    e.preventDefault();
-                    e.stopPropagation();
-                    setPending(null);
-                    // The list goes with the wait (unless the saved link is an entry's): focus goes back to the kind.
-                    if (v.type !== 'entry') requestAnimationFrame(() => document.getElementById(kindId)?.focus());
-                  }}
                   // Another entry is another address: what followed the old one's "?" goes with it. The same entry keeps it.
                   onChange={(e) =>
                     e.target.value &&
@@ -572,7 +644,7 @@ export function LinkEditor({
                     {`Each placement goes to the section with the ID “${target}” on its own page.`}
                     {sectionlessPlaces.length > 0 &&
                       ` ${listed(sectionlessPlaces)} ${sectionlessPlaces.length > 1 || sectionlessPlaces[0].startsWith('collection ') ? 'have' : 'has'} no such section, so links to it from this design do nothing there.`}
-                    {' Give a section that ID where it’s missing, or choose Page to link to one page’s section.'}
+                    {' Give a section that ID where it’s missing, or choose a page above, then its section.'}
                   </div>
                 </>
               ) : type === 'anchor' ? (
@@ -604,7 +676,13 @@ export function LinkEditor({
                   }
                   aria-invalid={problem ? true : undefined}
                   check={(t) => {
-                    const wrong = linkFieldProblem(type, t, state);
+                    if (type === 'payment') {
+                      const wrong = linkFieldProblem(type, t, state);
+                      return wrong ? { message: wrong } : null;
+                    }
+                    if (!t.trim()) return null;
+                    const read = fieldDestination(type, t, state);
+                    const wrong = 'problem' in read ? read.problem : refuse(read.link.type);
                     return wrong ? { message: wrong } : null;
                   }}
                   onProblem={(p) => setProblem(p?.message ?? null)}
@@ -641,17 +719,10 @@ export function LinkEditor({
                         ...(v.type === 'payment' && v.price ? { price: v.price } : {}),
                         ...(v.newTab ? { newTab: true } : {})
                       });
-                    // A web address typed over another keeps what the author said about the site, and whether its
-                    // clicks are counted; any other kind has neither.
-                    onChange(
-                      withCount(
-                        withRels(
-                          { type, target: t.trim(), newTab: type === 'url' || type === 'storefront' ? v.newTab : undefined },
-                          v.type === type ? v.rel : undefined
-                        ),
-                        v.type === type ? v.count : undefined
-                      )
-                    );
+                    // Read as the canvas reads it, so a web address field also takes an email address or a phone number.
+                    const read = fieldDestination(type, t, state);
+                    if ('problem' in read) return;
+                    pickTyped(read.link);
                   }}
                 />
               )}
@@ -683,12 +754,6 @@ export function LinkEditor({
                 </div>
               )}
               {type === 'payment' && !problem && <div className="field-hint">{paymentHint(v)}</div>}
-              {/* Mounted with a page link, so the note a page change leaves is announced. */}
-              {type === 'page' && (
-                <div className="field-hint insp-link-status" role="status">
-                  {droppedNote}
-                </div>
-              )}
               {problem && (
                 <div className="field-error" id={problemId} role="alert">
                   {problem}
@@ -716,18 +781,6 @@ export function LinkEditor({
                   {linkedEntry
                     ? `${linkedEntry.collection.settings.name} entries have no pages of their own, so the link goes nowhere. Choose another entry.`
                     : 'This entry is no longer in the project, so the link goes nowhere. Choose another entry.'}
-                </div>
-              )}
-              {/* Mounted before the warning is, so one that arrives with a saved choice is announced. */}
-              {type === 'page' && (
-                <div className="insp-link-live" role="status">
-                  {stops && (
-                    <div className="field-hint" id={stopsId}>
-                      <span className="field-warning">
-                        {onPage} is a draft, so the website export stops while this link goes to it. Publish the page or choose another.
-                      </span>
-                    </div>
-                  )}
                 </div>
               )}
               {/* A kind of link that still needs its destination, or text that can't be saved: the saved link is the one visitors get. */}
@@ -810,12 +863,12 @@ export function LinkEditor({
         )}
         {type === 'entry' && !pending && linkedEntry && (places.length > 0 || v.anchor) && (
           <>
-            <label className="insp-link-sub" htmlFor={sectionId}>
+            <label className="insp-link-sub" htmlFor={placeId}>
               Section
             </label>
             <div className="insp-link-control">
               <select
-                id={sectionId}
+                id={placeId}
                 className="select sm"
                 value={v.anchor ?? ''}
                 aria-label={named('Section of the entry')}
@@ -834,38 +887,6 @@ export function LinkEditor({
               {placeMissing && (
                 <div className="field-error" id={placeNoteId}>
                   {`“#${v.anchor}” isn’t in the text of “${linkedEntry.entry.title}”. Choose another section, or the top of the page.`}
-                </div>
-              )}
-            </div>
-          </>
-        )}
-        {type === 'page' && (
-          <>
-            <label className="insp-link-sub" htmlFor={sectionId}>
-              Section
-            </label>
-            <div className="insp-link-control">
-              <div className="insp-link-row">
-                <SectionPicker
-                  state={state}
-                  pageId={v.target}
-                  value={v.anchor ?? ''}
-                  label={named('Section on the page')}
-                  top
-                  id={sectionId}
-                  invalid={missing}
-                  describedBy={missing ? missingId : undefined}
-                  onTyping={setTypingSection}
-                  note={`Until it’s corrected, the link still ${saved}.`}
-                  onPick={(a, edit) => {
-                    dropped.current = null;
-                    onChange(withAnchor(v, a || undefined), edit);
-                  }}
-                />
-              </div>
-              {missingText && (
-                <div className="field-error" id={missingId}>
-                  {missingText}
                 </div>
               )}
             </div>
@@ -911,7 +932,7 @@ export function LinkEditor({
 }
 
 /**
- * A link's page, chosen from a list that can be searched by title or address. Closed, it shows the page's title and
+ * A page, chosen from a list that can be searched by title or address. Closed, it shows the page's title and
  * its address apart, so the address is never what a long title pushes out of view. Open, it is a search field over
  * the site's pages (the APG combobox: focus stays in the field, the arrow keys move through the pages, Enter chooses,
  * Escape closes and changes nothing).
@@ -925,9 +946,7 @@ export function PagePicker({
   pages,
   currentNote = 'linked now',
   describedBy,
-  onActive,
-  indexes,
-  onPickIndex
+  onActive
 }: {
   state: ProjectState;
   value: string;
@@ -940,9 +959,6 @@ export function PagePicker({
   /** The highlighted page while open (null when the search matches none), undefined once closed. */ onActive?: (
     id: string | null | undefined
   ) => void;
-  /** Collection indexes listed after the pages, for a field whose link can go to one; without them, pages only. */
-  indexes?: ReadonlyArray<{ id: string; name: string; route: string }>;
-  onPickIndex?: (collectionId: string) => void;
 }) {
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState('');
@@ -955,13 +971,11 @@ export function PagePicker({
   // A click between rows or on the scrollbar focuses the list, which hands focus straight back to the field.
   const field = useRef<HTMLInputElement>(null);
   const page = Object.hasOwn(state.pages, value) ? state.pages[value] : undefined;
-  // Rows are keyed by page ID, or by a collection's ID behind a prefix no page ID has.
-  const byKey = new Map((indexes ?? []).map((x) => [`index:${x.id}`, x]));
-  const all = [...state.site.pageOrder.filter((p) => Object.hasOwn(state.pages, p) && (!pages || pages.includes(p))), ...byKey.keys()];
+  const all = state.site.pageOrder.filter((p) => Object.hasOwn(state.pages, p) && (!pages || pages.includes(p)));
   const needle = q.trim().toLowerCase();
-  const named = (p: string) => byKey.get(p)?.name ?? state.pages[p].title;
-  const addressed = (p: string) => byKey.get(p)?.route ?? state.pages[p].route;
-  const shown = needle ? all.filter((p) => named(p).toLowerCase().includes(needle) || addressed(p).toLowerCase().includes(needle)) : all;
+  const shown = needle
+    ? all.filter((p) => state.pages[p].title.toLowerCase().includes(needle) || state.pages[p].route.toLowerCase().includes(needle))
+    : all;
   // The highlighted page: the one moved to while it is still shown, else the linked one, else the first.
   // While searching, the first match: Enter takes what was typed for, not the page already linked.
   const current = active && shown.includes(active) ? active : !needle && shown.includes(value) ? value : (shown[0] ?? null);
@@ -991,12 +1005,6 @@ export function PagePicker({
     if (focus) requestAnimationFrame(() => btn.current?.focus());
   };
   const choose = (p: string) => {
-    const index = byKey.get(p);
-    if (index) {
-      close(true);
-      onPickIndex?.(index.id);
-      return;
-    }
     if (p !== value) onPick(p);
     close(true);
   };
@@ -1107,13 +1115,12 @@ export function PagePicker({
               >
                 <span className="insp-page-name">
                   <span className="insp-page-title">
-                    <bdi {...(byKey.has(p) ? {} : pageContentLanguage(state.site, state.pages[p]))}>{named(p)}</bdi>
+                    <bdi {...pageContentLanguage(state.site, state.pages[p])}>{state.pages[p].title}</bdi>
                   </span>
-                  {byKey.has(p) && <span className="badge">Collection index</span>}
-                  {!byKey.has(p) && isDraftPage(state, state.pages[p]) && <span className="badge">Draft</span>}
+                  {isDraftPage(state, state.pages[p]) && <span className="badge">Draft</span>}
                 </span>
                 <span className="insp-page-route">
-                  <bdi dir="ltr">{ltrPath(addressed(p))}</bdi>
+                  <bdi dir="ltr">{ltrPath(state.pages[p].route)}</bdi>
                 </span>
                 {p === value && (
                   <>

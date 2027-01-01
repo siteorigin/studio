@@ -12,6 +12,7 @@ import type { CollectionFieldValue, ProjectState } from '@shared/types';
 import type { EditOperation } from '@shared/ops';
 import { createStarterState } from '@catalogue/starters';
 import { run } from './fixtures/seo-site';
+import { chooseDestination, destinationShown } from './helpers/link-destination';
 
 const browserInstalled = existsSync(chromium.executablePath());
 const SITE = 'http://reference-search.test';
@@ -202,12 +203,12 @@ describe.skipIf(!browserInstalled)('searching a reference field (#1521)', { time
       return s;
     };
     const field = () => page.locator('[data-entry-value="more"]');
-    const kind = () => field().getByRole('combobox', { name: /link type/i });
+    const kind = () => destinationShown(field());
     const entry = () => field().getByRole('combobox', { name: /entry/i }).last();
 
     it("shows an imported entry link as that entry, with its new tab, and keeps its address's query when the tab changes", async () => {
       await mount(linked({ type: 'entry', target: 'en_p7', query: '?mode=briefing', newTab: true }));
-      expect(await kind().inputValue()).toBe('entry');
+      expect(await kind()).toBe('Entry');
       expect(await entry().inputValue()).toBe('en_p7');
       expect(await entry().locator('option:checked').textContent()).toContain('Why drip lines fail in August');
       // Never read as a phone number.
@@ -226,7 +227,7 @@ describe.skipIf(!browserInstalled)('searching a reference field (#1521)', { time
 
     it('is offered as a kind of link, and waits for an entry to be chosen', async () => {
       await mount(linked({ type: 'none', target: '' }));
-      await kind().selectOption('entry');
+      await chooseDestination(field(), 'Entry');
       expect(await sets()).toEqual([]);
       await entry().selectOption('en_p5');
       expect(await sets()).toEqual([['more', { type: 'entry', target: 'en_p5' }]]);
@@ -246,7 +247,7 @@ describe.skipIf(!browserInstalled)('searching a reference field (#1521)', { time
 
     it('says when the entry it goes to is gone', async () => {
       await mount(linked({ type: 'entry', target: 'en_gone' }));
-      expect(await kind().inputValue()).toBe('entry');
+      expect(await kind()).toBe('Entry');
       expect(await entry().locator('option:checked').textContent()).toBe('Missing entry');
       await field().getByText('This entry is no longer in the project').waitFor();
       // Marked as the saved link's problem, never text the post writer could not save.
@@ -263,9 +264,9 @@ describe.skipIf(!browserInstalled)('searching a reference field (#1521)', { time
 
     it('lets go of an entry still to be chosen with Escape, keeping the saved link', async () => {
       await mount(linked({ type: 'none', target: '' }));
-      await kind().selectOption('entry');
+      await chooseDestination(field(), 'Entry');
       await entry().press('Escape');
-      expect(await kind().inputValue()).toBe('none');
+      expect(await kind()).toBe('No link');
       expect(await sets()).toEqual([]);
     });
   });

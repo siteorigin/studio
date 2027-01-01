@@ -24,8 +24,10 @@ import {
   targetToMarkdown,
   type LinkToken,
   type RichBlock,
+  type RichIndexes,
   type RichListType,
   type RichPages,
+  type RichRoutes,
   type RichSpan
 } from '@shared/richtext';
 import type { RichText } from '@shared/types';
@@ -464,9 +466,16 @@ export type LinkAt = { kind: 'link'; tokens: LinkToken[]; line: number } | { kin
 /**
  * Typed destinations as the canvas link field reads them: an email address gets mailto:, a phone number tel: (an
  * address of four dotted numbers stays a web address), and a bare domain https://. Null when it is nothing a link
- * can go to.
+ * can go to. With `indexes` and `routes`, the address of a collection's index, an entry, an archive or a file is one too.
  */
-export function typedLink(raw: string, pages: RichPages, newTab = false, rel?: readonly string[]): LinkValue | null {
+export function typedLink(
+  raw: string,
+  pages: RichPages,
+  newTab = false,
+  rel?: readonly string[],
+  indexes?: RichIndexes,
+  routes?: RichRoutes
+): LinkValue | null {
   const text = raw.trim();
   if (!text) return null;
   const href = /^[^\s@/:]+@[^\s@/]+\.[^\s@/]+$/.test(text)
@@ -476,7 +485,7 @@ export function typedLink(raw: string, pages: RichPages, newTab = false, rel?: r
       : /^[a-z0-9-]+(\.[a-z0-9-]+)+([/?#]\S*)?$/i.test(text)
         ? `https://${text}`
         : text;
-  return linkFromTarget(href, pages, newTab, rel);
+  return linkFromTarget(href, pages, newTab, rel, indexes, routes);
 }
 
 export function linkAt({ text, start, end, plainAs }: TextAt, pages: RichPages): LinkAt {

@@ -221,7 +221,7 @@ describe('the design’s link, in Edit everywhere', () => {
     expect(html).toContain('>#visit</span>');
     const hint = /<div class="field-hint" id="([^"]+)" data-design-section="true">([^<]*)<\/div>/.exec(html);
     expect(hint?.[2]).toBe(
-      'Each placement goes to the section with the ID “visit” on its own page. Home and About have no such section, so links to it from this design do nothing there. Give a section that ID where it’s missing, or choose Page to link to one page’s section.'
+      'Each placement goes to the section with the ID “visit” on its own page. Home and About have no such section, so links to it from this design do nothing there. Give a section that ID where it’s missing, or choose a page above, then its section.'
     );
     // The kind of link, and the fixed section, are described by it.
     expect(html.match(new RegExp(`aria-describedby="${hint![1]}"`, 'g'))).toHaveLength(2);

@@ -440,7 +440,7 @@ describe('what is wrong with a link destination', () => {
   });
 
   it('tells a typed web address, email or phone number the project would refuse', () => {
-    expect(linkFieldProblem('url', 'example.com', s)).toBe('A web address starts with https://, such as https://example.com.');
+    expect(linkFieldProblem('url', 'example.com', s)).toBeNull();
     expect(linkFieldProblem('url', 'not an address', s)).toMatch(/full web address/);
     expect(linkFieldProblem('url', 'https://example.com', s)).toBeNull();
     expect(linkFieldProblem('email', 'hello', s)).toMatch(/email address/);

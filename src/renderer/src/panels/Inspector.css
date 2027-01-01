@@ -1682,8 +1682,8 @@
   .header-menu-differences[hidden] {
     display: none;
   }
-  /* A link reads top to bottom: its kind (named by the field's label), where it goes, the section, then a new tab and
-     what search engines are told, each control named above it at every width. */
+  /* A link reads top to bottom: where it goes (named by the field's label), what its kind still needs, then a new tab and
+     what search engines are told. */
   .insp-link {
     display: flex;
     flex-direction: column;
@@ -1697,7 +1697,7 @@
     align-items: start;
     min-width: 0;
   }
-  /* Each control named above it, as every other field is; the field's own label names the kind of link. */
+  /* Each control named above it, as every other field is; the field's own label names where the link goes. */
   .insp-link-sub {
     font-size: 12px;
     font-weight: 500;
@@ -1997,6 +1997,85 @@
     width: 14px;
     height: 14px;
     color: var(--text-2);
+  }
+  /* Where a link goes: the page list again, with the other kinds of link after the pages. The section has its own place in
+     the closed control, so a long address gives way before it does. */
+  .insp-link-to .insp-page-btn .insp-page-route {
+    display: flex;
+    min-width: 0;
+  }
+  .insp-link-to .insp-page-route > span {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .insp-link-to .insp-page-route > span + span {
+    flex-shrink: 0.2;
+  }
+  .insp-link-to .insp-page-list:not([hidden]) {
+    max-height: 300px;
+  }
+  .insp-link-group {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+  }
+  .insp-link-group + .insp-link-group {
+    margin-top: 4px;
+    padding-top: 4px;
+    border-top: 1px solid var(--border);
+  }
+  .insp-link-group-name {
+    padding: 2px 8px;
+    font-size: 12px;
+    font-weight: 500;
+    line-height: 16px;
+    color: var(--text-2);
+  }
+  /* Room for the check, then the way to the page's sections, at the row's end. */
+  .insp-page-option.opens {
+    padding-inline-end: 50px;
+  }
+  .insp-page-option.opens > .insp-page-check {
+    inset-inline-end: 32px;
+  }
+  .insp-page-option.nested {
+    padding-inline-start: 22px;
+  }
+  .insp-link-sections {
+    position: absolute;
+    inset-inline-end: 2px;
+    top: 2px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 24px;
+    border-radius: var(--r-sm);
+    color: var(--text-2);
+  }
+  .insp-link-sections:hover {
+    background: var(--panel);
+    color: var(--text);
+  }
+  .insp-link-sections svg {
+    width: 14px;
+    height: 14px;
+    transition: transform 120ms;
+  }
+  .insp-link-sections:dir(rtl) svg {
+    transform: scaleX(-1);
+  }
+  .insp-link-sections.open svg {
+    transform: rotate(90deg);
+  }
+  .insp-link-keys {
+    margin: 0;
+    font-size: 12px;
+    line-height: 1.4;
+    color: var(--text-3);
   }
   /* What search engines are told: one quiet line that says what is ticked, opening to the ticks. A field's row, so its
      name keeps full ink; the mark, target, hover and arrow cursor are the house fold's (primitives.css Disclosures). */
