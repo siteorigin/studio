@@ -221,12 +221,13 @@ export function LinkEditor({
   useScheduleTick();
   const lastEntry = useRef<string | null>(null);
   if (v.type === 'entry' && linkable.some((e) => e.id === v.target)) lastEntry.current = v.target;
-  // A link with no destination, or the saved one again, changes nothing but ends the wait for another kind's.
+  // A link with no destination, or the saved one again, changes nothing but ends the wait for another kind's. The saved
+  // one still saves when it brings its section's ID with it, which the page had lost.
   const settle = (next: LinkValue, edit?: PendingEdit) => {
     setDeclined(false);
     setPending(null);
     setGoing(null);
-    if (!sameLink(next, v)) onChange(next, edit);
+    if (!sameLink(next, v) || edit?.operations.length) onChange(next, edit);
   };
   /** A page chosen from the list: a section the new page also has goes with the link; one it lacks is dropped, so it
    *  opens at the top. A query (an import's, #6136) was the old page's to read: another page goes without it. */
@@ -345,7 +346,9 @@ export function LinkEditor({
     setGoing(null);
     // Unless the author has moved on while it saved.
     const at = document.activeElement;
-    if (!at || at === document.body || at.id === kindId) document.getElementById(destId)?.focus();
+    if (!at || at === document.body || at.id === kindId)
+      // A page has no field of its own: the destination control is where it is chosen.
+      (document.getElementById(destId) ?? document.getElementById(kindId))?.focus();
   }, [going, type, destId, kindId]);
   // Words that are the site's own email or phone get it offered as the destination, so it isn't typed again. Only where
   // nothing is linked or typed yet: a destination already there is the author's.

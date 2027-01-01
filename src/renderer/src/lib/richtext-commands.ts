@@ -476,16 +476,20 @@ export function typedLink(
   indexes?: RichIndexes,
   routes?: RichRoutes
 ): LinkValue | null {
+  const href = typedHref(raw);
+  return href ? linkFromTarget(href, pages, newTab, rel, indexes, routes) : null;
+}
+
+/** What was typed with the scheme the canvas link field gives it: mailto:, tel: or https:// where it has none. */
+export function typedHref(raw: string): string {
   const text = raw.trim();
-  if (!text) return null;
-  const href = /^[^\s@/:]+@[^\s@/]+\.[^\s@/]+$/.test(text)
+  return /^[^\s@/:]+@[^\s@/]+\.[^\s@/]+$/.test(text)
     ? `mailto:${text}`
     : /^\+?\(?\d[\d ().-]{5,}$/.test(text) && !/^\d{1,3}(\.\d{1,3}){3}$/.test(text)
       ? `tel:${text}`
       : /^[a-z0-9-]+(\.[a-z0-9-]+)+([/?#]\S*)?$/i.test(text)
         ? `https://${text}`
         : text;
-  return linkFromTarget(href, pages, newTab, rel, indexes, routes);
 }
 
 export function linkAt({ text, start, end, plainAs }: TextAt, pages: RichPages): LinkAt {

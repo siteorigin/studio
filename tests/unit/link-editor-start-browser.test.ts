@@ -10,7 +10,7 @@ import { build, type Rolldown } from 'vite';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createStarterState } from '@catalogue/starters';
 import { linkableIndexes } from '@shared/archives';
-import { pageSections } from '@generator/checks';
+import { pageSections, planSectionPick } from '@generator/checks';
 import { applyOperations } from '@pipeline/apply';
 import type { EditOperation } from '@shared/ops';
 import type { LinkValue, ProjectState } from '@shared/types';
@@ -428,8 +428,24 @@ describe.skipIf(!browserInstalled)('A link that opens as a web address (#4049)',
     it('keeps a section the next page also has, and says when it lets one go', async () => {
       const { state, about, home } = sectioned();
       await open({ type: 'page', target: about.id, anchor: 'team' }, undefined, state);
+      // Contact has a section of the same name, so the link goes to it there.
+      const contact = Object.values(state.pages).find((p) => p.route === '/contact/')!;
+      const [first] = pageSections(state, contact.id).filter((x) => !x.nested);
+      const both = applyOperations(state, [
+        { type: 'node.setContent', owner: { kind: 'page', id: contact.id }, nodeId: first.nodeId, field: 'anchor', value: 'team' }
+      ]).state;
+      await context.close();
+      await open({ type: 'page', target: about.id, anchor: 'team', query: '?a=1' }, undefined, both);
+      // The page already linked keeps its section and query, and saves nothing.
+      await destination(root()).click();
+      await option(/^About/).click();
+      expect(await writes()).toEqual([]);
+      await destination(root()).click();
+      await option(/^Contact/).click();
+      expect(await writes()).toEqual([{ type: 'page', target: contact.id, anchor: 'team' }]);
+      expect(await page.getByText('so the link opens at its top').count()).toBe(0);
       await pick('Home');
-      expect(await writes()).toEqual([{ type: 'page', target: home }]);
+      expect(await last()).toEqual({ type: 'page', target: home });
       await page.getByText('Home has no “#team” section, so the link opens at its top.').waitFor();
     });
 
@@ -477,6 +493,7 @@ describe.skipIf(!browserInstalled)('A link that opens as a web address (#4049)',
       await address().fill('example.com');
       await address().press('Enter');
       await expect.poll(() => address().inputValue()).toBe('https://example.com');
+      expect(await writes()).toHaveLength(1);
       await address().fill('hello@example.com');
       await address().press('Enter');
       expect(await last()).toEqual({ type: 'email', target: 'hello@example.com' });
@@ -485,7 +502,43 @@ describe.skipIf(!browserInstalled)('A link that opens as a web address (#4049)',
       await email.fill('example.com');
       await email.press('Enter');
       await page.locator('.field-error', { hasText: 'Use a complete email address' }).waitFor();
-      expect(await last()).toEqual({ type: 'email', target: 'hello@example.com' });
+      expect(await writes()).toHaveLength(2);
+    });
+
+    it('moves to the link control when an address typed in the field is a page’s', async () => {
+      const { state, about } = sectioned();
+      await open({ type: 'url', target: 'https://old.example' }, undefined, state);
+      await address().fill('/about/');
+      await address().press('Enter');
+      expect(await writes()).toEqual([{ type: 'page', target: about.id }]);
+      await expect.poll(focusedName).toBe('Profile link: About, /about/');
+    });
+
+    it('gives a section the ID the link already has, when the page had lost it', async () => {
+      const { state, about, named } = sectioned();
+      const lost = applyOperations(state, [
+        { type: 'node.setContent', owner: { kind: 'page', id: about.id }, nodeId: named.nodeId, field: 'anchor', value: '' }
+      ]).state;
+      const plan = planSectionPick(lost, about.id, named.nodeId)!;
+      expect(plan.operations).toHaveLength(1);
+      await open({ type: 'page', target: about.id, anchor: plan.anchor }, undefined, lost);
+      await destination(root()).click();
+      await page.locator('.insp-page-option.nested').filter({ hasText: named.label }).first().click();
+      expect(await page.evaluate('window.edits')).toEqual([{ operations: plan.operations, expectedRevision: 1 }]);
+    });
+
+    it('opens a page’s sections from a named button too', async () => {
+      const { state, about, home } = sectioned();
+      await open({ type: 'page', target: home }, undefined, state);
+      await destination(root()).press('a');
+      await search().fill('about');
+      await search().press('Tab');
+      expect(await page.evaluate('document.activeElement?.textContent')).toBe('Sections on About');
+      await page.keyboard.press('Enter');
+      await expect.poll(() => page.locator('.insp-page-option.active').innerText()).toBe('Top of page');
+      await search().press('ArrowDown');
+      await search().press('Enter');
+      expect(await writes()).toEqual([{ type: 'page', target: about.id, anchor: 'team' }]);
     });
 
     it('sets a payment link with its price, a document and a section on this page, each with its own picker under it', async () => {

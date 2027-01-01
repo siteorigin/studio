@@ -7,7 +7,7 @@ import { linkFromTarget, type RichIndexes, type RichPages, type RichRoutes } fro
 import { normalizeLink } from '@engine/values';
 import { paymentLinkProblem } from '@shared/payment-links';
 import { richLinkTables } from './rich-link-entries';
-import { typedLink } from './richtext-commands';
+import { typedHref, typedLink } from './richtext-commands';
 
 const SECTION = /^[A-Za-z][\w-]*$/;
 const NOWHERE = 'Use a page address such as /about/, a web address, an email address or a phone number.';
@@ -36,8 +36,9 @@ export function inlineLinkProblem(href: string, pages: RichPages, indexes: RichI
   return NOWHERE;
 }
 
-/** The longest destination the canvas link field takes, and so the longest typed here. */
+/** The longest destination the canvas link field takes, its scheme included, and so the longest typed here. */
 const MAX_TYPED = 2000;
+const tooLong = (text: string) => typedHref(text).length > MAX_TYPED;
 
 /**
  * A destination typed in the Inspector's link control, read as the canvas link field reads it, so the same text makes
@@ -47,7 +48,7 @@ const MAX_TYPED = 2000;
  */
 export function typedDestination(text: string, state: ProjectState): { link: LinkValue } | { problem: string } {
   const t = text.trim();
-  if (t.length > MAX_TYPED) return { problem: 'This address is longer than 2,000 characters. Shorten it to use this link.' };
+  if (tooLong(t)) return { problem: 'This address is longer than 2,000 characters. Shorten it to use this link.' };
   const { indexes, routes } = richLinkTables(state);
   const link = typedLink(t, state.pages, false, undefined, indexes, routes);
   // A page's ID or `entry:` and the like are how links are written down, never what an author types as an address.
@@ -82,18 +83,18 @@ export function fieldDestination(
     return storable(own, state)
       ? { link: own }
       : { problem: 'Use shop, search, cart, products/handle or collections/handle, with the handle as Shopify shows it.' };
-  if (type === 'tel' && storable(own, state)) return { link: own };
   const read = typedDestination(t, state);
   if ('link' in read && (type === 'url' || read.link.type === type)) return read;
+  // Read as another kind of address, it is not this one's, whatever its characters would pass for.
+  const other = 'link' in read;
   if (type === 'email')
-    return !/^mailto:/i.test(t) && storable(own, state)
+    return !other && !/^mailto:/i.test(t) && storable(own, state)
       ? { link: own }
       : { problem: 'Use a complete email address, such as hello@example.com.' };
+  if (type === 'tel' && !other && storable(own, state)) return { link: own };
   if (type === 'tel')
     return { problem: 'A phone number uses only digits, spaces and + ( ) . -, from 3 to 30 characters with at least 3 digits.' };
-  return 'problem' in read && (/^[/#]/.test(t) || t.length > MAX_TYPED)
-    ? read
-    : { problem: 'Use a full web address, such as https://example.com.' };
+  return 'problem' in read && (/^[/#]/.test(t) || tooLong(t)) ? read : { problem: 'Use a full web address, such as https://example.com.' };
 }
 
 /**

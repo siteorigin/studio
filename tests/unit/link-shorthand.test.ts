@@ -147,6 +147,17 @@ describe('an address typed in the Inspector’s link control (#7083)', () => {
     expect(fieldDestination('tel', '123', s)).toEqual({ link: { type: 'tel', target: '123' } });
     expect(fieldDestination('tel', 'tel:+1 555 0100', s)).toEqual({ link: { type: 'tel', target: '+1 555 0100' } });
     expect(fieldDestination('tel', 'hello@example.com', s)).toEqual({ problem: expect.stringMatching(/phone number/) });
+    // Read as a web address everywhere else, so refused here rather than dialled or written to.
+    expect(fieldDestination('tel', '192.168.1.1', s)).toEqual({ problem: expect.stringMatching(/phone number/) });
+    expect(fieldDestination('email', 'https://user@example.com', s)).toEqual({ problem: expect.stringMatching(/complete email address/) });
+  });
+
+  it('counts the scheme it adds towards the longest address, as the canvas does', () => {
+    const s = site();
+    const at = (length: number) => `example.com/${'a'.repeat(length - 'https://example.com/'.length)}`;
+    expect(typedDestination(at(2000), s)).toEqual({ link: { type: 'url', target: `https://${at(2000)}` } });
+    for (const read of [typedDestination(at(2001), s), fieldDestination('url', at(2001), s)])
+      expect(read).toEqual({ problem: expect.stringMatching(/longer than 2,000/) });
   });
 });
 

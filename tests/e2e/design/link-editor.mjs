@@ -391,7 +391,26 @@ await setProp(HERO, 'primaryLink', { type: 'page', target: ids.about, newTab: tr
 await setProp(HERO, 'secondaryLink', { type: 'page', target: ids.about });
 const buttons = insp.locator('.section', { hasText: 'Primary button' }).first();
 await until(async () => !(await saved())?.anchor, 'the narrow page links');
-await shot('narrow-both-buttons', buttons, async () => (await buttons.locator('.insp-link select').count()) === 0, BOTH);
+const states = () =>
+  buttons
+    .locator('.insp-link')
+    .evaluateAll((all) =>
+      all.map((el) => [
+        el.querySelector('.insp-link-to > button')?.textContent,
+        el.querySelector('[role="switch"]')?.getAttribute('aria-checked')
+      ])
+    );
+await shot(
+  'narrow-both-buttons',
+  buttons,
+  async () =>
+    JSON.stringify(await states()) ===
+      JSON.stringify([
+        ['About/about/', 'true'],
+        ['About/about/', 'false']
+      ]) && (await buttons.locator('.insp-link select').count()) === 0,
+  BOTH
+);
 await linkTo.click();
 await find.press('ArrowRight');
 await pause(300);

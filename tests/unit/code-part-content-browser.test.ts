@@ -634,6 +634,19 @@ describe.skipIf(!browserInstalled)('a theme section’s picture and button offer
       const field = (name: string) => destination(page.locator(`[data-section="${at}"] [data-object-field="${name}"]`));
       expect(await description(field('to'))).toBe(NO_LINK);
       expect(await description(field('more'))).toBe('');
+      // The visible label is the control's, and the control's name carries it.
+      const named = page.locator(`[data-section="${at}"] [data-object-field="to"]`);
+      await named.locator('label', { hasText: /^Link$/ }).click();
+      expect(
+        await field('to').evaluate((el) => (el as unknown as { id: string; getAttribute(n: string): string }).getAttribute('aria-label'))
+      ).toMatch(/link: No link$/i);
+      await page.waitForFunction(
+        () =>
+          !!(
+            globalThis as unknown as { document: { activeElement: { closest: (s: string) => unknown } | null } }
+          ).document.activeElement?.closest('[data-object-field="to"] .insp-link-to')
+      );
+      await page.keyboard.press('Escape');
       expect(await page.locator('.field-error').count()).toBe(0);
       await show(selection, withOffer(cta({ type: 'page', target: 'pg_gone' }), buttons), at);
       expect(await page.getByText(NO_LINK).count()).toBe(0);

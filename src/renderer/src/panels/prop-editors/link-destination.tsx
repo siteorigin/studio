@@ -257,6 +257,7 @@ export function LinkDestination({
     return at?.key ?? rows[0]?.key ?? null;
   };
   const current = active !== null && has(active) ? active : resting();
+  const activePage = rows.find((r) => r.key === current)?.page;
   const optionId = (key: string) => `${listId}-${key}`;
 
   // The highlighted row is kept in view by scrolling the list alone, never the Inspector around it.
@@ -459,6 +460,19 @@ export function LinkDestination({
               ))}
           </div>
           {!count && !wrong && <p className="faint insp-note">No pages match “{text}”.</p>}
+          {/* The sections by name, for voice control and anyone tabbing on: seen once it has the focus. */}
+          {!inside && activePage && (
+            <button
+              type="button"
+              className="btn btn-sm btn-ghost insp-link-aside insp-link-show"
+              onClick={() => {
+                enter(activePage);
+                field.current?.focus();
+              }}
+            >
+              Sections on {state.pages[activePage].title}
+            </button>
+          )}
           {inside && (
             <button type="button" className="btn btn-sm btn-ghost insp-link-aside" onClick={() => typeId(inside)}>
               <Hash aria-hidden="true" /> Type a section ID

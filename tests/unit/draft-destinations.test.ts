@@ -152,7 +152,7 @@ describe('the link editor', () => {
   it('names a chosen draft as one and says, on the control, that it stops the export', () => {
     const { state, place } = site();
     const html = render(state, place, link);
-    expect(html).toContain('aria-label="Page: Winter preview, Draft, /winter-preview/"');
+    expect(html).toContain('aria-label="Link: Winter preview, Draft, /winter-preview/"');
     expect(html).toContain('<span class="badge">Draft</span>');
     const note = /<div class="field-hint" id="([^"]+)"><span class="field-warning">Winter preview is a draft/.exec(html);
     expect(note).not.toBeNull();
