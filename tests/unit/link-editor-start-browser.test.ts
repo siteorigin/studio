@@ -534,6 +534,13 @@ describe.skipIf(!browserInstalled)('A link that opens as a web address (#4049)',
       await search().fill('about');
       await search().press('Tab');
       expect(await page.evaluate('document.activeElement?.textContent')).toBe('Sections on About');
+      await page.keyboard.press('Escape');
+      expect(await page.getByRole('listbox').count()).toBe(0);
+      expect(await focusedName()).toBe('Profile link: Home, /');
+      expect(await writes()).toEqual([]);
+      await destination(root()).press('a');
+      await search().fill('about');
+      await page.getByRole('button', { name: 'Sections on About' }).focus();
       await page.keyboard.press('Enter');
       await expect.poll(() => page.locator('.insp-page-option.active').innerText()).toBe('Top of page');
       await search().press('ArrowDown');

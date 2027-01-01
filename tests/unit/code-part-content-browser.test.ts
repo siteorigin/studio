@@ -636,7 +636,9 @@ describe.skipIf(!browserInstalled)('a theme section’s picture and button offer
       expect(await description(field('more'))).toBe('');
       // The visible label is the control's, and the control's name carries it.
       const named = page.locator(`[data-section="${at}"] [data-object-field="to"]`);
-      await named.locator('label', { hasText: /^Link$/ }).click();
+      const caption = named.locator('label', { hasText: /^Link$/ });
+      expect(await caption.getAttribute('for')).toBe(await field('to').getAttribute('id'));
+      await caption.click();
       expect(
         await field('to').evaluate((el) => (el as unknown as { id: string; getAttribute(n: string): string }).getAttribute('aria-label'))
       ).toMatch(/link: No link$/i);

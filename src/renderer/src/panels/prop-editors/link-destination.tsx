@@ -310,10 +310,6 @@ export function LinkDestination({
     } else if (e.key === 'Enter') {
       e.preventDefault();
       if (row) choose(row);
-    } else if (e.key === 'Escape') {
-      e.preventDefault();
-      e.stopPropagation();
-      close(true);
     }
   };
   const address = page ? `${page.route}${saved?.anchor ? `#${saved.anchor}` : ''}` : '';
@@ -324,6 +320,13 @@ export function LinkDestination({
       className="insp-page-picker insp-link-to"
       onBlur={(e) => {
         if (open && !e.currentTarget.contains(e.relatedTarget as Node | null)) close(false);
+      }}
+      // From the search field and the buttons under the list alike.
+      onKeyDown={(e) => {
+        if (!open || e.key !== 'Escape' || isImeComposing(e)) return;
+        e.preventDefault();
+        e.stopPropagation();
+        close(true);
       }}
     >
       <button
