@@ -13,7 +13,7 @@ import { linkableIndexes } from '@shared/archives';
 import { pageSections } from '@generator/checks';
 import { applyOperations } from '@pipeline/apply';
 import type { EditOperation } from '@shared/ops';
-import type { LinkValue } from '@shared/types';
+import type { LinkValue, ProjectState } from '@shared/types';
 import { chooseDestination, destination, destinationShown } from './helpers/link-destination';
 
 const browserInstalled = existsSync(chromium.executablePath());
@@ -486,6 +486,42 @@ describe.skipIf(!browserInstalled)('A link that opens as a web address (#4049)',
       await email.press('Enter');
       await page.locator('.field-error', { hasText: 'Use a complete email address' }).waitFor();
       expect(await last()).toEqual({ type: 'email', target: 'hello@example.com' });
+    });
+
+    it('sets a payment link with its price, a document and a section on this page, each with its own picker under it', async () => {
+      const { state, home } = sectioned();
+      state.assets.assets.a_guide = {
+        id: 'a_guide',
+        kind: 'document',
+        name: 'Price guide.pdf',
+        file: 'assets/a_guide.pdf',
+        mimeType: 'application/pdf',
+        bytes: 1200
+      } as unknown as ProjectState['assets']['assets'][string];
+      await open({ type: 'page', target: home }, undefined, state);
+      await pick('Payment link');
+      await expect.poll(focusedName).toBe('Profile checkout link');
+      await page.keyboard.type('https://buy.stripe.com/abc123');
+      await page.keyboard.press('Enter');
+      const price = page.getByRole('textbox', { name: 'Profile price' });
+      await price.fill('USD 50');
+      await price.press('Enter');
+      expect(await last()).toEqual({ type: 'payment', target: 'https://buy.stripe.com/abc123', price: 'USD 50' });
+      await destination(root()).press('d');
+      await search().fill('document');
+      await search().press('Enter');
+      const documents = page.getByRole('combobox', { name: 'Profile document' });
+      await expect.poll(focusedName).toBe('Profile document');
+      expect(await page.getByRole('button', { name: /^Import/ }).count()).toBe(1);
+      await documents.selectOption('a_guide');
+      expect(await last()).toEqual({ type: 'document', target: 'a_guide' });
+      expect(await shown()).toBe('Document');
+      await pick('Section on this page');
+      await expect.poll(focusedName).toBe('Profile section');
+      await page.getByText('Until you choose where it goes, the link still downloads Price guide.pdf.').waitFor();
+      await page.keyboard.press('Escape');
+      await expect.poll(shown).toBe('Document');
+      expect(await last()).toEqual({ type: 'document', target: 'a_guide' });
     });
 
     it('reaches every kind from the keyboard, and Escape puts the saved link back', async () => {
