@@ -108,6 +108,8 @@ describe.skipIf(!browserInstalled)('the link field on the canvas', () => {
     // A field or edit left open by the last test ends first.
     await page.keyboard.press('Escape');
     await page.keyboard.press('Escape');
+    // So do the pages a test gave the field to suggest.
+    await toFrame('chromeScale', { pages: [] });
   });
 
   it('stays open on a page the site does not have, says why, and keeps the link the words had', async () => {
@@ -161,7 +163,7 @@ describe.skipIf(!browserInstalled)('the link field on the canvas', () => {
         const root = [...document.documentElement.children].find((el) => el.shadowRoot && el.shadowRoot.querySelector('input[aria-label="Link destination"]')).shadowRoot;
         const id = root.querySelector('input').getAttribute('aria-activedescendant');
         const options = [...root.querySelectorAll('[role="option"]')];
-        const ink = (el) => getComputedStyle(el).color;
+        const ink = (el) => getComputedStyle(el).color + (getComputedStyle(el).opacity === '1' ? '' : ' faded');
         return {
           current: options.filter((o) => o.getAttribute('aria-selected') === 'true').map((o) => o.querySelector('b').textContent),
           active: id && root.getElementById(id).querySelector('b').textContent,
@@ -214,7 +216,17 @@ describe.skipIf(!browserInstalled)('the link field on the canvas', () => {
     await toFrame('linkChecked', { check });
     await expect.poll(async () => (await field()).open).toBe(false);
     expect(await hrefs()).toEqual(['/']);
-    await toFrame('chromeScale', { pages: [] });
+    // Opened on words with no link yet, the field lists the pages at once, again with none current.
+    await frame.evaluate(`(() => {
+      const r = document.createRange();
+      r.selectNodeContents(document.querySelector('[data-so-node="r"] a').nextSibling);
+      getSelection().removeAllRanges();
+      getSelection().addRange(r);
+    })()`);
+    await page.keyboard.press(`${MOD}+k`);
+    await expect.poll(async () => (await field()).open).toBe(true);
+    expect((await field()).value).toBe('');
+    expect(await rows()).toEqual({ current: [], active: null, drawn: [plain, plain, blog] });
   });
 
   it('links the words once the editor says the destination is good', async () => {
