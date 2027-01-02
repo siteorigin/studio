@@ -12,6 +12,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import { createStarterState } from '@catalogue/starters';
 import { applyOperations } from '@pipeline/apply';
 import type { LinkValue, ProjectState } from '@shared/types';
+import { chooseDestination, destinationKinds, destinationShown } from './helpers/link-destination';
 
 const browserInstalled = existsSync(chromium.executablePath());
 const SITE = 'http://link-term-archive.test';
@@ -156,7 +157,7 @@ describe.skipIf(!browserInstalled)('The link picker goes to a category’s or ta
 
   it('offers the whole index and each live category and tag archive, and links to the one chosen', async () => {
     await open({ type: 'none', target: '' });
-    await page.getByRole('combobox', { name: 'Button link type' }).selectOption('collection');
+    await chooseDestination(page.locator('#root'), 'Collection index');
     expect(await writes()).toEqual([{ type: 'collection', target: 'posts' }]);
     // Clay has no published entry, so no archive: it is not offered.
     expect(await options()).toEqual(['Whole index', '[Categories] Soil (/blog/category/soil/)', '[Tags] Tools (/blog/tag/tools/)']);
@@ -237,18 +238,15 @@ describe.skipIf(!browserInstalled)('The link picker goes to the site’s RSS fee
   });
 
   const writes = () => page.evaluate<LinkValue[]>('window.writes');
-  const kinds = () =>
-    page.evaluate<string[]>(
-      `[...document.querySelector('select[aria-label="Button link type"]').querySelectorAll('option')].map((o) => o.value)`
-    );
+  const kinds = () => destinationKinds(page.locator('#root'));
   const gap = () => page.evaluate<string>(`document.querySelector('[data-feed-gap]')?.textContent ?? ''`);
   const restate = (s: ProjectState) =>
     page.evaluate((x) => (globalThis as unknown as { restate(s: unknown): void }).restate(x), s as unknown);
 
   it('offers RSS feed while a collection is listed in it, links to /rss.xml, and says what the feed waits for', async () => {
     await open(project(), { type: 'none', target: '' });
-    expect(await kinds()).toContain('feed');
-    await page.getByRole('combobox', { name: 'Button link type' }).selectOption('feed');
+    expect(await kinds()).toContain('RSS feed');
+    await chooseDestination(page.locator('#root'), 'RSS feed');
     expect(await writes()).toEqual([{ type: 'feed', target: '/rss.xml' }]);
     // No Public URL yet: the site makes no feed, and the picker says so.
     await expect.poll(gap).toMatch(/Public URL: set one in Site details\. Until then the link shows its words alone\.$/);
@@ -266,11 +264,11 @@ describe.skipIf(!browserInstalled)('The link picker goes to the site’s RSS fee
   it('is not offered on a site with nothing in the feed, unless the link already goes there', async () => {
     const none = createStarterState('business', 'No feed', false);
     await open(none, { type: 'none', target: '' });
-    expect(await kinds()).not.toContain('feed');
+    expect(await kinds()).not.toContain('RSS feed');
     expect(errors).toEqual([]);
     await context.close();
     await open(none, { type: 'feed', target: '/rss.xml' });
-    expect(await kinds()).toContain('feed');
-    expect(await page.getByRole('combobox', { name: 'Button link type' }).inputValue()).toBe('feed');
+    expect(await kinds()).toContain('RSS feed');
+    expect(await destinationShown(page.locator('#root'))).toBe('RSS feed');
   });
 });

@@ -15,6 +15,7 @@ import { getTheme, listThemes } from '@catalogue/index';
 import { createStarterState } from '@catalogue/starters';
 import { applyOperations } from '@pipeline/apply';
 import { lockKey } from '@shared/live/lock-target';
+import { chooseDestination, destination, destinationShown } from './helpers/link-destination';
 
 const browserInstalled = existsSync(chromium.executablePath());
 const SITE = 'http://code-part-content.test';
@@ -336,8 +337,7 @@ describe.skipIf(!browserInstalled)('a theme section’s picture and button offer
     await label.blur();
     expect(await sent()).toEqual([{ type: 'instance.setProp', owner, nodeId: hero.id, prop: 'primaryLabel', value: 'Book a visit' }]);
     await clear();
-    const kind = content.locator('[data-field="primaryLink"] select').first();
-    await kind.selectOption('url');
+    await chooseDestination(content.locator('[data-field="primaryLink"]'), 'Web address');
     const address = content.getByLabel('Primary button web address', { exact: true });
     await address.fill('https://example.com/start');
     await address.press('Enter');
@@ -360,7 +360,7 @@ describe.skipIf(!browserInstalled)('a theme section’s picture and button offer
     await show(part('action'), unlinked);
     const link = page.locator('[data-section="part-content"] [data-field="primaryLink"]');
     expect(await link.locator('.field-warning').innerText()).toBe(NO_LINK);
-    expect(await description(link.locator('select').first())).toBe(NO_LINK);
+    expect(await description(destination(link))).toBe(NO_LINK);
     expect(await problems()).toEqual([]);
     await link.getByRole('button', { name: 'Hide button' }).click();
     expect(await sent()).toEqual([{ type: 'instance.setProp', owner, nodeId: hero.id, prop: 'primaryLabel', value: '' }]);
@@ -405,24 +405,24 @@ describe.skipIf(!browserInstalled)('a theme section’s picture and button offer
 
   it('warns a new button in amber under its Link, with no box, until a link is chosen (#7032)', async () => {
     await show(button, withButton({ type: 'none', target: '' }), 'prim-content');
-    const select = linkField('prim-content').locator('select').first();
+    const control = destination(linkField('prim-content'));
     expect(await problems()).toEqual([]);
-    expect(await description(select)).toBe(NO_LINK);
-    expect(await select.getAttribute('aria-invalid')).toBeNull();
+    expect(await description(control)).toBe(NO_LINK);
+    expect(await control.getAttribute('aria-invalid')).toBeNull();
     expect(await linkField('prim-content').locator('.field-warning svg').getAttribute('aria-hidden')).toBe('true');
     await endsAtAppearance();
     // A kind chosen with no address yet links nowhere still.
-    await select.selectOption('url');
-    expect(await select.inputValue()).toBe('url');
+    await chooseDestination(linkField('prim-content'), 'Web address');
+    expect(await destinationShown(linkField('prim-content'))).toBe('Web address');
     expect(
       await linkField('prim-content')
         .getByLabel(/web address$/)
         .count()
     ).toBe(1);
-    expect(await description(select)).toBe(NO_LINK);
+    expect(await description(control)).toBe(NO_LINK);
     await show(button, withButton({ type: 'page', target: owner.id }), 'prim-content');
     expect(await page.getByText(NO_LINK).count()).toBe(0);
-    expect(await select.getAttribute('aria-describedby')).toBeNull();
+    expect(await control.getAttribute('aria-describedby')).toBeNull();
     // A plain link shows its words with no destination, so it is asked for none.
     await show(button, withButton({ type: 'none', target: '' }, { appearance: 'link' }), 'prim-content');
     expect(await page.getByText(NO_LINK).count()).toBe(0);
@@ -490,7 +490,7 @@ describe.skipIf(!browserInstalled)('a theme section’s picture and button offer
     await listen();
     await show(section, st('Book a visit'), 'content');
     await open('content');
-    expect(await description(page.locator('[data-section="content"] [data-field="primaryLink"] select').first())).toBe(NO_LINK);
+    expect(await description(destination(page.locator('[data-section="content"] [data-field="primaryLink"]')))).toBe(NO_LINK);
     expect(await problems()).toEqual([]);
     await show(section, st('Visit us'), 'content');
     expect(await said()).toEqual(['Visitors won’t see “Book a visit” until it has a link.']);
@@ -560,7 +560,7 @@ describe.skipIf(!browserInstalled)('a theme section’s picture and button offer
     expect(await rows.nth(1).locator('.list-editor-status').count()).toBe(1);
     const row = rows.nth(1);
     await row.locator('.list-editor-head button').first().click();
-    const rowLink = row.locator('.insp-link select').first();
+    const rowLink = destination(row);
     expect(await description(rowLink)).toContain(NO_LINK);
     expect(await rowLink.getAttribute('aria-invalid')).toBeNull();
     // A click on a card's button picks the card, whose own fields hold its link.
@@ -573,7 +573,7 @@ describe.skipIf(!browserInstalled)('a theme section’s picture and button offer
     });
     await show(card(plans[1].id), st, 'part-content');
     const field = page.locator('[data-section="part-content"] [data-field="actionLink"]');
-    expect(await description(field.locator('select').first())).toBe(NO_LINK);
+    expect(await description(destination(field))).toBe(NO_LINK);
     await show(card(plans[0].id), st, 'part-content');
     expect(await page.getByText(NO_LINK).count()).toBe(0);
   });
@@ -631,9 +631,24 @@ describe.skipIf(!browserInstalled)('a theme section’s picture and button offer
     ] as Array<[ElementRef, string]>) {
       await show(selection, withOffer(cta(NONE), buttons), at);
       await open(at);
-      const field = (name: string) => page.locator(`[data-section="${at}"] [data-object-field="${name}"] select`).first();
+      const field = (name: string) => destination(page.locator(`[data-section="${at}"] [data-object-field="${name}"]`));
       expect(await description(field('to'))).toBe(NO_LINK);
       expect(await description(field('more'))).toBe('');
+      // The visible label is the control's, and the control's name carries it.
+      const named = page.locator(`[data-section="${at}"] [data-object-field="to"]`);
+      const caption = named.locator('label', { hasText: /^Link$/ });
+      expect(await caption.getAttribute('for')).toBe(await field('to').getAttribute('id'));
+      await caption.click();
+      expect(
+        await field('to').evaluate((el) => (el as unknown as { id: string; getAttribute(n: string): string }).getAttribute('aria-label'))
+      ).toMatch(/link: No link$/i);
+      await page.waitForFunction(
+        () =>
+          !!(
+            globalThis as unknown as { document: { activeElement: { closest: (s: string) => unknown } | null } }
+          ).document.activeElement?.closest('[data-object-field="to"] .insp-link-to')
+      );
+      await page.keyboard.press('Escape');
       expect(await page.locator('.field-error').count()).toBe(0);
       await show(selection, withOffer(cta({ type: 'page', target: 'pg_gone' }), buttons), at);
       expect(await page.getByText(NO_LINK).count()).toBe(0);
@@ -769,7 +784,7 @@ describe.skipIf(!browserInstalled)('a theme section’s picture and button offer
     expect(await description(choice)).toBe(NO_LINK);
     await choice.selectOption('here');
     expect(await page.getByText(NO_LINK).count()).toBe(2); // the field's, and the status line's
-    expect(await description(page.locator('.insp-link select').first())).toBe(NO_LINK);
+    expect(await description(destination(page.locator('body')))).toBe(NO_LINK);
     await show(at, place({ $entry: 'field.website' }), 'prim-content');
     expect(await page.locator('.field-warning').count()).toBe(0);
     expect(await problems()).toEqual([]);
@@ -801,7 +816,7 @@ describe.skipIf(!browserInstalled)('a theme section’s picture and button offer
     const inDesign: ElementRef = { owner: { kind: 'component', id: 'offer' }, instancePath: [], nodeId: 'go' };
     await store({ definitionMode: { definitionId: 'offer' } });
     await show(inDesign, st, 'def-content');
-    expect(await description(linkField('def-content').locator('select').first())).toBe(NO_LINK);
+    expect(await description(destination(linkField('def-content')))).toBe(NO_LINK);
     expect(await problems()).toEqual([]);
     await store({ definitionMode: null });
   });

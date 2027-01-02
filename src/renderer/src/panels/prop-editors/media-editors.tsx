@@ -21,8 +21,7 @@ import { assetArrived } from '../../lib/import-review';
 /**
  * Which section of a page a link jumps to: the page's sections by their headings (a section without an ID gets one
  * from its heading when it is chosen), the shared header and footer's IDs, or any ID typed in, which a button beside
- * the list offers (a command is never an option in it). `top` offers the top of the page (no section); without it an
- * empty value asks for a choice.
+ * the list offers (a command is never an option in it). An empty value asks for a choice.
  */
 export function SectionPicker({
   state,
@@ -30,7 +29,6 @@ export function SectionPicker({
   value,
   onPick,
   label,
-  top,
   shared,
   id,
   invalid,
@@ -44,7 +42,6 @@ export function SectionPicker({
   value: string;
   onPick: (anchor: string, edit?: PendingEdit) => void;
   label: string;
-  top?: boolean;
   shared?: ShellPart;
   id?: string;
   invalid?: boolean;
@@ -87,10 +84,10 @@ export function SectionPicker({
     escaping.current = false;
     if (refocus) requestAnimationFrame(() => picker.current?.focus());
   };
-  // Why a typed ID can't be used, or '' when it can. A link to a section on this page needs one; Top of page doesn't.
+  // Why a typed ID can't be used, or '' when it can.
   const idProblem = (typed: string) => {
     const a = typed.trim().replace(/^#/, '');
-    if (!a) return top ? '' : 'Enter a section ID, or press Esc to choose from the list.';
+    if (!a) return 'Enter a section ID, or press Esc to choose from the list.';
     if (!/^[A-Za-z]/.test(a)) return 'An ID has to start with a letter.';
     if (a.length > 61) return 'That ID is too long: use 61 characters or fewer.';
     const bad = a.match(/[^\w-]/)?.[0];
@@ -142,7 +139,7 @@ export function SectionPicker({
             .filter(Boolean)
             .join(' ')}
           aria-invalid={!!problem || undefined}
-          placeholder={top ? 'Empty for the top of the page' : 'pricing'}
+          placeholder="pricing"
           autoFocus
           check={(t) => {
             const why = idProblem(t);
@@ -197,14 +194,10 @@ export function SectionPicker({
             if (plan) onPick(plan.anchor, { operations: plan.operations, expectedRevision: revision });
           }}
         >
-          {top ? (
-            <option value="">Top of page</option>
-          ) : (
-            !value && (
-              <option value="" disabled>
-                Choose a section…
-              </option>
-            )
+          {!value && (
+            <option value="" disabled>
+              Choose a section…
+            </option>
           )}
           {options.map((o) => (
             <option key={o.value} value={o.value}>

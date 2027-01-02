@@ -181,46 +181,37 @@ const photoName = await win.evaluate(async () => {
 await select('Split hero');
 const primary = group('Primary button');
 await primary.waitFor({ timeout: 15000 });
-const linkType = insp.getByRole('combobox', { name: 'Primary button link type' });
-const typeIs = (t) => async () => (await linkType.inputValue()) === t;
+const linkTo = insp.getByRole('button', { name: /^Primary button link: / });
+/** Whether the control says the link goes to `to`: a page with its address, or a kind of link. */
+const goesTo = (to) => async () => (await linkTo.getAttribute('aria-label')) === `Primary button link: ${to}`;
 const HERO = 'hero.split';
 
 await setProp(HERO, 'primaryLink', { type: 'none', target: '' });
-await until(typeIs('none'), 'No link');
-await shot(
-  'link-none-unlinked',
-  primary,
-  async () => (await primary.innerText()).includes('No link') || (await linkType.inputValue()) === 'none',
-  BOTH
-);
+await until(goesTo('No link'), 'No link');
+await shot('link-none-unlinked', primary, async () => (await primary.innerText()).includes('No link'), BOTH);
 
 await setProp(HERO, 'primaryLink', { type: 'page', target: ids.about, newTab: true });
-await until(typeIs('page'), 'a page link');
-await shot(
-  'link-page-section',
-  primary,
-  async () => (await insp.getByRole('combobox', { name: 'Primary button section on the page' }).count()) === 1,
-  BOTH
-);
+await until(goesTo('About, /about/'), 'a page link');
+await shot('link-page-section', primary, async () => (await primary.locator('.insp-link select').count()) === 0, BOTH);
 
 await setProp(HERO, 'primaryLink', {
   type: 'url',
   target: 'https://www.harbourlanestudio.example/projects/renovation-guide?utm_source=brochure&utm_campaign=spring',
   newTab: true
 });
-await until(typeIs('url'), 'a web address');
+await until(goesTo('Web address'), 'a web address');
 await shot('link-url-long', primary, async () =>
   (await insp.getByRole('textbox', { name: 'Primary button web address' }).inputValue()).includes('harbourlane')
 );
 
 await setProp(HERO, 'primaryLink', { type: 'email', target: 'hello@harbourlanestudio.example' });
-await until(typeIs('email'), 'an email link');
+await until(goesTo('Email'), 'an email link');
 await shot('link-email', primary, async () =>
   (await insp.getByRole('textbox', { name: 'Primary button email address' }).inputValue()).includes('@')
 );
 
 await setProp(HERO, 'primaryLink', { type: 'tel', target: '+15550134' });
-await until(typeIs('tel'), 'a phone link');
+await until(goesTo('Phone'), 'a phone link');
 await shot(
   'link-phone',
   primary,
@@ -228,11 +219,11 @@ await shot(
 );
 
 await setProp(HERO, 'primaryLink', { type: 'document', target: docId });
-await until(typeIs('document'), 'a document link');
+await until(goesTo('Document'), 'a document link');
 await shot('link-document', primary, async () => (await primary.locator('.insp-link-file').innerText()).includes('download'), BOTH);
 
 await setProp(HERO, 'primaryLink', { type: 'anchor', target: 'renovation-guide' });
-await until(typeIs('anchor'), 'an anchor link');
+await until(goesTo('Section on this page'), 'an anchor link');
 await shot(
   'link-anchor-not-found',
   primary,
@@ -243,12 +234,12 @@ await shot(
 );
 
 await setProp(HERO, 'primaryLink', { type: 'page', target: ids.about, anchor: 'spring-offer' });
-await until(typeIs('page'), 'a page link to a gone section');
+await until(goesTo('About, /about/#spring-offer'), 'a page link to a gone section');
 await shot('link-page-missing-section', primary, async () => (await primary.innerText()).includes('isn’t on About'));
 await setProp(HERO, 'primaryLink', { type: 'anchor', target: 'renovation-guide' });
-await until(typeIs('anchor'), 'the anchor link back');
+await until(goesTo('Section on this page'), 'the anchor link back');
 
-await insp.getByRole('combobox', { name: 'Primary button section', exact: true }).selectOption('\u0000other');
+await insp.getByRole('button', { name: 'Type an ID for primary button section' }).click();
 const typedId = insp.getByRole('textbox', { name: 'Primary button section', exact: true });
 await typedId.waitFor({ timeout: 8000 });
 await shot('link-section-typing', primary, async () => await typedId.evaluate((el) => el === document.activeElement));
@@ -256,7 +247,7 @@ await win.keyboard.press('Escape');
 await pause(200);
 
 await setProp(HERO, 'primaryLink', { type: 'page', target: ids.home });
-await until(typeIs('page'), 'the page link back');
+await until(async () => /: Home, \/$/.test(await linkTo.getAttribute('aria-label')), 'the page link back');
 
 // The whole Content section: grouped fields as they sit together.
 await shot(

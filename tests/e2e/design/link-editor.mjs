@@ -1,5 +1,5 @@
 // Link editor capture harness: drives the real (built) app through the states of the Inspector's link property
-// editor (each kind of link, the page and section pickers on a site with many pages, a web address with its search
+// editor (each kind of link, the list of pages, sections and kinds on a site with many pages, a web address with its search
 // engine ticks, a destination still to be typed, a typed problem, a gone section or document, a section ID being
 // typed, a link inside a list item, and the narrowest Inspector) and writes one PNG per state and theme, cropped to
 // the dock around the field. Opt-in only, never part of `npm run test:e2e`:
@@ -174,7 +174,7 @@ const primary = group('Primary button');
 await primary.waitFor({ timeout: 15000 });
 const link = primary.locator('.insp-link');
 const HERO = 'hero.split';
-// The kind is read from the saved link, so a state is checked against what the project holds.
+// The link is read from the project, so a state is checked against what the project holds.
 const saved = () =>
   win.evaluate(async () => {
     const s = await window.builder.project.snapshot();
@@ -186,10 +186,9 @@ const saved = () =>
   });
 const savedIs = (t) => async () => (await saved())?.type === t;
 const text = async () => primary.innerText();
-const kind = primary
-  .getByRole('combobox', { name: /link type$/i })
-  .or(primary.getByRole('button', { name: /link type/i }))
-  .first();
+// The one control each link has: where it goes, opening the list of pages and the other kinds.
+const linkTo = primary.getByRole('button', { name: /^Primary button link: / });
+const find = primary.getByRole('combobox', { name: 'Find a page or type an address' });
 
 await setProp(HERO, 'primaryLink', { type: 'none', target: '' });
 await until(savedIs('none'), 'No link');
@@ -197,7 +196,12 @@ await shot('none', primary, async () => (await text()).includes('No link'), BOTH
 
 await setProp(HERO, 'primaryLink', { type: 'page', target: ids.about, newTab: true });
 await until(savedIs('page'), 'a page link');
-await shot('page-section', primary, async () => (await text()).includes('About') && (await text()).includes('Top of page'), BOTH);
+await shot(
+  'page-section',
+  primary,
+  async () => (await linkTo.textContent()) === 'About/about/' && (await link.locator('select').count()) === 0,
+  BOTH
+);
 
 // A page with a title another page shares: the destination has to say which one.
 await setProp(HERO, 'primaryLink', { type: 'page', target: ids.kitchens });
@@ -243,9 +247,7 @@ await shot('page-missing-section', primary, async () => (await text()).includes(
 // Typing a section ID.
 await setProp(HERO, 'primaryLink', { type: 'anchor', target: 'renovation-guide' });
 await until(savedIs('anchor'), 'the anchor link back');
-const other = primary.getByRole('button', { name: /^Type an ID/ });
-if (await other.count()) await other.first().click();
-else await primary.getByRole('combobox', { name: 'Primary button section', exact: true }).selectOption('\u0000other');
+await primary.getByRole('button', { name: /^Type an ID/ }).click();
 const typedId = link.getByRole('textbox', { name: /section/i }).first();
 await typedId.waitFor({ timeout: 8000 });
 await shot('section-typing', primary, async () => await typedId.evaluate((el) => el === document.activeElement));
@@ -262,11 +264,8 @@ await pause(200);
 await setProp(HERO, 'primaryLink', { type: 'page', target: ids.about });
 await until(savedIs('page'), 'the page link back');
 const pickKind = async (label) => {
-  if ((await kind.evaluate((el) => el.tagName)) === 'SELECT') await kind.selectOption({ label });
-  else {
-    await kind.click();
-    await win.getByRole('option', { name: label, exact: true }).first().click();
-  }
+  await linkTo.click();
+  await primary.getByRole('option', { name: label, exact: true }).click();
   await pause(300);
 };
 await pickKind('Web address');
@@ -294,45 +293,44 @@ await mail.focus();
 await win.keyboard.press('Escape');
 await pause(200);
 
-// The kind menu open, when it is drawn by the app (a native menu never reaches a screenshot).
+// The list open: the pages first, then the other kinds of link.
 await setProp(HERO, 'primaryLink', { type: 'page', target: ids.about });
 await until(savedIs('page'), 'the page link');
-if ((await kind.evaluate((el) => el.tagName)) !== 'SELECT') {
-  await kind.click();
-  await pause(300);
-  await shot('kind-open', primary, async () => (await win.getByRole('option', { name: 'Web address' }).count()) >= 1, BOTH, { below: 300 });
-  await win.keyboard.press('Escape');
-  await pause(200);
-}
-// The page list open, when it is drawn by the app, searched.
-const pageBtn = primary.getByRole('button', { name: /page/i }).filter({ hasText: 'About' }).first();
-if (await pageBtn.count()) {
-  await pageBtn.click();
-  await pause(300);
-  await shot('page-open', primary, async () => (await win.getByRole('option').count()) >= 10, BOTH, { below: 40 });
-  const search = primary.getByRole('combobox', { name: 'Search pages' });
-  await search.fill('kitch');
-  await search.press('ArrowDown');
-  await pause(300);
-  await shot(
-    'page-search',
-    primary,
-    async () =>
-      (await primary.getByRole('listbox').getByRole('option').count()) === 2 &&
-      (await search.evaluate((el) => el === document.activeElement))
-  );
-  await search.fill('zzz');
-  await pause(200);
-  await shot('page-no-match', primary, async () => (await primary.innerText()).includes('No pages match'));
-  await win.keyboard.press('Escape');
-  await pause(200);
-}
+await linkTo.click();
+await pause(300);
+await shot('list-open', primary, async () => (await primary.getByRole('option').count()) >= 20, BOTH, { below: 40 });
+await find.press('ArrowRight');
+await pause(300);
+await shot('list-sections', primary, async () => (await primary.locator('.insp-page-option.nested').count()) >= 2, BOTH, { below: 40 });
+await primary.getByRole('button', { name: 'Type a section ID' }).click();
+await pause(200);
+await shot('list-section-typing', primary, async () => (await text()).includes('Type the section’s ID after the #.'));
+await find.fill('');
+for (let i = 0; i < 2; i++) await find.press('ArrowUp');
+await pause(300);
+await shot('list-kinds', primary, async () => await primary.getByRole('option', { name: 'Web address' }).isVisible(), BOTH, { below: 40 });
+await find.fill('kitch');
+await find.press('ArrowDown');
+await pause(300);
+await shot(
+  'list-search',
+  primary,
+  async () =>
+    (await primary.getByRole('listbox').getByRole('option').count()) === 2 && (await find.evaluate((el) => el === document.activeElement))
+);
+await find.fill('example.com');
+await pause(200);
+await shot('list-typed-address', primary, async () => (await text()).includes('https://example.com'), BOTH);
+await find.fill('zzz');
+await pause(200);
+await shot('list-no-match', primary, async () => (await text()).includes('No pages match'));
+await find.press('Escape');
+await pause(200);
 
 // A page change that lets a section go says so, quietly, under the page.
 await setProp(HERO, 'primaryLink', { type: 'page', target: ids.about, anchor: 'spring-offer' });
 await until(async () => (await saved())?.anchor === 'spring-offer', 'a page link with a section');
-await primary.getByRole('button', { name: /page/i }).filter({ hasText: 'About' }).first().click();
-const find = primary.getByRole('combobox', { name: 'Search pages' });
+await linkTo.click();
 await find.fill('projects/kitchens');
 await find.press('Enter');
 await until(async () => (await saved())?.target === ids.kitchens, 'the page change');
@@ -388,6 +386,38 @@ await shot(
   async () => (await win.locator('.dock').boundingBox()).width <= 320 && (await text()).includes('isn’t on About'),
   BOTH
 );
+// Both buttons, each its label, one link control and the new tab switch.
+await setProp(HERO, 'primaryLink', { type: 'page', target: ids.about, newTab: true });
+await setProp(HERO, 'secondaryLink', { type: 'page', target: ids.about });
+const buttons = insp.locator('.section', { hasText: 'Primary button' }).first();
+await until(async () => !(await saved())?.anchor, 'the narrow page links');
+const states = () =>
+  buttons
+    .locator('.insp-link')
+    .evaluateAll((all) =>
+      all.map((el) => [
+        el.querySelector('.insp-link-to > button')?.textContent,
+        el.querySelector('[role="switch"]')?.getAttribute('aria-checked')
+      ])
+    );
+await shot(
+  'narrow-both-buttons',
+  buttons,
+  async () =>
+    JSON.stringify(await states()) ===
+      JSON.stringify([
+        ['About/about/', 'true'],
+        ['About/about/', 'false']
+      ]) && (await buttons.locator('.insp-link select').count()) === 0,
+  BOTH
+);
+await linkTo.click();
+await find.press('ArrowRight');
+await pause(300);
+await shot('narrow-list-sections', primary, async () => (await primary.locator('.insp-page-option.nested').count()) >= 2, BOTH, {
+  below: 40
+});
+await find.press('Escape');
 await setProp(HERO, 'primaryLink', {
   type: 'url',
   target: 'https://www.harbourlanestudio.example/projects/renovation-guide',

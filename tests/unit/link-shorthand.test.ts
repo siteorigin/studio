@@ -1,10 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import type { InstanceNode, ProjectState } from '@shared/types';
+import type { EditOperation } from '@shared/ops';
+import type { InstanceNode, LinkValue, ProjectState } from '@shared/types';
 import { createStarterState } from '@catalogue/starters';
 import { applyOperations } from '@pipeline/apply';
 import { normalizeLink, normalizeRichText } from '@engine/values';
 import { linkFromTarget } from '@shared/richtext';
 import { resolveLink } from '@generator/index';
+import { fieldDestination, typedDestination } from '../../src/renderer/src/lib/link-problems';
+import { richLinkTables } from '../../src/renderer/src/lib/rich-link-entries';
+import { typedLink } from '../../src/renderer/src/lib/richtext-commands';
 
 const fresh = () => createStarterState('business', 'Test Studio', false);
 const aboutOf = (s: ProjectState) => Object.values(s.pages).find((p) => p.title === 'About')!;
@@ -87,6 +91,73 @@ describe('page links written as text', () => {
       { type: 'instance.setProp', owner: { kind: 'shell', id: 'header' }, nodeId: header.id, prop: 'ctaLink', value: '/about/#team' }
     ]);
     expect(headerOf(r.state).props.ctaLink).toEqual({ type: 'page', target: about.id, anchor: 'team' });
+  });
+});
+
+describe('an address typed in the Inspector’s link control (#7083)', () => {
+  const site = () =>
+    applyOperations(fresh(), [
+      { type: 'collection.create', collectionId: 'news', name: 'News', route: '/news/' },
+      { type: 'entry.create', collectionId: 'news', entryId: 'en_first', title: 'First', draft: false, values: {} }
+    ] as EditOperation[]).state;
+
+  it('makes the link the canvas link field makes', () => {
+    const s = site();
+    const about = aboutOf(s);
+    const { indexes, routes } = richLinkTables(s);
+    const made: Array<[string, LinkValue]> = [
+      ['example.com', { type: 'url', target: 'https://example.com' }],
+      [' example.com/shop?x=1 ', { type: 'url', target: 'https://example.com/shop?x=1' }],
+      ['https://example.com', { type: 'url', target: 'https://example.com' }],
+      ['hello@example.com', { type: 'email', target: 'hello@example.com' }],
+      ['mailto:hello@example.com', { type: 'email', target: 'hello@example.com' }],
+      ['+1 555 0100', { type: 'tel', target: '+1 555 0100' }],
+      ['192.168.1.1', { type: 'url', target: 'https://192.168.1.1' }],
+      ['#team', { type: 'anchor', target: 'team' }],
+      ['/about/', { type: 'page', target: about.id }],
+      ['/about/?plan=pro#team', { type: 'page', target: about.id, anchor: 'team', query: '?plan=pro' }],
+      ['/news/', { type: 'collection', target: 'news' }],
+      ['/news/first/', { type: 'entry', target: 'en_first' }]
+    ];
+    for (const [text, link] of made) {
+      expect(typedDestination(text, s), text).toEqual({ link });
+      expect(fieldDestination('url', text, s), text).toEqual({ link });
+      expect(typedLink(text, s.pages, false, undefined, indexes, routes), text).toEqual(link);
+    }
+  });
+
+  it('refuses what the canvas refuses, and how links are written down', () => {
+    const s = site();
+    const refused: Array<[string, RegExp]> = [
+      ['about', /Use a page address such as/],
+      ['/missing/', /No page has the address \/missing\//],
+      ['/about/#2025', /section name starts with a letter/],
+      ['javascript:alert(1)', /Use a page address/],
+      [`https://example.com/${'a'.repeat(2000)}`, /longer than 2,000/],
+      [aboutOf(s).id, /Use a page address/],
+      ['entry:en_first', /Use a page address/]
+    ];
+    for (const [text, problem] of refused) expect(typedDestination(text, s), text).toEqual({ problem: expect.stringMatching(problem) });
+  });
+
+  it('takes its own kind alone in the email and phone fields, short numbers too', () => {
+    const s = site();
+    expect(fieldDestination('email', 'mailto:hello@example.com', s)).toEqual({ link: { type: 'email', target: 'hello@example.com' } });
+    expect(fieldDestination('email', 'example.com', s)).toEqual({ problem: expect.stringMatching(/complete email address/) });
+    expect(fieldDestination('tel', '123', s)).toEqual({ link: { type: 'tel', target: '123' } });
+    expect(fieldDestination('tel', 'tel:+1 555 0100', s)).toEqual({ link: { type: 'tel', target: '+1 555 0100' } });
+    expect(fieldDestination('tel', 'hello@example.com', s)).toEqual({ problem: expect.stringMatching(/phone number/) });
+    // Read as a web address everywhere else, so refused here rather than dialled or written to.
+    expect(fieldDestination('tel', '192.168.1.1', s)).toEqual({ problem: expect.stringMatching(/phone number/) });
+    expect(fieldDestination('email', 'https://user@example.com', s)).toEqual({ problem: expect.stringMatching(/complete email address/) });
+  });
+
+  it('counts the scheme it adds towards the longest address, as the canvas does', () => {
+    const s = site();
+    const at = (length: number) => `example.com/${'a'.repeat(length - 'https://example.com/'.length)}`;
+    expect(typedDestination(at(2000), s)).toEqual({ link: { type: 'url', target: `https://${at(2000)}` } });
+    for (const read of [typedDestination(at(2001), s), fieldDestination('url', at(2001), s)])
+      expect(read).toEqual({ problem: expect.stringMatching(/longer than 2,000/) });
   });
 });
 
