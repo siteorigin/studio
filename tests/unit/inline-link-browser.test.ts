@@ -108,6 +108,8 @@ describe.skipIf(!browserInstalled)('the link field on the canvas', () => {
     // A field or edit left open by the last test ends first.
     await page.keyboard.press('Escape');
     await page.keyboard.press('Escape');
+    // So do the pages a test gave the field to suggest.
+    await toFrame('chromeScale', { pages: [] });
   });
 
   it('stays open on a page the site does not have, says why, and keeps the link the words had', async () => {
@@ -140,6 +142,91 @@ describe.skipIf(!browserInstalled)('the link field on the canvas', () => {
     const ended = (await messages()).find((m) => m.type === 'textCommit' || m.type === 'textCancel')!;
     expect(ended.type).toBe('textCancel');
     expect(await hrefs()).toEqual(['/about/']);
+  });
+
+  it('moves the current page with Down and Up, wrapping, and links to it (#7082)', async () => {
+    await toFrame('chromeScale', {
+      pages: [
+        { title: 'Home', route: '/' },
+        { title: 'About', route: '/about/' },
+        { title: 'Blog', route: '/blog/', index: true }
+      ]
+    });
+    await openField();
+    /** The current rows, the row the field names as active, and how each row is drawn. */
+    const rows = () =>
+      frame.evaluate<{
+        current: string[];
+        active: string | null;
+        drawn: Array<{ face: string; name: string; route: string; kind?: string }>;
+      }>(`(() => {
+        const root = [...document.documentElement.children].find((el) => el.shadowRoot && el.shadowRoot.querySelector('input[aria-label="Link destination"]')).shadowRoot;
+        const id = root.querySelector('input').getAttribute('aria-activedescendant');
+        const options = [...root.querySelectorAll('[role="option"]')];
+        const ink = (el) => getComputedStyle(el).color + (getComputedStyle(el).opacity === '1' ? '' : ' faded');
+        return {
+          current: options.filter((o) => o.getAttribute('aria-selected') === 'true').map((o) => o.querySelector('b').textContent),
+          active: id && root.getElementById(id).querySelector('b').textContent,
+          drawn: options.map((o) => ({ face: getComputedStyle(o).backgroundColor, name: ink(o.querySelector('b')), route: ink(o.querySelector('span')), ...(o.querySelector('small') && { kind: ink(o.querySelector('small')) }) }))
+        };
+      })()`);
+    const plain = { face: 'rgba(0, 0, 0, 0)', name: 'rgb(28, 39, 66)', route: 'rgb(92, 103, 125)' };
+    const chosen = { face: 'rgba(23, 102, 192, 0.12)', name: 'rgb(17, 85, 159)', route: 'rgb(17, 85, 159)' };
+    const blog = { ...plain, kind: plain.route };
+    // With nothing typed every page is listed, and none is current.
+    await page.keyboard.press('Backspace');
+    expect(await rows()).toEqual({ current: [], active: null, drawn: [plain, plain, blog] });
+    const press = async (key: string, name: string) => {
+      await page.keyboard.press(key);
+      expect(await rows()).toMatchObject({ current: [name], active: name });
+    };
+    await press('ArrowDown', 'Home');
+    await press('ArrowDown', 'About');
+    expect((await rows()).drawn).toEqual([plain, chosen, blog]);
+    // The pointer over a row is a quiet shade; over the current one, the row still reads as current.
+    const row = (name: string) => frame.getByRole('option', { name });
+    await row('Home').hover();
+    expect((await rows()).drawn).toEqual([{ ...plain, face: 'rgba(28, 39, 66, 0.06)' }, chosen, blog]);
+    await row('About').hover();
+    expect((await rows()).drawn).toEqual([plain, chosen, blog]);
+    await frame.getByRole('button', { name: 'Apply' }).hover();
+    expect((await rows()).drawn).toEqual([plain, chosen, blog]);
+    // The field is a white surface, and Apply its one solid control, darker under the pointer.
+    const face = (el: unknown) =>
+      (globalThis as unknown as { getComputedStyle(el: unknown): { backgroundColor: string } }).getComputedStyle(el).backgroundColor;
+    expect(await frame.getByRole('group', { name: 'Edit link' }).evaluate(face)).toBe('rgb(255, 255, 255)');
+    expect(await frame.getByRole('button', { name: 'Apply' }).evaluate(face)).toBe('rgb(17, 85, 159)');
+    await page.mouse.move(0, 0);
+    expect(await frame.getByRole('button', { name: 'Apply' }).evaluate(face)).toBe('rgb(23, 102, 192)');
+    await press('ArrowDown', 'Blog');
+    expect((await rows()).drawn).toEqual([plain, plain, { ...chosen, kind: chosen.route }]);
+    await press('ArrowDown', 'Home');
+    await press('ArrowUp', 'Blog');
+    await press('ArrowUp', 'About');
+    // Typing lists the pages again with none current, and Up then starts from the last.
+    await page.keyboard.type('o');
+    expect(await rows()).toMatchObject({ current: [], active: null });
+    await page.keyboard.press('Backspace');
+    await press('ArrowUp', 'Blog');
+    await press('ArrowUp', 'About');
+    await press('ArrowUp', 'Home');
+    await page.keyboard.press('Enter');
+    const { check, href } = await nextCheck(0);
+    expect(href).toBe('/');
+    await toFrame('linkChecked', { check });
+    await expect.poll(async () => (await field()).open).toBe(false);
+    expect(await hrefs()).toEqual(['/']);
+    // Opened on words with no link yet, the field lists the pages at once, again with none current.
+    await frame.evaluate(`(() => {
+      const r = document.createRange();
+      r.selectNodeContents(document.querySelector('[data-so-node="r"] a').nextSibling);
+      getSelection().removeAllRanges();
+      getSelection().addRange(r);
+    })()`);
+    await page.keyboard.press(`${MOD}+k`);
+    await expect.poll(async () => (await field()).open).toBe(true);
+    expect((await field()).value).toBe('');
+    expect(await rows()).toEqual({ current: [], active: null, drawn: [plain, plain, blog] });
   });
 
   it('links the words once the editor says the destination is good', async () => {

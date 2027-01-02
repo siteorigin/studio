@@ -11,18 +11,19 @@ import { caretRect } from './toolbar.js';
 export const ownUi = (t) => !!t && ((bridge.linkEditor && t === bridge.linkEditor.host) || (bridge.toolbar && t === bridge.toolbar.host));
 /**
  * The editor's controls drawn on the page (the formatting toolbar, and the link field it turns into) are the editor's
- * chrome over the author's site, drawn as its selection chip is (Canvas.css .ov-chip): the selection blue with white
- * ink, a 28px row of 24px targets, 4px corners inside 6px, a white rim and a soft shade. The colours are fixed: they sit
- * on the author's website, not on the app, so they do not follow the app's theme (tokens.css). States are drawn, never
- * faded: a pressed or chosen control takes the white face, an unavailable one draws its glyph in white mixed into the
- * blue. The host is scaled by the inverse of the canvas zoom (chromeScale), so all of it keeps the size of the editor's
- * own chrome whatever the zoom, and `--room` keeps it inside the frame.
+ * chrome over the author's site, quieter than the text being edited: a white surface with dark ink, a 28px row of 24px
+ * targets, 4px corners inside 6px, a fine edge and a soft shade. The selection blue is kept for what is on or chosen (a
+ * pressed button, the current page), the main action (Apply) and the focus ring. The colours are fixed: they sit on the
+ * author's website, not on the app, so they do not follow the app's theme (tokens.css). States are drawn, never faded:
+ * an unavailable control has a grey of its own. The host is scaled by the inverse of the canvas zoom (chromeScale), so
+ * all of it keeps the size of the editor's own chrome whatever the zoom, and `--room` keeps it inside the frame.
  */
 export const CHROME_CSS = `
   :host { all: initial; display: block; }
-  .bar { --ink: #fff; --select: #1766c0; --hover: color-mix(in srgb, #fff 10%, #1766c0); --rule: color-mix(in srgb, #fff 45%, #1766c0); --off: color-mix(in srgb, #fff 55%, #1766c0); --raised-hover: color-mix(in srgb, #1766c0 10%, #fff); --refuse: #b02e28;
-    box-sizing: border-box; width: max-content; max-width: var(--room, 100vw); margin: 0; padding: 2px; border-radius: 6px; background: var(--select); color: var(--ink);
-    box-shadow: 0 0 0 1px rgb(255 255 255 / 0.65), 0 2px 6px -2px rgb(16 24 40 / 0.35), 0 10px 24px -10px rgb(16 24 40 / 0.35);
+  .bar { --ink: #1c2742; --quiet: #5c677d; --off: #76819a; --hover: rgb(28 39 66 / 0.06); --rule: rgb(28 39 66 / 0.14); --field: #7a859a;
+    --select: #1766c0; --select-ink: #11559f; --on: rgb(23 102 192 / 0.12); --on-hover: rgb(23 102 192 / 0.18); --refuse: #b02e28;
+    box-sizing: border-box; width: max-content; max-width: var(--room, 100vw); margin: 0; padding: 2px; border-radius: 6px; background: #fff; color: var(--ink);
+    box-shadow: 0 0 0 1px rgb(28 39 66 / 0.16), 0 2px 6px -2px rgb(16 24 40 / 0.35), 0 10px 24px -10px rgb(16 24 40 / 0.35);
     font: 12px/16px -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI Variable', 'Segoe UI', system-ui, sans-serif; letter-spacing: 0.005em; -webkit-font-smoothing: antialiased; }
   .row { display: flex; flex-wrap: wrap; align-items: center; gap: 1px; }
   /* The link field: one width whatever it holds, so a refusal or the page list wraps inside it rather than widening
@@ -35,20 +36,22 @@ export const CHROME_CSS = `
   button.text { padding: 0 8px; }
   button.text svg { margin-left: -2px; width: 14px; height: 14px; }
   button:hover:not([aria-disabled='true']) { background: var(--hover); }
-  button:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; }
-  button[aria-pressed='true'], button.on, button.raised { background: var(--ink); color: var(--select); }
-  :is(button[aria-pressed='true'], button.on, button.raised):hover:not([aria-disabled='true']) { background: var(--raised-hover); }
-  :is(button[aria-pressed='true'], button.on, button.raised):focus-visible { outline-color: var(--select); outline-offset: -3px; }
+  button:focus-visible { outline: 2px solid var(--select); outline-offset: -2px; }
+  button[aria-pressed='true'], button.on { background: var(--on); color: var(--select-ink); }
+  :is(button[aria-pressed='true'], button.on):hover:not([aria-disabled='true']) { background: var(--on-hover); }
+  button.raised { background: var(--select); color: #fff; }
+  button.raised:hover:not([aria-disabled='true']) { background: var(--select-ink); }
+  button.raised:focus-visible { outline-color: #fff; outline-offset: -3px; }
   button[aria-disabled='true'] { color: var(--off); cursor: default; }
   [hidden] { display: none !important; }
   svg { width: 15px; height: 15px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
   i { flex: none; width: 1px; height: 14px; margin: 0 3px; background: var(--rule); }
   .glyph { display: grid; place-items: center; width: 24px; height: 24px; flex: none; }
-  input { flex: 1 1 auto; width: 0; min-width: 0; box-sizing: border-box; height: 24px; margin: 0 3px 0 0; padding: 0 8px; border: 0; border-radius: 4px; background: #fff; color: #1c2742; font: inherit; font-size: 13px; line-height: 24px; font-weight: 400; outline: none; }
-  input::placeholder { color: #5c677d; }
-  /* The field's focus is the chip's ring on a raised face: a 2px ring a pixel inside its white edge, so it shows
-     against the blue round it. A refused destination keeps a red edge, drawn as that ring while it is typed in. */
-  input:focus-visible { box-shadow: inset 0 0 0 1px #fff, inset 0 0 0 3px var(--select); }
+  input { flex: 1 1 auto; width: 0; min-width: 0; box-sizing: border-box; height: 24px; margin: 0 3px 0 0; padding: 0 8px; border: 0; border-radius: 4px; background: #fff; color: var(--ink); box-shadow: inset 0 0 0 1px var(--field); font: inherit; font-size: 13px; line-height: 24px; font-weight: 400; outline: none; }
+  input::placeholder { color: var(--quiet); }
+  /* The field's edge is drawn inside it, and thickens to the focus ring without moving what is typed. A refused
+     destination keeps a red edge, drawn a pixel further in while it is typed in. */
+  input:focus-visible { box-shadow: inset 0 0 0 2px var(--select); }
   input[aria-invalid='true'] { box-shadow: inset 0 0 0 2px var(--refuse); }
   input[aria-invalid='true']:focus-visible { box-shadow: inset 0 0 0 1px #fff, inset 0 0 0 3px var(--refuse); }
   /* The refusal's glyph sits under the link glyph, and its words, like the pages' names, start where the typed
@@ -58,12 +61,13 @@ export const CHROME_CSS = `
   [role='listbox'] { display: flex; flex-direction: column; gap: 1px; margin: 2px 0 0; }
   [role='option'] { display: flex; align-items: center; gap: 12px; height: 24px; padding: 0 8px 0 33px; border-radius: 4px; cursor: default; white-space: nowrap; }
   [role='option'] b { flex: 0 1 auto; min-width: 3em; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
-  [role='option'] small { flex: 0 1 auto; min-width: 2em; overflow: hidden; text-overflow: ellipsis; font-size: inherit; font-weight: 400; opacity: 0.75; }
-  [role='option'] span { flex: 0 1 auto; min-width: 0; margin-left: auto; overflow: hidden; text-overflow: ellipsis; font-weight: 400; }
+  [role='option'] small { flex: 0 1 auto; min-width: 2em; overflow: hidden; text-overflow: ellipsis; color: var(--quiet); font-size: inherit; font-weight: 400; }
+  [role='option'] span { flex: 0 1 auto; min-width: 0; margin-left: auto; overflow: hidden; text-overflow: ellipsis; color: var(--quiet); font-weight: 400; }
   [role='option']:hover { background: var(--hover); }
-  [role='option'][aria-selected='true'] { background: var(--ink); color: var(--select); }
+  [role='option'][aria-selected='true'] { background: var(--on); color: var(--select-ink); }
+  [role='option'][aria-selected='true'] :is(small, span) { color: inherit; }
   /* What a button does, and why it is unavailable, shown under it while it has keyboard focus (pointer users get the
-     same words on hover): the chip's ink on the chip's blue. */
+     same words on hover): white on a deep blue, apart from the white bar. */
   .tip { position: absolute; top: 0; left: 0; z-index: 1; max-width: 280px; width: max-content; box-sizing: border-box; padding: 3px 8px; border-radius: 4px; background: #0f2a4f; color: #fff; font: 500 12px/16px -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI Variable', 'Segoe UI', system-ui, sans-serif; letter-spacing: 0.005em; -webkit-font-smoothing: antialiased; white-space: normal; pointer-events: none; box-shadow: 0 0 0 1px rgb(255 255 255 / 0.65), 0 2px 6px -2px rgb(16 24 40 / 0.35); }
   .wrap { position: relative; width: max-content; max-width: var(--room, 100vw); }
   /* Narrow frames (these come last, to win over the rules above). Below 340px Remove link keeps only its glyph (and
