@@ -2832,6 +2832,132 @@ describe('SiteOrigin Studio’s own model loader', () => {
     expect(session.state).toEqual(before);
   });
 
+  it('keeps an identical page button out of a shared menu rename and respects page scope', async () => {
+    const { session, id, send } = await offlineEditor('local-2b', false, false, true, true);
+    const header = session.state.site.shell.header;
+    const link = (header.nodes[header.rootIds[0]] as InstanceNode).props.links as { id: string; label: string }[];
+    const old = link[0].label;
+    const nodeId = session.state.pages[id].rootIds[0];
+    await session.apply(
+      { operations: [{ type: 'instance.setProp', owner: { kind: 'page', id }, nodeId, prop: 'primaryLabel', value: old }] },
+      { label: 'Match the header', source: 'user' }
+    );
+    const before = structuredClone(session.state);
+    const request = `Change the menu label “${old}” to “Saturdays” but leave the button on the home page and the page title alone.`;
+    const wrong = [{ id: 'button', name: 'edit_section', args: { nodeId, action: 'set', field: 'primaryLabel', text: 'Saturdays' } }];
+    const page = await send(request, { scope: 'page' }, wrong, 'no-changes');
+    expect(page.message?.result?.summary).toContain('Whole site');
+    expect(session.state).toEqual(before);
+    const site = await send(request, { scope: 'site' }, wrong);
+    const expected = structuredClone(before);
+    const target = expected.site.shell.header.nodes[header.rootIds[0]] as InstanceNode;
+    (target.props.links as { label: string }[])[0].label = 'Saturdays';
+    expect(session.state).toEqual(expected);
+    expect((await site.undo()).ok).toBe(true);
+    expect(session.state).toEqual(before);
+  });
+
+  it.each([
+    [
+      'Replace “Six places per class.” with “Eight places per class.” in the introduction. Leave the times unchanged.',
+      'Eight places per class.',
+      'Meet at 8 am. Return by 11 am. Eight places per class.'
+    ],
+    [
+      'Change only the return time in the introduction from “11 am” to “noon”. Keep the starting time and the group size.',
+      'noon',
+      'Meet at 8 am. Return by noon. Six places per class.'
+    ],
+    [
+      'Add “Booking is essential.” at the start of the introduction, preserving the rest of the paragraph.',
+      'Booking is essential.',
+      'Booking is essential. Meet at 8 am. Return by 11 am. Six places per class.'
+    ],
+    [
+      'The class now has eight places instead of six. Update the introduction without changing the meeting time.',
+      'Meet at 8 am. Return by 11 am. Seven places per class.',
+      'Meet at 8 am. Return by 11 am. Eight places per class.'
+    ]
+  ])('preserves the other words in the introduction for %s', async (request, text, expectedText) => {
+    const { session, id, send } = await offlineEditor('local-2b', false, false, true, true);
+    const nodeId = session.state.pages[id].rootIds[0];
+    await session.apply(
+      {
+        operations: [
+          {
+            type: 'instance.setProp',
+            owner: { kind: 'page', id },
+            nodeId,
+            prop: 'lead',
+            value: 'Meet at 8 am. Return by 11 am. Six places per class.'
+          }
+        ]
+      },
+      { label: 'Set introduction', source: 'user' }
+    );
+    const before = structuredClone(session.state);
+    const { undo } = await send(request, { scope: 'page' }, [
+      { id: 'replace', name: 'edit_section', args: { nodeId, action: 'set', field: 'lead', text } }
+    ]);
+    const expected = structuredClone(before);
+    (expected.pages[id].nodes[nodeId] as InstanceNode).props.lead = expectedText;
+    expect(session.state).toEqual(expected);
+    expect((await undo()).ok).toBe(true);
+    expect(session.state).toEqual(before);
+  });
+
+  it.each(['lead', 'heading'])(
+    'rejects a fragment sent as a whole field (%s) and lets the device retry with the surrounding copy',
+    async (field) => {
+      const { session, id, send } = await offlineEditor('local-2b', false, false, true, true);
+      const nodeId = session.state.pages[id].rootIds[0];
+      const owner = { kind: 'page', id } as const;
+      const lead = 'Find us by the station. Open daily.';
+      await session.apply(
+        { operations: [{ type: 'instance.setProp', owner, nodeId, prop: 'lead', value: lead }] },
+        { label: 'Set directions', source: 'user' }
+      );
+      const before = structuredClone(session.state);
+      const write = (text: string) => ({ id: text, name: 'edit_section', args: { nodeId, action: 'set', field: 'lead', text } });
+      const next = 'Find us by the library. Open daily.';
+      const { bodies, undo } = await send('Could you replace “station” with “library” in the first paragraph?', { scope: 'page' }, [
+        { id: 'read', name: 'read_page', args: { pageId: id, nodeId } },
+        { id: 'fragment', name: 'edit_section', args: { nodeId, action: 'set', field, text: 'library' } },
+        write(next)
+      ]);
+      expect(JSON.parse(String(bodies[2].messages.at(-1)?.content))).toMatchObject({
+        ok: false,
+        error: { code: 'INVALID_ARGUMENT', recoverable: true, message: expect.stringContaining('surrounding') }
+      });
+      const expected = structuredClone(before);
+      (expected.pages[id].nodes[nodeId] as InstanceNode).props.lead = next;
+      expect(session.state).toEqual(expected);
+      expect((await undo()).ok).toBe(true);
+      expect(session.state).toEqual(before);
+    }
+  );
+
+  it('keeps a replacement introduction out of the page heading even if the model trims punctuation', async () => {
+    const { session, id, send } = await offlineEditor('local-2b', false, false, true, true);
+    const before = structuredClone(session.state);
+    const nodeId = before.pages[id].rootIds[0];
+    const text = 'Saturdays only.';
+    const { bodies, undo } = await send('Set the introduction to “Saturdays only.”', { scope: 'page' }, [
+      { id: 'read', name: 'read_page', args: { pageId: id, nodeId } },
+      { id: 'title', name: 'edit_section', args: { nodeId, action: 'set', field: 'heading', text: 'Saturdays only' } },
+      { id: 'intro', name: 'edit_section', args: { nodeId, action: 'set', field: 'lead', text } }
+    ]);
+    expect(JSON.parse(String(bodies[2].messages.at(-1)?.content))).toMatchObject({
+      ok: false,
+      error: { code: 'INVALID_ARGUMENT', recoverable: true, message: expect.stringContaining('lead') }
+    });
+    const expected = structuredClone(before);
+    (expected.pages[id].nodes[nodeId] as InstanceNode).props.lead = text;
+    expect(session.state).toEqual(expected);
+    expect((await undo()).ok).toBe(true);
+    expect(session.state).toEqual(before);
+  });
+
   it('lets the local editor correct a heading edit that would overwrite the section label', async () => {
     const { session, id, send } = await offlineEditor('local-4b', false, false, true, true);
     const before = structuredClone(session.state);

@@ -173,6 +173,58 @@ function* insertedItems(operations: EditOperation[]): Generator<unknown> {
   }
 }
 
+// Also check model-proposed writes. A request can be too open-ended for
+// direct addressing and still specify a literal replacement unambiguously.
+function quotedCopyProblem(state: ProjectState, operations: EditOperation[], request: string) {
+  const quotes = fieldQuotes(request);
+  if (quotes.length === 1) {
+    const [quote] = quotes;
+    if (
+      !/^(?:please )?(?:set|change|update) the intro(?:duction)?(?: text)? to$/i.test(request.slice(0, quote.start).trim()) ||
+      !/^[.!]?$/.test(request.slice(quote.end).trim())
+    )
+      return;
+    if (
+      operations.some(
+        (op) =>
+          op.type === 'instance.setProp' &&
+          op.owner.kind === 'page' &&
+          (op.prop !== 'lead' || op.nodeId !== state.pages[op.owner.id]?.rootIds[0] || op.value !== quote.value)
+      )
+    )
+      return 'The introduction is the opening section’s lead. Nothing was saved. Read that section, keep its heading and set only the lead to the full quoted text.';
+    return;
+  }
+  if (quotes.length !== 2) return;
+  const [old, next] = quotes;
+  if (
+    !old.value ||
+    !next.value ||
+    !/\b(?:replace|change|swap)\b/i.test(request.slice(0, old.start)) ||
+    !/^\s*(?:with|to|for)\s*$/i.test(request.slice(old.end, next.start))
+  )
+    return;
+  const unsafe = operations.some((op) => {
+    if (op.type !== 'instance.setProp' || op.value !== next.value) return false;
+    const node = treeFor(state, op.owner)?.nodes[op.nodeId];
+    if (node?.kind !== 'instance') return false;
+    const def = state.components[node.definitionId];
+    const schema = def?.properties[op.prop];
+    const previous =
+      op.itemId && op.field && schema?.type === 'list'
+        ? placementItems(def, node, op.prop).find((item) => item.id === op.itemId)?.[op.field]
+        : schema?.type === 'string'
+          ? (node.props[op.prop] ?? schema.default)
+          : undefined;
+    if (typeof previous !== 'string' || previous === old.value || previous === next.value) return false;
+    // A bare replacement belongs only in a field whose entire content was
+    // the first quote. "Change the heading of …" can instead name a section.
+    return previous.includes(old.value) || /\b(?:replace|swap)\s*$/i.test(request.slice(0, old.start));
+  });
+  if (unsafe)
+    return 'That field does not match the original quote exactly. Nothing was saved. Find the quoted words and keep all surrounding text in the replacement.';
+}
+
 // A paragraph intended for the page can end up inside an FAQ. Look for
 // a single copy repeated in both fields or one quoted sentence cut in two.
 function misplacedQuestion(operations: EditOperation[], request: string) {
@@ -623,6 +675,10 @@ export async function approveLocalChanges(attempt: RunAttempt, operations: EditO
         'The list does not include the quoted prices in the matching rows. Nothing was saved. Check the fields with read_component. Keep each price with its label and description.',
         true
       );
+    if (!turnSteers(attempt.msg).length && !attempt.msg.questions?.length) {
+      const conflict = quotedCopyProblem(session.state, operations, request);
+      if (conflict) return refused(attempt, 'INVALID_ARGUMENT', conflict, true);
+    }
     const problem = misplacedQuestion(operations, request);
     if (problem)
       return refused(
